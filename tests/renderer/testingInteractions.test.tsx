@@ -79,15 +79,19 @@ describe('testing interactions', () => {
     expect(testAllConnectivity).toHaveBeenCalledOnce();
   });
 
-  it('keeps site and bandwidth results across a refresh and ignores replies from before a backend reset', async () => {
-    const snapshot = { ...(await createRunningSnapshot()), testEpoch: 0, routeEpoch: 5 };
+  it('keeps tests through a missing live node list and discards earlier sessions on a real route change', async () => {
+    const snapshot = { ...(await createRunningSnapshot()), testEpoch: 0 };
     const state = {
-      routeEpoch: 5,
       sites: [createConnectivityResult('steam', 'Steam', 82)],
       bandwidth: { '日本 01': { nodeName: '日本 01', mbps: 24 } }
     };
     let session: object = state;
-    Object.defineProperty(window, 'youyu', { configurable: true, value: { getTestSession: async () => session } });
+    const pending = deferred<{ nodeName: string; mbps: number }>();
+    const cancelOperation = vi.fn(async () => true);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { getTestSession: async () => session, testNodeBandwidth: () => pending.promise, cancelOperation }
+    });
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -102,13 +106,31 @@ describe('testing interactions', () => {
       );
     const site = () => findServiceRow(container, 'Steam')?.querySelector('.test-number')?.textContent;
     const speed = () => container.querySelector('.node-bw-btn')?.textContent;
+    const current = () => container.querySelector<HTMLButtonElement>('.current-bandwidth')!;
     await render(snapshot);
     expect(site()).toBe('82 ms');
     expect(speed()).toBe('24.0 Mbps');
-    session = { routeEpoch: 5 };
-    await render({ ...snapshot, subscriptionRevision: 1, nodes: [], nodeListUnavailable: true });
+    await act(async () => current().click());
+    session = {};
+    await render({
+      ...snapshot,
+      subscriptionRevision: 1,
+      nodes: [],
+      nodeListUnavailable: true,
+      currentNode: '自动节点'
+    });
+    await render(snapshot);
+    expect(cancelOperation).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ nodeName: '香港 01', mbps: 37 }));
+    expect(current().textContent).toBe('37.0 Mbps');
+    expect(container.querySelector('.test-header-node')?.textContent).toContain(snapshot.currentNode);
     expect(site()).toBe('82 ms');
     expect(speed()).toBe('24.0 Mbps');
+    await render({ ...snapshot, routeEpoch: 1 });
+    expect(current().textContent).toBe('测带宽');
+    expect(site()).toBe('-');
+    expect(speed()).toBe('24.0 Mbps');
+    session = { routeEpoch: 1 };
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });

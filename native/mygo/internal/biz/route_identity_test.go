@@ -170,7 +170,8 @@ func TestLiveDirectRouteEpoch(t *testing.T) {
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
-	before := callSnapshot(t, s, "start", "[]")
+	callSnapshot(t, s, "start", "[]")
+	before := callSnapshot(t, s, "selectNode", `["same"]`)
 	seedRouteResults(t, s, before)
 	if err := s.mihomo.setGroup(t.Context(), SelectorName, "DIRECT"); err != nil {
 		t.Fatal(err)

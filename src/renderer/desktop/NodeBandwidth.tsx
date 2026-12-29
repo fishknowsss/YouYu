@@ -10,7 +10,7 @@ import {
   type ReactNode
 } from 'react';
 import type { AppSnapshot, NodeBandwidthResult, TestSession } from '../../shared/ipc';
-import { nodeScope, routeScope } from '../nodeMeasurements';
+import { nodeScope, testRouteScope } from '../nodeMeasurements';
 import { followTestSession, type TestEpochs } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 import '../styles/bandwidth.css';
@@ -143,7 +143,7 @@ function useBandwidthLifecycle(store: BandwidthStore, scope: string, epochs?: Te
 export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot; children: ReactNode }) {
   const [store] = useState(createResults);
   useBandwidthLifecycle(store, nodeScope(snapshot), snapshot.status === 'running' ? snapshot : undefined);
-  const route = routeScope(snapshot);
+  const route = testRouteScope(snapshot);
   const lastRoute = useRef(route);
   useLayoutEffect(() => {
     if (route !== lastRoute.current) store.clearRoute();

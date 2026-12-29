@@ -302,10 +302,7 @@ func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
 	} else {
 		current, err = m.fullCurrentNode(ctx)
 	}
-	m.cacheMu.Lock()
-	stale := read.generation != m.generation
-	m.cacheMu.Unlock()
-	if stale {
+	if !m.catalogCurrent(read) {
 		return "", context.Canceled
 	}
 	return current, err

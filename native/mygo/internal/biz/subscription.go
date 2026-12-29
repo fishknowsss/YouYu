@@ -45,6 +45,7 @@ type configurationCandidate struct {
 	subscription      []byte
 	cachePath         string
 	sourceKey         string
+	autoNode          string
 	physicalInterface string
 	ports             RuntimePorts
 	hasProviders      bool
@@ -1319,12 +1320,27 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 	return nil
 }
 
+// An unpinned URLTest winner may change on its own. Only carry a
+// controller choice across a local policy edit, never persist it as manual.
+func automaticChoiceForReload(groups map[string]mihomoProxyItem) string {
+	root, _, _ := findSelector(groups)
+	node := followSelection(root, len(groups), func(name string) (string, bool) {
+		item, ok := groups[name]
+		if item.automatic() && item.Fixed != item.Now {
+			return "", true
+		}
+		return item.Now, ok
+	})
+	return usageLeaf(node)
+}
+
 // Reconfiguring while stopped validates and stages the exact bytes without acquiring
 // the system proxy. A running core consumes a validated payload in place so
 // the mixed port and OS proxy ownership survive an update.
 func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
 	m.mu.Lock()
 	ports, liveMode := m.ports, m.liveMode
+	accepted, profile := m.acceptedConfig, m.loadedProfileID
 	m.mu.Unlock()
 	live := ports.ControllerPort != 0
 	if !live && source != restoreSubscription && (commit != nil || source != refreshSubscription) {
@@ -1359,7 +1375,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subsc
 			// They have no controller rollback. Verify the live selector even on failure.
 			if st.automaticFavorites() {
 				verify, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-				_, _, routeErr := m.restoreFavorite(verify, st, false, nil)
+				_, _, routeErr := m.restoreFavorite(verify, st, false, nil, nil)
 				done()
 				if routeErr != nil {
 					m.uncertainConfig = true
@@ -1373,6 +1389,8 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subsc
 		// Mode may have changed through PATCH since config.yaml was saved.
 		modeChanged := liveMode != st.Mode
 		if modeChanged {
+			m.beginSwitch(false)
+			defer m.endSwitch()
 			if err = m.SetMode(ctx, st.Mode); err != nil {
 				return err
 			}
@@ -1408,8 +1426,8 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subsc
 	// This pinned controller returns 400 on payload parse failure before
 	// ApplyConfig. Re-applying the previous payload here would unnecessarily
 	// disturb healthy connections. An ambiguous transport failure still rolls back.
-	m.beginReplacement()
-	defer m.endReplacement()
+	m.beginSwitch(true)
+	defer m.endSwitch()
 	err = reload(ctx, candidate.config)
 	if errors.Is(err, controllerStatus(http.StatusBadRequest)) && ctx.Err() == nil && candidate.removeAIBackup() {
 		err = reload(ctx, candidate.config)
@@ -1427,6 +1445,10 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subsc
 					st.SelectedNode = prior
 				}
 			}
+		} else if source == currentSubscription && st.Strategy == "auto" && !st.AutoFavoritesOnly &&
+			profile == st.ActiveSubscriptionID && accepted != nil &&
+			accepted.cachePath == candidate.cachePath && accepted.content == candidate.checked.content {
+			candidate.autoNode = automaticChoiceForReload(priorGroups)
 		}
 		err = m.restoreSelection(ctx, st, candidate)
 	}

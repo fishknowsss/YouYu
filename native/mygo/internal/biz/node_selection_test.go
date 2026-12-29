@@ -116,7 +116,7 @@ func TestLiveNodeSelection(t *testing.T) {
   - {name: %s, type: direct}
   - {name: local-b, type: direct}
 proxy-groups:
-  - {name: 节点选择, type: select, proxies: [local, 自动选择]}
+  - {name: 节点选择, type: select, proxies: [local, 自动选择], default-selected: 自动选择}
   - {name: local, type: select, proxies: [%s, local-b]}
   - {name: 自动选择, type: url-test, url: "http://%s/health", proxies: [%s, local-b], interval: 1800, lazy: true}
 rules: ["MATCH,节点选择"]
@@ -176,8 +176,11 @@ rules: ["MATCH,节点选择"]
 	candidate.SubscriptionURL = server.URL + "/list"
 	candidate.SelectedNode = "local-c"
 	reject := func() error {
-		// The new payload is live but its settings have not been committed.
-		// A canceled reader must not expose it or issue controller requests.
+		// Neither a snapshot nor a background sample may publish an
+		// uncommitted config or selector.
+		if err := svc.tracker.Flush(t.Context()); err != nil {
+			t.Error(err)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
 		before := meter.calls.Load()
@@ -198,13 +201,6 @@ rules: ["MATCH,节点选择"]
 	if err != nil || restored != "local-b" || config.Mode != "global" {
 		t.Fatal("failed reload changed the route", restored, config.Mode, err)
 	}
-	if _, _, err = m.selectNode(t.Context(), "local-a", nil, func() error { return failure }); !errors.Is(err, failure) {
-		t.Fatal("commit unexpectedly succeeded")
-	}
-	current, err := m.GetCurrentNode(t.Context())
-	if err != nil || current != "local-b" {
-		t.Fatal("failed commit did not roll back", current, err)
-	}
 	if err = m.setGroup(t.Context(), "自动选择", "local-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +216,26 @@ rules: ["MATCH,节点选择"]
 	groups, err = m.readGroups(t.Context())
 	if err != nil || auto.Strategy != "auto" || auto.CurrentNode != "local-a" || groups[SelectorName].Now != "自动选择" {
 		t.Fatal("automatic choice did not stay in the automatic group", err, auto.Strategy, auto.CurrentNode, groups[SelectorName].Now)
+	}
+	seedRouteResults(t, svc, auto)
+	prev, err := svc.CurrentSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextSettings := prev
+	nextSettings.Strategy, nextSettings.SelectedNode = "manual", "local-b"
+	plan := buildSettingsPlan(prev, nextSettings, AppSettingsInput{}, "", true)
+	svc.lifecycleMu.Lock()
+	err = svc.executeSettingsPlanLocked(t.Context(), &plan, nil, reject)
+	svc.lifecycleMu.Unlock()
+	if !errors.Is(err, failure) {
+		t.Fatal("missing settings failure", err)
+	}
+	restoredAuto := callSnapshot(t, svc, "getSnapshot", "[]")
+	groups, err = m.readGroups(t.Context())
+	if err != nil || restoredAuto.CurrentNode != auto.CurrentNode || groups["自动选择"].Fixed != "local-a" ||
+		restoredAuto.Network.PublicIP == "" || restoredAuto.RouteEpoch != auto.RouteEpoch || len(svc.testSession("sites").Sites) != 1 {
+		t.Fatal("rollback lost the automatic choice or its results", err, restoredAuto.CurrentNode, groups["自动选择"].Fixed, restoredAuto.RouteEpoch, auto.RouteEpoch)
 	}
 	m.cacheMu.Lock()
 	m.delayCache["local-b"] = nodeDelay{ms: 42, successes: 1}
@@ -277,9 +293,16 @@ rules: ["MATCH,节点选择"]
 			t.Fatalf("manual choice reported as %s on %s: %+v", snap.Strategy, snap.CurrentNode, snap.Strategies)
 		}
 	}
-	failure := errors.New("settings not writable")
-	if _, _, err := m.selectNode(t.Context(), "local-a", nil, func() error { return failure }); !errors.Is(err, failure) {
-		t.Fatal("uncommitted change", err)
+	s.settings.mu.Lock()
+	original := s.settings.filePath
+	s.settings.filePath = original + "/blocked"
+	s.settings.mu.Unlock()
+	_, failure := s.Dispatch(t.Context(), "selectNode", []byte(`["local-a"]`))
+	s.settings.mu.Lock()
+	s.settings.filePath = original
+	s.settings.mu.Unlock()
+	if failure == nil {
+		t.Fatal("uncommitted change")
 	}
 	groups, err := m.readGroups(t.Context())
 	if err != nil || groups["自动选择"].Fixed != "local-b" || groups["自动选择"].Now != "local-b" {

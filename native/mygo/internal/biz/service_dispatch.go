@@ -26,7 +26,7 @@ func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProx
 			return AppSnapshot{}, err
 		}
 		snap, err := s.snapshotFor(ctx, read, groups)
-		if err != errCatalogChanged {
+		if err != errCatalogChanged && (err != nil || s.mihomo.catalogCurrent(read)) {
 			return snap, err
 		}
 		if err = ctx.Err(); err != nil {
@@ -69,7 +69,6 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 
 	running := status == "running" && s.mihomo.IsRunning()
 	var (
-		order         uint64
 		nodes         []ProxyNode
 		nodesRevision uint64
 		strategies    []StrategyGroup
@@ -80,7 +79,6 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	offlineNodes, subscriptionDiff := s.subscriptionView(settings, !running)
 	nodeListUnavailable := false
 	if running {
-		order = s.mihomo.usageSequence.Add(1)
 		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true, s.opts.OnNodeTests != nil)
 		if proxyErr == errCatalogChanged {
 			return AppSnapshot{}, proxyErr
@@ -98,10 +96,10 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		if view.usage != nil {
 			rtStats = *view.usage
-			s.tracker.observeUsage(order, rtStats, view.usageNode)
+			s.tracker.observeUsage(read.order, rtStats, view.usageNode)
 		} else if totals, err := s.mihomo.readStats(ctx, false); err == nil {
 			rtStats = totals.RuntimeStats
-			s.tracker.observeUsage(order, rtStats, "")
+			s.tracker.observeUsage(read.order, rtStats, "")
 		}
 		s.stateMu.Lock()
 		if s.lastRuntime.SampledAt > 0 {
@@ -149,7 +147,8 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	if running {
 		s.stateMu.Lock()
 		direct := settings.Mode == "direct" || activeStrategy == "direct" || strings.EqualFold(currentNode, "DIRECT")
-		if order < s.routeOrder && currentNode != s.lastNode && !nodeListUnavailable {
+		order := read.order
+		if !s.mihomo.catalogCurrent(read) || order < s.routeOrder && currentNode != s.lastNode && !nodeListUnavailable {
 			s.stateMu.Unlock()
 			return AppSnapshot{}, errCatalogChanged
 		}
@@ -978,26 +977,11 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	change, sample := s.beforeSwitch(ctx, name, settings.CloseConnectionsOnNodeSwitch)
-	var updatedSettings AppSettings
-	groups, changed, err := s.mihomo.selectNode(ctx, name, sample, func() error {
-		strat := "manual"
-		s.prefsMu.Lock()
-		st, err := s.settings.Update(AppSettingsInput{
-			SelectedNode: NullableString{Set: true, Valid: true, Value: name},
-			Strategy:     &strat,
-		})
-		s.prefsMu.Unlock()
-		if err == nil {
-			updatedSettings = st
-		}
-		return err
-	})
+	groups, _, err := s.switchNodeLocked(ctx, &settings, name, "manual", "")
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	s.finishSwitch(ctx, change, groups, name, changed, false, updatedSettings)
-	s.notifySettingsChanged(updatedSettings)
+	s.notifySettingsChanged(settings)
 	return s.readSnapshot(ctx, groups)
 }
 
@@ -1149,6 +1133,15 @@ type rollbackStack struct {
 
 func (r *rollbackStack) push(fn func(context.Context) error) {
 	r.steps = append(r.steps, fn)
+}
+
+func (r *rollbackStack) revert(cause error, timeout time.Duration) error {
+	if len(r.steps) == 0 {
+		return cause
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return errors.Join(cause, r.run(ctx))
 }
 
 func (r *rollbackStack) run(ctx context.Context) error {
@@ -1318,7 +1311,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		s.triggerScheduleResetLocked()
 	}
 	if plan.wasRunning && plan.diff.networkChanged() {
-		if !plan.diff.source && !(plan.action == settingsActionHotUpdate && plan.diff.selection) {
+		if !plan.diff.source && plan.action != settingsActionHotUpdate {
 			s.invalidateNetwork(plan.diff.networkCore || plan.diff.tunnel || plan.diff.lan)
 		}
 		s.signalUpdateReady()
@@ -1414,6 +1407,10 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 		return err
 
 	case settingsActionHotUpdate:
+		if plan.diff.selection || plan.diff.mode || plan.diff.aiRoute {
+			s.mihomo.beginSwitch(false)
+			defer s.mihomo.endSwitch()
+		}
 		var change *routeSwitch
 		var undo rollbackStack
 		var err error
@@ -1428,13 +1425,7 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 			}
 			var sample selectionSample
 			change, sample = s.beforeSwitch(ctx, target, plan.next.CloseConnectionsOnNodeSwitch)
-			_, err = s.mihomo.applySelection(ctx, plan.next, sample)
-			if err == nil {
-				undo.push(func(rbCtx context.Context) error {
-					_, err := s.mihomo.applySelection(rbCtx, plan.prev, nil)
-					return err
-				})
-			}
+			_, err = s.mihomo.applySelection(ctx, plan.next, sample, &undo)
 		}
 		if err == nil && plan.diff.aiRoute {
 			err = s.changeAIExitLocked(ctx, plan.next, &undo)
@@ -1445,15 +1436,15 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 		if err == nil {
 			err = commit()
 		}
-		if err == nil && plan.diff.selection {
-			s.finishSwitch(ctx, change, nil, "", true, false, plan.next)
-		}
 		if err != nil {
-			rollbackCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
-			defer done()
-			err = errors.Join(err, undo.run(rollbackCtx))
+			return undo.revert(err, 5*time.Second)
 		}
-		return err
+		if plan.diff.selection {
+			s.finishSwitch(ctx, change, nil, "", true, false, plan.next)
+		} else if plan.diff.networkChanged() {
+			s.clearNetworkOverview()
+		}
+		return nil
 
 	case settingsActionEasyStart:
 		return s.startCandidateWithCommitLocked(ctx, startupSubscription, &plan.next, commit, true)

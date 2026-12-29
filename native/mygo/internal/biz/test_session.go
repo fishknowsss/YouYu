@@ -51,10 +51,7 @@ func (t *sessionTests) snapshot() (testEpoch, routeEpoch uint64, batchID string)
 func (t *sessionTests) setManualNode(name string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.manualNode != name {
-		t.manualNode = name
-		t.resetLocked(false)
-	}
+	t.manualNode = name
 }
 
 func (t *sessionTests) reset(all bool) {

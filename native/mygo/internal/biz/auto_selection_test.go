@@ -87,6 +87,23 @@ func TestLiveAutomaticChoice(t *testing.T) {
 	}
 }
 
+func TestLiveAutomaticChoiceAcrossRuleEdit(t *testing.T) {
+	t.Parallel()
+	s, nodes, calls, _ := liveProvider(t, 2, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	best := nodes[1].Name
+	m := s.mihomo
+	m.cacheMu.Lock()
+	m.delayCache[best] = nodeDelay{ms: 8, successes: 2, targets: 2, checkedAt: time.Now().UnixNano()}
+	m.cacheMu.Unlock()
+	chosen := callSnapshot(t, s, "selectBestAutoNode", "[]")
+	edited := callSnapshot(t, s, "addUserRule", `[{"type":"DOMAIN","value":"example.com","action":"DIRECT"}]`)
+	stored, err := s.settings.Read()
+	if err != nil || chosen.CurrentNode != best || edited.CurrentNode != best || edited.Strategy != "auto" ||
+		stored.SelectedNode != "" || stored.Strategy != "auto" || calls.calls.Load() != 0 {
+		t.Fatal("rule edit lost, persisted or reprobed the automatic choice", chosen.CurrentNode, edited.CurrentNode, stored.SelectedNode, calls.calls.Load(), err)
+	}
+}
+
 func TestAutoBatchRejectsFlakyAndExposesUnstable(t *testing.T) {
 	t.Parallel()
 	// Flaky node passes target /a quickly (5ms) but fails /b; Stable node passes both (25ms).

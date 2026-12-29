@@ -23,6 +23,11 @@ export function measurementScope(s: AppSnapshot) {
   return JSON.stringify([nodeScope(s), s.features.delayTestTarget, s.features.delayTestTimeoutMs]);
 }
 
+// An unavailable catalog can replace the displayed node without changing the route.
+export function testRouteScope(s: AppSnapshot) {
+  return s.testEpoch === undefined ? routeScope(s) : (s.routeEpoch ?? 0);
+}
+
 export function routeScope(s: AppSnapshot) {
   return JSON.stringify([
     s.routeEpoch ?? 0,

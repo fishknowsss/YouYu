@@ -148,7 +148,7 @@ func favoriteTarget(available []string, st AppSettings) string {
 	return fallback
 }
 
-func (m *MihomoProcess) restoreFavorite(ctx context.Context, st AppSettings, preferLive bool, sample selectionSample) (map[string]mihomoProxyItem, bool, error) {
+func (m *MihomoProcess) restoreFavorite(ctx context.Context, st AppSettings, preferLive bool, sample selectionSample, undo *rollbackStack) (map[string]mihomoProxyItem, bool, error) {
 	groups, err := m.selectedGroups(ctx, nil, sample)
 	if err != nil {
 		return nil, false, err
@@ -169,7 +169,7 @@ func (m *MihomoProcess) restoreFavorite(ctx context.Context, st AppSettings, pre
 	if !slices.ContainsFunc(steps, func(step selectionStep) bool { return groups[step.group].Now != step.name }) {
 		return groups, false, ctx.Err()
 	}
-	return m.updateSelection(ctx, groups, steps, name, nil)
+	return m.updateSelection(ctx, groups, steps, name, undo)
 }
 
 func (s *Service) favoriteDrift(node string) bool {

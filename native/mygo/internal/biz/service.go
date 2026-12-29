@@ -430,8 +430,12 @@ func (s *Service) observeRouteLocked(order uint64, node string, direct bool) boo
 // sample, dropping connection metadata before it can reach a window.
 func (s *Service) publishSample(stats controllerStats, node string) {
 	routeIssue := stats.FailedAt != 0 && stats.FailedGroup != releaseGroup && stats.failedRoute(node)
+	// The tracker has already recorded the bytes. Never wait for a route
+	// change under its flush lock or publish an intermediate selection.
+	read := catalogRead{order: stats.routeOrder, generation: stats.generation}
 	s.stateMu.Lock()
-	if s.status != "running" || s.sleeping || s.recoveryNeeded || stats.routeOrder != 0 && stats.routeOrder < s.routeOrder && node != s.lastNode {
+	stale := read.order != 0 && (read.order < s.routeOrder && node != s.lastNode || !s.mihomo.catalogCurrent(read))
+	if s.status != "running" || s.sleeping || s.recoveryNeeded || stale {
 		s.stateMu.Unlock()
 		return
 	}
@@ -533,7 +537,12 @@ func (s *Service) queueServiceRoutes() {
 		var groups map[string]mihomoProxyItem
 		if st.automaticFavorites() {
 			var moved bool
-			groups, moved, err = s.mihomo.restoreFavorite(ctx, st, true, nil)
+			s.mihomo.beginSwitch(false)
+			groups, moved, err = s.mihomo.restoreFavorite(ctx, st, true, nil, nil)
+			if err == nil && moved {
+				s.clearNetworkOverview()
+			}
+			s.mihomo.endSwitch()
 			if errors.Is(err, errNoFavorite) {
 				s.recordError(errors.Join(err, s.stopLocked(context.Background())))
 				return
@@ -545,7 +554,6 @@ func (s *Service) queueServiceRoutes() {
 				return
 			}
 			if moved {
-				s.clearNetworkOverview()
 				s.notifyDesktop()
 			}
 		}

@@ -70,7 +70,7 @@ func (m *MihomoProcess) selectionGroups(ctx context.Context, sample selectionSam
 	m.cacheMu.Lock()
 	catalog, replacing := m.catalog, m.replacing
 	m.cacheMu.Unlock()
-	if replacing == nil && catalog != nil && catalog.providerVersion == 0 && len(groups[catalog.selector].All) > 0 {
+	if !replacing && catalog != nil && catalog.providerVersion == 0 && len(groups[catalog.selector].All) > 0 {
 		return groups, catalog.selector, nil
 	}
 	root, _, ok := findSelector(groups)
@@ -127,16 +127,17 @@ func (m *MihomoProcess) setGroup(ctx context.Context, group, name string) error 
 	return m.ctrlRequest(ctx, http.MethodPut, path, map[string]string{"name": name}, nil)
 }
 
-// Called only when restoring the previous payload after a failed commit.
-// Selectors start on the first item, automatic groups start without a pin.
+// A selector can start on any default-selected member. If the compact
+// read fails, replay the previous selections rather than guessing defaults.
 func (m *MihomoProcess) restoreGroups(ctx context.Context, groups map[string]mihomoProxyItem) error {
+	live, _ := m.readDesktopCatalog(ctx, "&state=1", false)
 	var err error
 	for name, group := range groups {
 		var target string
 		switch {
 		case group.automatic():
 			target = group.Fixed
-		case strings.EqualFold(group.Type, "Selector") && len(group.All) > 0 && group.Now != group.All[0]:
+		case strings.EqualFold(group.Type, "Selector") && len(group.All) > 0 && group.Now != live.Groups[name].Now:
 			target = group.Now
 		}
 		if target != "" {
@@ -149,25 +150,22 @@ func (m *MihomoProcess) restoreGroups(ctx context.Context, groups map[string]mih
 // The bundled core's PUT commits synchronously. Check the resulting route
 // once and reuse it for the UI response. Undo changed groups in reverse order
 // if a required step, verification or persistence fails.
-func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]mihomoProxyItem, steps []selectionStep, expected string, commit func() error) (live map[string]mihomoProxyItem, changed bool, err error) {
+func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]mihomoProxyItem, steps []selectionStep, expected string, undo *rollbackStack) (live map[string]mihomoProxyItem, changed bool, err error) {
 	// Explicit selections and a new primary route supersede a temporary
 	// download choice. Restore its default as part of the same rollback.
 	if g := groups[releaseGroup]; g.releaseSelector(releaseGroup) && g.Now != g.All[0] {
 		steps = append(steps, selectionStep{group: releaseGroup, name: g.All[0]})
 	}
-	var undo []selectionStep
-	defer func() {
-		if err == nil || len(undo) == 0 {
-			return
-		}
-		rollback, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		for i := len(undo) - 1; i >= 0; i-- {
-			if e := m.setGroup(rollback, undo[i].group, undo[i].name); e != nil {
-				err = errors.Join(err, errors.New("恢复原节点失败"))
+	// Hot updates share one rollback with mode, service and proxy changes.
+	// Standalone controller calls own only the selection steps.
+	if undo == nil {
+		undo = &rollbackStack{}
+		defer func() {
+			if err != nil {
+				err = undo.revert(err, 3*time.Second)
 			}
-		}
-	}()
+		}()
+	}
 	for _, step := range steps {
 		item := groups[step.group]
 		previous := item.Now
@@ -179,7 +177,12 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 		}
 		// A lost response can mean the controller already changed the selector.
 		if previous != "" || item.automatic() {
-			undo = append(undo, selectionStep{group: step.group, name: previous})
+			undo.push(func(rb context.Context) error {
+				if m.setGroup(rb, step.group, previous) != nil {
+					return errors.New("恢复原节点失败")
+				}
+				return nil
+			})
 		}
 		if e := m.setGroup(ctx, step.group, step.name); e != nil {
 			return nil, false, e
@@ -199,16 +202,10 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 			return nil, false, errors.New("mihomo node selection not applied")
 		}
 	}
-	if err = ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	if commit != nil {
-		err = commit()
-	}
-	return live, changed, err
+	return live, changed, ctx.Err()
 }
 
-func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample selectionSample, undo *rollbackStack) (map[string]mihomoProxyItem, bool, error) {
 	if IsBlockedSelectableNodeName(name) {
 		return nil, false, errNodeMissing
 	}
@@ -216,7 +213,7 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample sele
 	// a selection must first check that the node still exists.
 	m.cacheMu.Lock()
 	catalog := m.catalog
-	static := !m.hasProviders && m.replacing == nil
+	static := !m.hasProviders && !m.replacing
 	m.cacheMu.Unlock()
 	if sample != nil && static && catalog != nil && catalog.routes != nil {
 		steps, err := nodeSelectionSteps(catalog.routes, catalog.selector, name)
@@ -228,7 +225,7 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample sele
 			if err != nil {
 				return nil, false, err
 			}
-			return m.updateSelection(ctx, groups, steps, name, commit)
+			return m.updateSelection(ctx, groups, steps, name, undo)
 		}
 	}
 	groups, root, err := m.selectionGroups(ctx, sample)
@@ -239,7 +236,7 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample sele
 	if err != nil {
 		return nil, false, err
 	}
-	return m.updateSelection(ctx, groups, steps, name, commit)
+	return m.updateSelection(ctx, groups, steps, name, undo)
 }
 
 func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
@@ -271,7 +268,7 @@ func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectio
 	return nil
 }
 
-func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sample selectionSample) error {
+func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sample selectionSample, undo *rollbackStack) error {
 	target, ok := StrategyTargets[strategy]
 	if !ok {
 		return errors.New("无效的节点策略")
@@ -297,7 +294,7 @@ func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sam
 	if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
 		steps = append(steps, selectionStep{group: "GLOBAL", name: root})
 	}
-	_, _, err = m.updateSelection(ctx, groups, steps, "", nil)
+	_, _, err = m.updateSelection(ctx, groups, steps, "", undo)
 	return err
 }
 
@@ -669,20 +666,6 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 		s.notifyDesktop()
 		return AppSnapshot{}, nil
 	}
-	var updatedSettings AppSettings
-	commit := func() error {
-		if failed != "" && !settings.AutoFavoritesOnly {
-			return nil
-		}
-		strategy := "auto"
-		s.prefsMu.Lock()
-		st, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true, Valid: settings.AutoFavoritesOnly, Value: name}})
-		s.prefsMu.Unlock()
-		if err == nil {
-			updatedSettings = st
-		}
-		return err
-	}
 	var groups map[string]mihomoProxyItem
 	var changed bool
 	if settings.AutoFavoritesOnly && settings.Strategy != "auto" {
@@ -694,23 +677,21 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 			if current != name {
 				return errNoFavorite
 			}
-			return commit()
+			var saveErr error
+			settings, saveErr = s.saveNodeChoice("auto", name, true)
+			return saveErr
 		})
 		if err == nil {
 			s.clearNetworkOverview()
 		}
 	} else {
-		change, sample := s.beforeSwitch(ctx, name, failed == "" && settings.CloseConnectionsOnNodeSwitch)
-		groups, changed, err = s.mihomo.applyAutomatic(ctx, name, failed, settings.AutoFavoritesOnly, sample, commit)
-		if err == nil {
-			s.finishSwitch(ctx, change, groups, name, changed, failed != "", settings)
-		}
+		groups, changed, err = s.switchNodeLocked(ctx, &settings, name, "auto", failed)
 	}
 	if err != nil {
 		return AppSnapshot{}, err
 	}
 	if failed == "" || settings.AutoFavoritesOnly {
-		s.notifySettingsChanged(updatedSettings)
+		s.notifySettingsChanged(settings)
 	}
 	if failed != "" {
 		if changed {
@@ -730,7 +711,7 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 
 // Prefer the subscription's automatic group. For a selector-only subscription
 // the app chooses the leaf and still remembers automatic user intent.
-func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, favoritesOnly bool, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, favoritesOnly bool, sample selectionSample, undo *rollbackStack) (map[string]mihomoProxyItem, bool, error) {
 	groups, root, err := m.selectionGroups(ctx, sample)
 	if err != nil {
 		return nil, false, err
@@ -746,7 +727,7 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string,
 		if err != nil {
 			return nil, false, errNoFavorite
 		}
-		return m.updateSelection(ctx, groups, steps, name, commit)
+		return m.updateSelection(ctx, groups, steps, name, undo)
 	}
 	var steps []selectionStep
 	for _, auto := range []string{StrategyTargets["auto"], legacyAutoTarget} {
@@ -766,5 +747,5 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string,
 			return nil, false, err
 		}
 	}
-	return m.updateSelection(ctx, groups, steps, name, commit)
+	return m.updateSelection(ctx, groups, steps, name, undo)
 }

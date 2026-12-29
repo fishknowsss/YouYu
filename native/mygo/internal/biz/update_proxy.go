@@ -40,7 +40,7 @@ func (s *Service) updateController() (updateController, error) {
 	}
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	if m.replacing != nil {
+	if m.replacing {
 		return updateController{}, errors.New("正在更新订阅")
 	}
 	c.generation = m.generation

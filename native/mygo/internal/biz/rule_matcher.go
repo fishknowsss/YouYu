@@ -348,15 +348,11 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 	if err := ctx.Err(); err != nil {
 		return RuleMatchResult{}, err
 	}
-	after, err := s.mihomo.readableCatalog(ctx)
-	if err != nil {
-		return RuleMatchResult{}, err
-	}
 	latest, err := s.settings.Read()
 	if err != nil {
 		return RuleMatchResult{}, err
 	}
-	if after.generation != read.generation || s.isRunning() != running || subscriptionChanged(st, latest) || st.RuleProfile != latest.RuleProfile || st.Mode != latest.Mode || st.AdBlockEnabled != latest.AdBlockEnabled || !userRulesEqual(st.UserRules, latest.UserRules) || st.SelectedNode != latest.SelectedNode || st.Strategy != latest.Strategy || st.AIExit != latest.AIExit || st.AINode != latest.AINode {
+	if !s.mihomo.catalogCurrent(read) || s.isRunning() != running || subscriptionChanged(st, latest) || st.RuleProfile != latest.RuleProfile || st.Mode != latest.Mode || st.AdBlockEnabled != latest.AdBlockEnabled || !userRulesEqual(st.UserRules, latest.UserRules) || st.SelectedNode != latest.SelectedNode || st.Strategy != latest.Strategy || st.AIExit != latest.AIExit || st.AINode != latest.AINode {
 		return RuleMatchResult{}, context.Canceled
 	}
 	if !result.Matched {

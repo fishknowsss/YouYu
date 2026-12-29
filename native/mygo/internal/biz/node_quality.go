@@ -107,7 +107,7 @@ func (s *Service) observeDials(stats controllerStats) {
 	}
 	m := s.mihomo
 	m.cacheMu.Lock()
-	if m.generation != stats.generation || m.replacing != nil {
+	if m.generation != stats.generation || m.replacing {
 		m.cacheMu.Unlock()
 		return
 	}

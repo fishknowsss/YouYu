@@ -29,6 +29,7 @@ type nodeCatalog struct {
 // new selection with old membership or expose a payload that later rolls back.
 // Only the actual swap is exclusive. Preparing/downloading is still concurrent.
 type catalogRead struct {
+	order      uint64
 	generation uint64
 	catalog    *nodeCatalog
 }
@@ -38,9 +39,9 @@ var errCatalogChanged = errors.New("节点列表已更新")
 func (m *MihomoProcess) readableCatalog(ctx context.Context) (catalogRead, error) {
 	for {
 		m.cacheMu.Lock()
-		wait := m.replacing
+		wait := m.switching
 		if wait == nil {
-			read := catalogRead{m.generation, m.catalog}
+			read := catalogRead{m.usageSequence.Add(1), m.generation, m.catalog}
 			m.cacheMu.Unlock()
 			return read, nil
 		}
@@ -53,27 +54,42 @@ func (m *MihomoProcess) readableCatalog(ctx context.Context) (catalogRead, error
 	}
 }
 
-// Service.lifecycleMu serializes writers. Cancel old probes before touching the
-// live route but retain the last committed measurements if the swap fails.
-func (m *MihomoProcess) beginReplacement() {
+// lifecycleMu serializes writers. Readers must not see a selector until
+// its settings commit. Only replacing the payload retires node probes.
+func (m *MihomoProcess) beginSwitch(replace bool) {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	m.replacing = make(chan struct{})
+	m.switching = make(chan struct{})
+	m.replacing = replace
+	if !replace {
+		return
+	}
 	m.lastProvider = ""
 	m.lastDials = nil
-	// Reapplying the previous payload after a failed swap also creates
-	// new providers. Their counters restart even though the URL is the same.
+	// Reapplying the previous payload also restarts provider counters.
 	if m.hasProviders {
 		m.catalog = nil
 	}
 	m.cancelMeasurementsLocked()
 }
 
-func (m *MihomoProcess) endReplacement() {
+func (m *MihomoProcess) endSwitch() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	close(m.replacing)
-	m.replacing = nil
+	m.routeSince = m.usageSequence.Add(1)
+	close(m.switching)
+	m.switching = nil
+	m.replacing = false
+}
+
+func (m *MihomoProcess) catalogCurrentLocked(read catalogRead) bool {
+	return m.switching == nil && read.order >= m.routeSince && read.generation == m.generation
+}
+
+func (m *MihomoProcess) catalogCurrent(read catalogRead) bool {
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	return m.catalogCurrentLocked(read)
 }
 
 func (m *MihomoProcess) resetNodes() {
@@ -124,7 +140,7 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 func (m *MihomoProcess) unavailableRows(read catalogRead) []ProxyNode {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	if m.replacing != nil || m.generation != read.generation || m.catalog == nil || m.catalog != read.catalog {
+	if !m.catalogCurrentLocked(read) || m.catalog == nil || m.catalog != read.catalog {
 		return []ProxyNode{}
 	}
 	rows := slices.Clone(m.catalog.rows)
@@ -201,7 +217,7 @@ type selectionSample func(uint64, map[string]mihomoProxyItem, *RuntimeStats)
 // and pins needed for selection. Keep only membership for later reads.
 func (m *MihomoProcess) initialGroups(ctx context.Context) (map[string]mihomoProxyItem, error) {
 	m.cacheMu.Lock()
-	cold := m.catalog == nil && !m.hasProviders && m.replacing == nil
+	cold := m.catalog == nil && !m.hasProviders && !m.replacing
 	generation, revision := m.generation, m.nodeRevision
 	m.cacheMu.Unlock()
 	if !cold {
@@ -229,7 +245,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 	compact := previous != nil
 	if compact {
 		m.cacheMu.Lock()
-		compact = !m.hasProviders && m.replacing == nil
+		compact = !m.hasProviders && !m.replacing
 		m.cacheMu.Unlock()
 	}
 	query := "&groups=1"
@@ -259,7 +275,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 // A successful manual selection already has fresh groups. All other
 // snapshots read live group choices and traffic totals in one request.
 func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem, withUsage, streamed bool) (nodeSnapshot, error) {
-	generation, catalog := read.generation, read.catalog
+	catalog := read.catalog
 	var view nodeSnapshot
 	var refreshed *desktopCatalog
 	if catalog == nil || time.Since(catalog.measured) >= 10*time.Second {
@@ -294,7 +310,7 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	m.cacheMu.Lock()
 	// A slow, older response must not replace membership published by a
 	// concurrent reader. Compare versions only inside the same generation.
-	if generation != m.generation || (m.catalog != nil && m.catalog != read.catalog && m.catalog.providerVersion > catalog.providerVersion) {
+	if !m.catalogCurrentLocked(read) || (m.catalog != nil && m.catalog != read.catalog && m.catalog.providerVersion > catalog.providerVersion) {
 		m.cacheMu.Unlock()
 		return nodeSnapshot{}, errCatalogChanged
 	}

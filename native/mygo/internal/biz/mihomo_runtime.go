@@ -115,7 +115,9 @@ type MihomoProcess struct {
 
 	networkSince       int64
 	generation         uint64
-	replacing          chan struct{}
+	replacing          bool
+	switching          chan struct{}
+	routeSince         uint64
 	hasProviders       bool
 	probeContext       context.Context
 	cancelProbes       context.CancelFunc
@@ -534,30 +536,32 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	return ports, nil
 }
 
-func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample) (map[string]mihomoProxyItem, error) {
+func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample, undo *rollbackStack) (map[string]mihomoProxyItem, error) {
 	if settings.automaticFavorites() {
-		groups, _, err := m.restoreFavorite(ctx, settings, sample != nil, sample)
+		groups, _, err := m.restoreFavorite(ctx, settings, sample != nil, sample, undo)
 		return groups, err
 	}
 	if settings.Strategy == "manual" {
 		if settings.SelectedNode == "" {
-			return nil, m.selectStrategy(ctx, "auto", sample)
+			return nil, m.selectStrategy(ctx, "auto", sample, undo)
 		}
-		groups, _, err := m.selectNode(ctx, settings.SelectedNode, sample, nil)
+		groups, _, err := m.selectNode(ctx, settings.SelectedNode, sample, undo)
 		return groups, err
 	}
-	return nil, m.selectStrategy(ctx, settings.Strategy, sample)
+	return nil, m.selectStrategy(ctx, settings.Strategy, sample, undo)
 }
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
-	if candidate.managed && settings.Strategy == "auto" && !settings.AutoFavoritesOnly {
-		_, _ = m.syncServiceRoutes(ctx, nil, "", settings)
-		return nil // Already the default of the freshly created groups.
+	var groups map[string]mihomoProxyItem
+	var err error
+	if candidate.autoNode != "" {
+		groups, _, err = m.applyAutomatic(ctx, candidate.autoNode, "", false, nil, nil)
+	} else if !candidate.managed || settings.Strategy != "auto" || settings.AutoFavoritesOnly {
+		groups, err = m.applySelection(ctx, settings, nil, nil)
 	}
-	groups, err := m.applySelection(ctx, settings, nil)
 	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
 		// Preserve the saved preference in case the node reappears.
-		err = m.selectStrategy(ctx, "auto", nil)
+		err = m.selectStrategy(ctx, "auto", nil, nil)
 		if err == nil && m.logLine != nil {
 			m.logLine("原节点不可用，已使用自动节点")
 		}

@@ -12,7 +12,7 @@ import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { SegmentedControl } from '../desktop/SettingsControls';
 import { CurrentBandwidth } from '../desktop/NodeBandwidth';
-import { nodeScope, routeScope } from '../nodeMeasurements';
+import { nodeScope, testRouteScope } from '../nodeMeasurements';
 import { followTestSession } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 
@@ -42,7 +42,7 @@ const categoryFilters: Array<{ value: TestCategoryFilter; label: string }> = [
 ];
 
 export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
-  const key = nodeScope(snapshot) + routeScope(snapshot);
+  const key = getConnectivityCacheKey(snapshot);
   useLayoutEffect(() => {
     function clear() {
       connectivityCache.clear();
@@ -55,7 +55,10 @@ export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
   }, [key]);
 }
 
-const TestPageContent = memo(TestPageView, (previous, next) => previous.cacheKey === next.cacheKey);
+const TestPageContent = memo(
+  TestPageView,
+  (previous, next) => previous.cacheKey === next.cacheKey && previous.snapshot.currentNode === next.snapshot.currentNode
+);
 
 export function TestPage({ snapshot }: TestPageProps) {
   const cacheKey = getConnectivityCacheKey(snapshot);
@@ -509,7 +512,7 @@ function formatSummaryText(nodeName: string, rows: TestRow[], summary: ReturnTyp
 const rosterKeys = new WeakMap<AppSnapshot['nodes'], string>();
 
 export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
-  const scope = nodeScope(snapshot) + routeScope(snapshot);
+  const scope = nodeScope(snapshot) + testRouteScope(snapshot);
   if (snapshot.testEpoch !== undefined) return scope;
   let roster = rosterKeys.get(snapshot.nodes);
   if (roster === undefined) {

@@ -65,7 +65,7 @@ func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seco
 		seconds = bandwidthTestDefaultSec
 	}
 	m.cacheMu.Lock()
-	if m.replacing != nil {
+	if m.replacing {
 		m.cacheMu.Unlock()
 		result.Error = "正在更新订阅"
 		return result

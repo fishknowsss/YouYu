@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 )
 
 type switchConnection struct {
@@ -43,6 +44,40 @@ func (s *Service) beforeSwitch(ctx context.Context, target string, immediate boo
 		}
 		change.sessions = snap.Connections
 	}
+}
+
+func (s *Service) saveNodeChoice(strategy, name string, remember bool) (AppSettings, error) {
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
+	return s.settings.Update(AppSettingsInput{
+		Strategy:     &strategy,
+		SelectedNode: NullableString{Set: true, Valid: remember, Value: name},
+	})
+}
+
+func (s *Service) switchNodeLocked(ctx context.Context, settings *AppSettings, name, strategy, failed string) (groups map[string]mihomoProxyItem, changed bool, err error) {
+	recovery := failed != ""
+	change, sample := s.beforeSwitch(ctx, name, !recovery && settings.CloseConnectionsOnNodeSwitch)
+	s.mihomo.beginSwitch(false)
+	defer s.mihomo.endSwitch()
+	var undo rollbackStack
+	previous := settings.Strategy
+	if strategy == "manual" {
+		groups, changed, err = s.mihomo.selectNode(ctx, name, sample, &undo)
+	} else {
+		groups, changed, err = s.mihomo.applyAutomatic(ctx, name, failed, settings.AutoFavoritesOnly, sample, &undo)
+	}
+	if err == nil && (!recovery || settings.AutoFavoritesOnly) {
+		*settings, err = s.saveNodeChoice(strategy, name, strategy == "manual" || settings.AutoFavoritesOnly)
+	}
+	if err != nil {
+		return nil, false, undo.revert(err, 3*time.Second)
+	}
+	s.finishSwitch(ctx, change, groups, name, changed, recovery, *settings)
+	if !changed && previous != strategy {
+		s.tests.reset(false)
+	}
+	return groups, changed, nil
 }
 
 func routeLeaf(groups map[string]mihomoProxyItem, group string) string {

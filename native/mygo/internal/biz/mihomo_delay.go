@@ -82,7 +82,7 @@ func (m *MihomoProcess) delayTestConfig() ([]string, int) {
 // pending HTTP work and the queue, including requests that have not begun.
 func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, uint64, func()) {
 	m.cacheMu.Lock()
-	if m.replacing != nil {
+	if m.replacing {
 		m.cacheMu.Unlock()
 		ctx, cancel := context.WithCancel(parent)
 		cancel()
