@@ -374,6 +374,7 @@ describe('Connections page polling and actions', () => {
   });
 
   it('stably orders traffic ties, guards pointer releases and restores failed mutations', async () => {
+    vi.useFakeTimers();
     const api = createDevYouYuApi({ preset: 'readme' });
     const snapshot = await api.getSnapshot();
     const base = (await api.getConnections()).connections[0];
@@ -386,7 +387,12 @@ describe('Connections page polling and actions', () => {
       download: id === 'b' ? 500 : 100,
       upload: 10
     }));
-    const getConnections = vi.fn(async () => ({ connections, uploadTotal: 30, downloadTotal: 700 }));
+    // The second close reports an already missing connection. The next poll must start from a fresh frame.
+    const frame = { connections, uploadTotal: 30, downloadTotal: 700 };
+    const getConnections = vi
+      .fn()
+      .mockResolvedValueOnce({ ...frame, cursor: 'conn-before' })
+      .mockResolvedValue({ ...frame, connections: connections.filter((row) => row.id !== 'b') });
     Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections, closeConnection } });
     const container = document.createElement('div');
     document.body.append(container);
@@ -410,6 +416,11 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('保存规则失败');
     expect(container.textContent).not.toContain('已设直连');
     await act(async () => container.querySelector<HTMLButtonElement>('.conn-close-btn')!.click());
+    expect(closeConnection).toHaveBeenNthCalledWith(2, 'b');
+    expect(rows()).toEqual(['a', 'c']);
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(getConnections).toHaveBeenCalledTimes(2);
+    expect(getConnections).toHaveBeenLastCalledWith();
     expect(rows()).toEqual(['a', 'c']);
   });
 
