@@ -62,7 +62,7 @@ rules: ["MATCH,节点选择"]
 `, host, port)
 	}))
 	t.Cleanup(server.Close)
-	svc, _ := realCore(t, server.URL)
+	svc, _ := realCore(t)
 	m := svc.mihomo
 	st := defaultSettings()
 	st.LocalSubscriptionURL = server.URL + "/list"
@@ -178,7 +178,7 @@ func TestBandwidthRouteAndRate(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, svc, server, "https://sub.invalid")
 	m := svc.mihomo
 	m.cacheMu.Lock()
@@ -235,7 +235,7 @@ func TestBandwidthSessionAfterTestingAnotherNode(t *testing.T) {
 	})
 	start := func(strategy string) *Service {
 		t.Helper()
-		s := cloudTestService(t, t.TempDir(), "")
+		s := isolatedService(t, t.TempDir())
 		callSnapshot(t, s, "saveSettings", `[{"strategy":"`+strategy+`","selectedNode":"removed"},"advanced-save"]`)
 		attachMockRunningCore(t, s, ctrl, "https://sub.invalid")
 		if snap := callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "JP-01" || snap.Strategy != strategy {

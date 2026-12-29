@@ -1,15 +1,13 @@
 import { scrollViewport } from '../../desktop/scrollbar';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { regionEntries, isStrategyGroupName } from '../../../shared/regionCatalog';
 import type { AppSettingsInput, AppSnapshot, DelayTestTarget, DelayTestTimeoutMs } from '../../../shared/ipc';
-import type { ActionMessage } from '../../actionMessages';
-import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
+import { SettingsControlState, SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
 import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 
 type AdvancedTabProps = {
   snapshot: AppSnapshot;
   busy: boolean;
-  message: ActionMessage;
   onSave: (settings: AppSettingsInput) => void;
 };
 
@@ -33,85 +31,28 @@ const delayTestTimeoutOptions: ReadonlyArray<{ value: DelayTestTimeoutMs; label:
   { value: 5000, label: '5 秒' }
 ];
 
-export function AdvancedTab({ snapshot, busy, message, onSave }: AdvancedTabProps) {
+export function AdvancedTab({ snapshot, busy, onSave }: AdvancedTabProps) {
   const running = snapshot.status === 'running';
   const mixedPort = snapshot.network?.mixedPort;
   const savedPort = snapshot.features.customMixedPort ?? 0;
-  const savedPortMode: PortMode = savedPort > 0 ? 'custom' : 'auto';
-  const [portMode, setPortMode] = useState<PortMode>(savedPortMode);
-  const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '17890');
-  const [portDirty, setPortDirty] = useState(false);
+  const pendingPort = useContext(SettingsControlState).pending?.customMixedPort;
+  const [draft, setDraft] = useState<string>();
   const [portError, setPortError] = useState('');
-  const pendingSavedPortRef = useRef<number | undefined>(undefined);
-  const pendingSawBusyRef = useRef(false);
-  const prevBusyRef = useRef(busy);
-  const prevSavedPortRef = useRef(savedPort);
-  const prevMessageRef = useRef(message);
+  const portMode: PortMode =
+    pendingPort === 0 || (!savedPort && draft === undefined && !pendingPort) ? 'auto' : 'custom';
+  const portDraft = draft ?? String(pendingPort || savedPort || 17890);
+  const portDirty = portDraft.trim() !== String(savedPort);
 
   useEffect(() => {
-    const savedPortChanged = prevSavedPortRef.current !== savedPort;
-    const busyEnded = prevBusyRef.current && !busy;
-    const newErrorMessage = prevMessageRef.current !== message && message.tone === 'error' && Boolean(message.text);
-    prevSavedPortRef.current = savedPort;
-    prevBusyRef.current = busy;
-    prevMessageRef.current = message;
-
-    const pending = pendingSavedPortRef.current;
-    if (pending !== undefined) {
-      if (savedPort === pending) {
-        pendingSavedPortRef.current = undefined;
-        pendingSawBusyRef.current = false;
-        setPortDirty(false);
-        setPortMode(savedPortMode);
-        if (savedPort > 0) setPortDraft(String(savedPort));
-        setPortError('');
-        return;
-      }
-      if (busy) {
-        pendingSawBusyRef.current = true;
-        return;
-      }
-      if ((busyEnded && pendingSawBusyRef.current) || newErrorMessage) {
-        pendingSavedPortRef.current = undefined;
-        pendingSawBusyRef.current = false;
-        if (pending === 0) {
-          setPortDirty(false);
-          setPortMode(savedPortMode);
-          if (savedPort > 0) setPortDraft(String(savedPort));
-          setPortError('');
-        }
-      }
-      return;
-    }
-
-    if (savedPortChanged && !portDirty) {
-      setPortMode(savedPortMode);
-      if (savedPort > 0) setPortDraft(String(savedPort));
-      setPortError('');
-    }
-  }, [savedPort, savedPortMode, busy, message, portDirty]);
+    if (savedPort && draft === String(savedPort)) setDraft(undefined);
+  }, [draft, savedPort]);
 
   const delayTestTarget = snapshot.features.delayTestTarget ?? 'auto';
   const delayTestTimeoutMs = snapshot.features.delayTestTimeoutMs ?? 2000;
   function handlePortModeChange(next: PortMode) {
-    setPortMode(next);
     setPortError('');
-    if (next === 'auto') {
-      if (savedPort !== 0) {
-        pendingSavedPortRef.current = 0;
-        pendingSawBusyRef.current = false;
-        setPortDirty(true);
-        onSave({ customMixedPort: 0 });
-      } else {
-        pendingSavedPortRef.current = undefined;
-        pendingSawBusyRef.current = false;
-        setPortDirty(false);
-      }
-      return;
-    }
-    pendingSavedPortRef.current = undefined;
-    pendingSawBusyRef.current = false;
-    setPortDirty(savedPort === 0 || portDraft.trim() !== String(savedPort));
+    setDraft(next === 'custom' ? portDraft : undefined);
+    if (next === 'auto' && savedPort) onSave({ customMixedPort: 0 });
   }
 
   function applyCustomPort() {
@@ -127,16 +68,8 @@ export function AdvancedTab({ snapshot, busy, message, onSave }: AdvancedTabProp
       return;
     }
     setPortError('');
-    if (parsed === savedPort) {
-      pendingSavedPortRef.current = undefined;
-      pendingSawBusyRef.current = false;
-      setPortDirty(false);
-    } else {
-      pendingSavedPortRef.current = parsed;
-      pendingSawBusyRef.current = false;
-      setPortDirty(true);
-    }
-    onSave({ customMixedPort: parsed });
+    setDraft(parsed === savedPort ? undefined : String(parsed));
+    if (parsed !== savedPort) onSave({ customMixedPort: parsed });
   }
 
   const { snifferEnabled, dnsSystemFallback = false } = snapshot.features;
@@ -258,10 +191,8 @@ export function AdvancedTab({ snapshot, busy, message, onSave }: AdvancedTabProp
                   maxLength={5}
                   placeholder="17890"
                   onChange={(event) => {
-                    const nextValue = event.target.value;
                     setPortError('');
-                    setPortDraft(nextValue);
-                    setPortDirty(savedPort === 0 || nextValue.trim() !== String(savedPort));
+                    setDraft(event.target.value);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {

@@ -11,12 +11,6 @@ var ipHelper = windows.NewLazySystemDLL("iphlpapi.dll")
 var tcpTable = ipHelper.NewProc("GetExtendedTcpTable")
 var udpTable = ipHelper.NewProc("GetExtendedUdpTable")
 
-// MIB_TCPROW_OWNER_PID and MIB_UDPROW_OWNER_PID. Both ports are stored in
-// network byte order. Only loopback listeners owned by this core qualify.
-func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
-	return ownsIPv4Listeners(pid, udp, false, ports...)
-}
-
 func OwnsTunnelTarget(target TunnelTarget) bool {
 	if target.ProcessID == 0 || target.MixedPort == target.DNSPort ||
 		target.MixedPort < 1024 || target.MixedPort > 65535 ||
@@ -50,7 +44,8 @@ func readIPv4OwnerTable(udp bool) ([]uint32, int, int, bool) {
 	return nil, 0, 0, false
 }
 
-func ownsIPv4Listeners(pid uint32, udp, allowAny bool, ports ...int) bool {
+// MIB_TCPROW_OWNER_PID and MIB_UDPROW_OWNER_PID store ports in network byte order.
+func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
 	if pid == 0 || len(ports) == 0 {
 		return false
 	}
@@ -74,10 +69,10 @@ func ownsIPv4Listeners(pid uint32, udp, allowAny bool, ports ...int) bool {
 			}
 			addr := row[offset]
 			rowPID := row[width-1]
-			if addr == 0x0100007f && rowPID != pid {
-				return false
-			}
-			if rowPID == pid && (addr == 0x0100007f || (allowAny && addr == 0)) {
+			if addr == 0x0100007f {
+				if rowPID != pid {
+					return false
+				}
 				found = true
 			}
 		}
@@ -121,22 +116,12 @@ func ownsMixedPortListener(pid uint32, udp bool, port int) bool {
 			}
 		}
 	}
-	if otherLoopback {
-		return false
-	}
-	if ownLoopback {
-		return true
-	}
-	if otherWildcard4 {
-		return false
-	}
-	if ownWildcard4 {
-		return true
-	}
-	return ownsIPv6WildcardListener(pid, udp, port)
+	return mixedPortOwnershipDecision(ownLoopback, ownWildcard4, otherLoopback, otherWildcard4, func() bool {
+		return ownsIPv6WildcardListener(pid, udp, port)
+	})
 }
 
-func mixedPortOwnershipDecision(ownLoopback, ownWildcard4, otherLoopback, otherWildcard4, ownWildcard6 bool) bool {
+func mixedPortOwnershipDecision(ownLoopback, ownWildcard4, otherLoopback, otherWildcard4 bool, ownWildcard6 func() bool) bool {
 	if otherLoopback {
 		return false
 	}
@@ -149,7 +134,7 @@ func mixedPortOwnershipDecision(ownLoopback, ownWildcard4, otherLoopback, otherW
 	if ownWildcard4 {
 		return true
 	}
-	return ownWildcard6
+	return ownWildcard6()
 }
 
 func hasLoopbackShadowListener(port int) bool {

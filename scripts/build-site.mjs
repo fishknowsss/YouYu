@@ -81,6 +81,7 @@ async function buildDemo(outDir) {
         preserveEntrySignatures: 'strict',
         output: {
           manualChunks(id) {
+            if (/\/node_modules\/tldts(?:-core)?\//.test(id)) return 'domain';
             if (id.includes('node_modules')) return 'react';
             if (id.includes('/renderer/components/PetSprite') || id.includes('/renderer/pet/atlas'))
               return 'pet-sprite';
@@ -95,7 +96,7 @@ async function buildDemo(outDir) {
   });
   await writeFile(join(outDir, 'version.json'), JSON.stringify({ version: macVersion }) + '\n');
   const notices = await Promise.all(
-    ['react', 'react-dom', 'scheduler'].map(async (name) => {
+    ['react', 'react-dom', 'scheduler', 'tldts', 'tldts-core'].map(async (name) => {
       const license = await readFile(new URL(`node_modules/${name}/LICENSE`, root), 'utf8');
       return `${name}\n${license.trim()}\n`;
     })

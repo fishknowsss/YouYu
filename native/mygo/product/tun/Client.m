@@ -83,19 +83,11 @@ void YYTunnelClose(void) {
 const char *YYHostHash(void) {
   @autoreleasepool {
     SecCodeRef code = NULL;
-    CFDictionaryRef details = NULL;
     if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess)
       return NULL;
-    OSStatus result = SecCodeCopySigningInformation(code, kSecCSSigningInformation, &details);
+    NSString *hash = YYHostIdentity(code);
     CFRelease(code);
-    if (result != errSecSuccess || !details) return NULL;
-    NSDictionary *info = CFBridgingRelease(details);
-    NSData *unique = info[(__bridge NSString *)kSecCodeInfoUnique];
-    if (unique.length != 20 || ![info[(__bridge NSString *)kSecCodeInfoIdentifier] isEqual:YYHost]) return NULL;
-    NSMutableString *hash = [NSMutableString string];
-    const uint8_t *bytes = unique.bytes;
-    for (NSUInteger i = 0; i < unique.length; i++) [hash appendFormat:@"%02x", bytes[i]];
-    return strdup(hash.UTF8String);
+    return hash ? strdup(hash.UTF8String) : NULL;
   }
 }
 

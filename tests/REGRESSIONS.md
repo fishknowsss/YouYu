@@ -49,12 +49,12 @@
 | 529b46b | 两组自动端口连续冲突后无法启动 | 已跑 | [`TestRuntimePortsBothSequencesBlocked`](../native/mygo/internal/biz/ports_test.go) |
 | 85cfecc | 并行启动抢占尚未绑定的端口 | 已跑 | [`TestOverlappingLaunchesReserveAllListenersUntilAdmission`](../native/mygo/internal/biz/ports_test.go) |
 | 2.0.1 | Mac 重启反复访问密钥服务 | 已跑 | [`TestDarwinDeviceKeyCacheAvoidsHelperPromptOnRestart`](../native/mygo/internal/biz/platform_darwin_test.go) |
-| 2.1.1 | TUN 监控依赖主窗、停止后未释放 | 已跑 | [`TestMacTUNMonitorIndependentOfSnapshotAndCancelable`](../native/mygo/internal/biz/stability_fixes_test.go) |
-| 2.1.1 | TUN 退出被健康探测阻塞 | 已跑 | [`TestStopLockedCancelsInFlightSampleAndTryCheckTunnelHealthIsCancelable`](../native/mygo/internal/biz/stability_fixes_test.go) |
+| 2.1.1 | TUN 监控依赖主窗、停止后未释放 | 已跑 | [`TestMacTUNMonitorIndependentOfSnapshotAndCancelable`](../native/mygo/internal/biz/tunnel_session_test.go) |
+| 2.1.1 | TUN 退出被健康探测阻塞 | 已跑 | [`TestStopLockedCancelsInFlightSampleAndTryCheckTunnelHealthIsCancelable`](../native/mygo/internal/biz/service_lifecycle_test.go) |
 | 2.1.1 | Windows 隧道执行目录不受保护 | 托管 | [`TestStagedCoreVerificationACLAndJunctionRejection`](../native/mygo/internal/tunwin/relay_windows_test.go) |
 | 2.1.1 | 隧道接受了非目标调用进程 | 托管 | [`TestTunnelRejectsOtherPipeClientAndCancellation`](../native/mygo/internal/tunwin/pipe_windows_test.go) |
 | 2.1.5 | Windows 代理恢复顺序错误 | 托管 | [`TestWindowsRetryableRenameErrorsAndReverseRestoreOrder`](../native/mygo/internal/biz/platform_windows_test.go) |
-| 2.1.5 | 仅隧道仍修改系统代理 | 已跑 | [`TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls`](../native/mygo/internal/biz/upgrade_215_test.go) |
+| 2.1.5 | 仅隧道仍修改系统代理 | 已跑 | [`TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls`](../native/mygo/internal/biz/tunnel_session_test.go) |
 | 2.2.3 | 虚拟网卡进入局域网地址或出口列表 | 托管 | [`TestWindowsRetryableRenameErrorsAndReverseRestoreOrder`](../native/mygo/internal/biz/platform_windows_test.go) |
 | 2.2.3 | Windows 代理绕过范围过宽 | 托管 | [`TestWindowsRetryableRenameErrorsAndReverseRestoreOrder`](../native/mygo/internal/biz/platform_windows_test.go) |
 | 2.3.5 | Mac 中断恢复时覆盖用户改动 | 已跑 | [`TestDarwinPlatformSwiftNetworksetupAndIsolatedChecks`](../native/mygo/internal/biz/platform_darwin_test.go) |
@@ -80,31 +80,31 @@
 | 1.5.10 | 订阅健康检查保留不安全的 HTTP 探测地址 | 已跑 | [`TestBuildMihomoConfigIPDirectDoHAndSecurityBounds`](../native/mygo/internal/biz/service_test.go) |
 | 1.5.10 | 恢复缓存时生成不同节点、分组和规则 | 已跑 | [`TestLiveBootAdmission`](../native/mygo/internal/biz/subscription_perf_test.go) |
 | 1.5.11 | 托盘菜单重复放置修复动作 | 已跑 | [`TestTrayRepairActionInMainMenuOnly`](../native/mygo/tray_menu_test.go) |
-| 1.8.6 | 同一运行实例暂时读不到节点时丢失列表 | 旧版 | [`TestSnapshotRetainsOnlyCurrentCatalogDuringOutage`](../native/mygo/internal/biz/v235_features_test.go) 回归在 `e669a0b` 的业务逻辑上复现。临时失败、失效、恢复和托盘操作边界 |
+| 1.8.6 | 同一运行实例暂时读不到节点时丢失列表 | 旧版 | [`TestSnapshotRetainsOnlyCurrentCatalogDuringOutage`](../native/mygo/internal/biz/node_memory_test.go) 回归在 `e669a0b` 的业务逻辑上复现。临时失败、失效、恢复和托盘操作边界 |
 | 1.7.7 | 优选地区失败后未回退到健康候选 | 已跑 | [`TestLiveAutomaticChoice`](../native/mygo/internal/biz/auto_selection_test.go) |
 | 1.8.6 | 更换订阅失败覆盖旧缓存 | 已跑 | [`TestFailedSubscriptionNeverReplacesCache`](../native/mygo/internal/biz/subscription_test.go) |
 | 1.8.6 | 运行中换订阅失败丢失旧连接 | 已跑 | [`TestLiveRunningSourceRollbackAndSameBody`](../native/mygo/internal/biz/delivery_test.go) |
 | 1.8.6 | 混合订阅未刷新外部列表 | 已跑 | [`TestLiveRefreshExternalLists`](../native/mygo/internal/biz/provider_refresh_test.go) |
-| 1.8.7 | 节点读取失败把运行中的代理显示为已停止 | 已跑 | [`TestManualNodeMemoryAcrossDisconnectedProxyErrorAndRestart`](../native/mygo/internal/biz/v235_features_test.go) |
-| 1.8.7 | 局域网和本机域名被外部规则接管 | 已跑 | [`TestRulesetOrderingAntiExit78AndDNS`](../native/mygo/internal/biz/stability_fixes_test.go) |
+| 1.8.7 | 节点读取失败把运行中的代理显示为已停止 | 已跑 | [`TestManualNodeMemoryAcrossDisconnectedProxyErrorAndRestart`](../native/mygo/internal/biz/node_memory_test.go) |
+| 1.8.7 | 局域网和本机域名被外部规则接管 | 已跑 | [`TestRulesetOrderingAntiExit78AndDNS`](../native/mygo/internal/biz/smart_routing_test.go) |
 | 9661e46 | 裁剪客户端出站或漏掉 gVisor | 已跑 | [`validate:mihomo`](../scripts/validate-mihomo-runtime.mjs) 检查二进制、25 种出站和混合配置 |
 | 8f803f4 | WireGuard 首包丢失 | 已跑 | [`TestYouYuWireGuard`](../resources/mihomo/config/youyu_wireguard_test.go) |
 | ed6f5e2 | 外部节点未就绪就报告连接成功 | 已跑 | [`TestLiveConditionalRefresh`](../native/mygo/internal/biz/subscription_perf_test.go) |
 | 2.1.1 | 订阅重定向泄露源地址或降级 | 已跑 | [`TestSubscriptionRedirectDoesNotLeakSourceOrDowngrade`](../native/mygo/internal/biz/subscription_test.go) |
-| 2.1.1 | 外部订阅指向内网、跨源复用规则 | 已跑 | [`TestSSRFProductionBlockingAndProviderScoping`](../native/mygo/internal/biz/stability_fixes_test.go) |
-| 2.1.1 | 仅隧道下未走本地已验证代理回退 | 已跑 | [`TestTUNOnlySubscriptionFallbackPrefersLocalMihomoProxy`](../native/mygo/internal/biz/upgrade_215_test.go) |
-| 2.1.1 | 残留外部子规则或失效规则集引用 | 已跑 | [`TestRuleProvidersUseDisambiguatedTargetAndSubRulesSanitized`](../native/mygo/internal/biz/stability_fixes_test.go) |
-| 2.1.1 | 自定义规则顺序被覆盖 | 已跑 | [`TestUserRulesNormalizationPriorityAndOfflinePersistence`](../native/mygo/internal/biz/v220_features_test.go) |
-| 2.1.1 | 运行中新建订阅重复创建 | 已跑 | [`TestSaveSubscriptionProfileWhileRunningCreatesOnce`](../native/mygo/internal/biz/stability_fixes_test.go) |
-| 2.1.1 | 删除订阅时锁住请求或误报切换故障 | 已跑 | [`TestDeleteSubscriptionProfileUnlockedFetchAndDegradeError`](../native/mygo/internal/biz/stability_fixes_test.go) |
+| 2.1.1 | 外部订阅指向内网、跨源复用规则 | 已跑 | [`TestSSRFProductionBlockingAndProviderScoping`](../native/mygo/internal/biz/subscription_validation_test.go) |
+| 2.1.1 | 仅隧道下未走本地已验证代理回退 | 已跑 | [`TestTUNOnlySubscriptionFallbackPrefersLocalMihomoProxy`](../native/mygo/internal/biz/tunnel_session_test.go) |
+| 2.1.1 | 残留外部子规则或失效规则集引用 | 已跑 | [`TestRuleProvidersUseDisambiguatedTargetAndSubRulesSanitized`](../native/mygo/internal/biz/smart_routing_test.go) |
+| 2.1.1 | 自定义规则顺序被覆盖 | 已跑 | [`TestUserRulesNormalizationPriorityAndOfflinePersistence`](../native/mygo/internal/biz/user_rules_test.go) |
+| 2.1.1 | 运行中新建订阅重复创建 | 已跑 | [`TestSaveSubscriptionProfileWhileRunningCreatesOnce`](../native/mygo/internal/biz/subscription_profiles_test.go) |
+| 2.1.1 | 删除订阅时锁住请求或误报切换故障 | 已跑 | [`TestDeleteSubscriptionProfileUnlockedFetchAndDegradeError`](../native/mygo/internal/biz/subscription_profiles_test.go) |
 | 2.1.1 | 同名节点或共享策略组的健康记录互相覆盖 | 已跑 | [`TestHealthScopeAndRollback`](../native/mygo/internal/biz/node_health_test.go) |
-| 2.1.1 | 首个节点失败就放弃整个地区 | 已跑 | [`TestStrictRegionSelectionSkipsFailingCandidate`](../native/mygo/internal/biz/stability_fixes_test.go) |
+| 2.1.1 | 首个节点失败就放弃整个地区 | 已跑 | [`TestStrictRegionSelectionSkipsFailingCandidate`](../native/mygo/internal/biz/auto_selection_test.go) |
 | 2.1.1 | 单条手动节点被判定无订阅 | 已跑 | [`nodeFavoritesAndShortcuts`](../tests/renderer/nodeFavoritesAndShortcuts.test.tsx) |
 | 2.1.1 | 订阅更换后复用原线路的测试结果 | 已跑 | [`TestLiveSubscriptionRouteIdentity`](../native/mygo/internal/biz/route_identity_test.go) |
 | f872661 | 普通英文单词误判为国家代码 | 旧版 | [`TestTrayRegionMatcherCaseSensitivityAndDedicatedLines`](../native/mygo/tray_menu_test.go) |
 | 2.2.3 | 连接快捷规则误选代理内核进程 | 已跑 | [`connectionsPage`](../tests/renderer/connectionsPage.test.tsx) |
-| 2.3.5 | 重启或断开时手选节点被自动选择覆盖 | 已跑 | [`TestManualNodeMemoryAcrossDisconnectedProxyErrorAndRestart`](../native/mygo/internal/biz/v235_features_test.go) |
-| 2.3.5 | 再次启动丢失套餐缓存 | 已跑 | [`TestSubscriptionUserinfoPersistenceLocalAndCloud`](../native/mygo/internal/biz/v235_features_test.go) |
+| 2.3.5 | 重启或断开时手选节点被自动选择覆盖 | 已跑 | [`TestManualNodeMemoryAcrossDisconnectedProxyErrorAndRestart`](../native/mygo/internal/biz/node_memory_test.go) |
+| 2.3.5 | 再次启动丢失套餐缓存 | 已跑 | [`TestSubscriptionUserinfoPersistenceLocalAndCloud`](../native/mygo/internal/biz/subscription_profiles_test.go) |
 | 2.3.6 | 简洁模式重连覆盖原模式和节点 | 已跑 | [`appBehavior`](../tests/renderer/appBehavior.test.tsx) |
 | 2.3.7 | 重启时清理仍然共享的订阅文件 | 已跑 | [`TestSubscriptionCleanupProtectsScopedAndUnmanagedFiles`](../native/mygo/internal/biz/subscription_cleanup_test.go) |
 | 2.3.7 | 套餐信息写入失败后不能重试 | 已跑 | [`TestQuotaRecoversFromEitherWriteFailureAndCannotTrapExit`](../native/mygo/internal/biz/subscription_cleanup_test.go) |
@@ -113,12 +113,12 @@
 | 2.4.0 | 英文正常节点被公告过滤 | 已跑 | [`TestNoticeFilterNarrowedEnglishPatterns`](../native/mygo/internal/biz/arch_governance_test.go) |
 | 2.4.0 | 部分超时的节点仍评为最快 | 已跑 | [`TestAutoBatchRejectsFlakyAndExposesUnstable`](../native/mygo/internal/biz/auto_selection_test.go) |
 | 2.4.0 | 验证或地区限制页误判为可用 | 已跑 | [`TestConnectivityClassificationAndTrace`](../native/mygo/internal/biz/service_test.go) |
-| eecd210 | 节点名空格被删除、自动分组目标无效 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_v240_test.go) |
-| eecd210 | 提供商名空格导致 use 引用失效 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_v240_test.go) |
-| 590a35c | 同名导入组接管内置策略 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_v240_test.go) |
+| eecd210 | 节点名空格被删除、自动分组目标无效 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_test.go) |
+| eecd210 | 提供商名空格导致 use 引用失效 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_test.go) |
+| 590a35c | 同名导入组接管内置策略 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_test.go) |
 | eecd210 | 保存时去掉手选节点两端空格 | 回放 | [`TestWindowPreferenceRoundTrip`](../native/mygo/internal/biz/window_request_test.go) |
 | eecd210 | 重新读盘时合并仅空格不同的收藏 | 回放 | [`TestWindowPreferenceRoundTrip`](../native/mygo/internal/biz/window_request_test.go) |
-| eecd210 | 关闭增强 DNS 后监听器消失 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_v240_test.go) |
+| eecd210 | 关闭增强 DNS 后监听器消失 | 回放 | [`TestGeneratedRoutingReferences`](../native/mygo/internal/biz/smart_routing_test.go) |
 | eecd210 | 订阅 401 误判为登记失败 | 回放 | [`TestLiveUpgradeSubscriptionAndRepair`](../native/mygo/internal/biz/repair_test.go) |
 | 2.4.1 | 被拒绝的订阅修复仍报告成功或替换缓存 | 已跑 | [`TestLiveUpgradeSubscriptionAndRepair`](../native/mygo/internal/biz/repair_test.go) |
 | 2be1172 | 虚拟 DNS 导致公网订阅被当成内网 | 回放 | [`TestSubscriptionVirtualDNS`](../native/mygo/internal/biz/subscription_dns_test.go) |
@@ -195,10 +195,10 @@
 | 2.0 | 桌宠偏好损坏拖垮整份数据迁移 | 已跑 | [`TestPetPreferencesAreOptional`](../native/mygo/internal/biz/migration_test.go) |
 | 2.0 | 数据迁移中断留下半成品或覆盖未来版本 | 已跑 | [`TestMigrationIsAtomicAndRejectsFutureSchema`](../native/mygo/internal/biz/migration_test.go) |
 | 2.0 | 配置损坏时无法导出诊断 | 已跑 | [`TestDiagnosticExportAfterSettingsFailure`](../native/mygo/internal/biz/diagnostics_test.go) |
-| 2.1.1 | 带空格或中文的用户路径脱敏不完整 | 已跑 | [`TestDiagnosticsSpaceUsernameAndExportTargetIPRedaction`](../native/mygo/internal/biz/stability_fixes_test.go) |
-| 2.1.5 | Windows 文件临时占用使写入失败 | 已跑 | [`TestWriteFileAtomicRetriesTransientWindowsErrors`](../native/mygo/internal/biz/upgrade_215_test.go) |
-| a958aff | 直接读取旧设置忘记隐藏桌宠 | 旧版 | [`TestLegacyHiddenPetMigratesToDesktopPetDisabled`](../native/mygo/internal/biz/v235_features_test.go) |
-| 54fb192 | 导入旧档案时单独丢失桌宠隐藏偏好 | 旧版 | [`TestLegacyHiddenPetMigratesToDesktopPetDisabled`](../native/mygo/internal/biz/v235_features_test.go) |
+| 2.1.1 | 带空格或中文的用户路径脱敏不完整 | 已跑 | [`TestDiagnosticsSpaceUsernameAndExportTargetIPRedaction`](../native/mygo/internal/biz/diagnostics_test.go) |
+| 2.1.5 | Windows 文件临时占用使写入失败 | 已跑 | [`TestWriteFileAtomicRetriesTransientWindowsErrors`](../native/mygo/internal/biz/settings_recovery_test.go) |
+| a958aff | 直接读取旧设置忘记隐藏桌宠 | 旧版 | [`TestLegacyHiddenPetMigratesToDesktopPetDisabled`](../native/mygo/internal/biz/settings_recovery_test.go) |
+| 54fb192 | 导入旧档案时单独丢失桌宠隐藏偏好 | 旧版 | [`TestLegacyHiddenPetMigratesToDesktopPetDisabled`](../native/mygo/internal/biz/settings_recovery_test.go) |
 | 2.3.7 | 停止前丢失较慢的最终流量读数 | 已跑 | [`TestTrafficSlowFinalSample`](../native/mygo/internal/biz/traffic_tracker_test.go) |
 | 2.3.7 | 停止时忽略已有较新的有效读数 | 已跑 | [`TestTrafficLastReadingOnStop`](../native/mygo/internal/biz/traffic_tracker_test.go) |
 | 2.3.7 | 换线瞬间流量记到新节点 | 已跑 | [`TestLiveNodeTrafficBoundary`](../native/mygo/internal/biz/route_recovery_test.go) |
@@ -287,7 +287,7 @@
 | 7c7d3af | Windows 复用进程号导致误判子进程 | 托管 | [`TestWindowsProductProcessIdentity`](../native/mygo/product_windows_test.go) |
 | 68ef773 | 并发检查耗尽托管机资源 | 已跑 | [并发上限](tooling/checkPool.test.mjs) 1、2 和 64 核模拟，保证任务和失败均不丢失。非极端资源压力测试 |
 | d077a02 | 测试夹具只占 TCP 导致 UDP 冲突 | 已跑 | [`TestPortPairFixtureReservesBothProtocols`](../native/mygo/internal/biz/ports_test.go) |
-| 11ffc62 | Mac 健康测试错误依赖宿主平台 | 已跑 | [`TestTunnelMonitorUsesAdapterPlatform`](../native/mygo/internal/biz/stability_fixes_test.go) 同一宿主机分别验证两种平台适配器 |
+| 11ffc62 | Mac 健康测试错误依赖宿主平台 | 已跑 | [`TestTunnelMonitorUsesAdapterPlatform`](../native/mygo/internal/biz/tunnel_session_test.go) 同一宿主机分别验证两种平台适配器 |
 | 4764bde | Wrangler 与 Workers 类型依赖不兼容 | 托管 | [`npm ci`](../.github/workflows/validate.yml) 安装及两个 Worker 的严格类型检查与干构建 |
 | 3fb3b6e | 失效的 Go 引用阻断 Mac 编译 | 已跑 | [`vet`](../scripts/desktop.mjs) 编译本机和 youyucheck 两套文件 |
 | 9d9a2de | 已锁定的依赖后来披露安全问题 | 旧版 | [`npm audit`](../.github/workflows/validate.yml) 全量 npm 依赖含开发工具。旧锁文件检出公告，当前锁文件通过 |

@@ -14,6 +14,7 @@ import (
 )
 
 var ErrWebViewBusy = errors.New("上次运行的 YouYu 仍在使用窗口数据，请稍后重试。若持续出现，请保存工作后重启 Windows。")
+var errWebViewRecord = errors.New("窗口记录中有无法识别的内容，已保留原文件。请退出 YouYu 后检查本地应用数据中 YouYu 的 .webview-sessions 文件夹。")
 
 // Reserve the profile before creating any controller, while the app owns
 // its single-instance lock. A crash or a stalled write must not require a
@@ -160,7 +161,7 @@ func checkWebViewOwners(dir, own string, browserDeadline time.Time) error {
 		}
 		var s WebViewSession
 		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() || !entry.IsDir() {
-			return errors.New("无法确认窗口数据的使用状态")
+			return errWebViewRecord
 		}
 		s.marker = filepath.Join(dir, entry.Name())
 		if err := s.checkReleased(browserDeadline); err != nil {
@@ -420,7 +421,7 @@ func (s *WebViewSession) checkSavedBrowsers(deadline time.Time) error {
 		var pid uint32
 		var born int64
 		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &pid, &born); err != nil || !entry.IsDir() || pid == 0 || born < s.born || entry.Name() != fmt.Sprintf("%d-%d", pid, born) {
-			return ErrWebViewBusy
+			return errWebViewRecord
 		}
 		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 		if err == nil {

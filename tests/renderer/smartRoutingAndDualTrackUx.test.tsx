@@ -64,7 +64,6 @@ describe('2A AI routing & dual-track UX refinements', () => {
           onStop={vi.fn()}
           onRepair={vi.fn()}
           onModeChange={vi.fn()}
-          onStrategyChange={vi.fn()}
           onOpenNodes={vi.fn()}
           onUsageModeChange={vi.fn()}
           onInstallUpdate={vi.fn()}
@@ -109,7 +108,6 @@ describe('2A AI routing & dual-track UX refinements', () => {
           onStop={vi.fn()}
           onRepair={vi.fn()}
           onModeChange={vi.fn()}
-          onStrategyChange={vi.fn()}
           onOpenNodes={vi.fn()}
           onUsageModeChange={vi.fn()}
           onInstallUpdate={vi.fn()}
@@ -211,6 +209,16 @@ describe('2A AI routing & dual-track UX refinements', () => {
     expect(buildTerminalProxyCommand(17890, 'Win32')).toBe(buildTerminalProxyCommand(17890, 'windows'));
     expect(buildTerminalProxyCommand(17890, 'macos')).toContain('export http_proxy=http://127.0.0.1:17890');
     expect(buildTerminalProxyCommand(17890, 'macos')).toContain('NO_PROXY=127.0.0.1,localhost,::1');
+    const vars = Object.fromEntries(
+      buildTerminalProxyCommand(17890, 'darwin')
+        .split(' ')
+        .slice(1)
+        .map((v) => v.split('='))
+    );
+    for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY']) {
+      expect(vars[key]).toBeTruthy();
+      expect(vars[key]).toBe(vars[key.toLowerCase()]);
+    }
     expect(buildTerminalProxyCommand(17890, 'windows')).toContain('$env:HTTP_PROXY="http://127.0.0.1:17890"');
     expect(buildTerminalProxyCommand(17890, 'windows')).toContain('$env:NO_PROXY="127.0.0.1,localhost,::1"');
 

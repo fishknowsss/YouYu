@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -84,7 +83,6 @@ type MihomoConfigInput struct {
 	AllowLan               bool
 	SubscriptionConfigText string
 	ProviderFile           string
-	RemoteConfig           *RemoteControlConfig
 	UserRules              []UserRule
 	Ports                  RuntimePorts
 	PhysicalInterface      string // required when TUNEnabled == true
@@ -119,6 +117,7 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 
 	var cfg map[string]any
 	managed := true
+	dialers := indexDialerTargets(parsed)
 	if parsed != nil {
 		cfg = buildSubscriptionMap(in, parsed)
 		managed = cfg == nil
@@ -139,6 +138,9 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 	}
 	if in.RuleProfile == "ruleset" {
 		addReleaseRoute(cfg)
+	}
+	if err := dialers.bind(cfg); err != nil {
+		return nil, 0, err
 	}
 	if in.ProviderFile != "" {
 		providers := cfg["proxy-providers"].(map[string]any)
@@ -357,7 +359,7 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 	} else {
 		proxyTarget = disambiguateInlineProxyCollisions(merged, nil, proxyTarget)
 		sanitizeSubRules(merged, removedRuleProviders)
-		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders, in.UserRules...)
+		merged["rules"] = buildSubscriptionRules(proxyTarget, in.UserRules, merged["rules"], removedRuleProviders)
 	}
 	return merged
 }
@@ -394,7 +396,6 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 		name, _ := m["name"].(string)
 		if !IsBlockedSelectableNodeName(name) {
 			if unique := namesInUse.claim(name, reservedGroups[name]); unique != name {
-				m = maps.Clone(m)
 				name = unique
 				m["name"] = unique
 			}
@@ -410,7 +411,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	if in.RuleProfile == "ruleset" {
 		in.applySmartRules(cfg, SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, true)
 	} else {
-		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
+		cfg["rules"] = buildSubscriptionRules(SelectorName, in.UserRules, nil, nil)
 	}
 	return cfg
 }
@@ -440,7 +441,7 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	if in.RuleProfile == "ruleset" {
 		in.applySmartRules(cfg, SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, true)
 	} else {
-		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
+		cfg["rules"] = buildSubscriptionRules(SelectorName, in.UserRules, nil, nil)
 	}
 	return cfg
 }
@@ -604,6 +605,94 @@ func (used nodeNames) claim(name string, reserved bool) string {
 			return next
 		}
 	}
+}
+
+// Keep references to the original proxy objects. Both import paths rename them
+// in place, and a dialer may precede its target or itself depend on another.
+type dialerTargets map[string][]map[string]any
+
+func indexDialerTargets(parsed map[string]any) dialerTargets {
+	proxies, _ := parsed["proxies"].([]any)
+	var targets dialerTargets
+	for _, raw := range proxies {
+		proxy, _ := raw.(map[string]any)
+		if via := stringField(proxy["dialer-proxy"]); via != "" {
+			if targets == nil {
+				targets = make(dialerTargets)
+			}
+			targets[via] = nil
+		}
+	}
+	if targets == nil {
+		return nil
+	}
+	groups, _ := parsed["proxy-groups"].([]any)
+	for _, raw := range groups {
+		group, _ := raw.(map[string]any)
+		delete(targets, stringField(group["name"]))
+	}
+	for _, raw := range proxies {
+		proxy, _ := raw.(map[string]any)
+		name := stringField(proxy["name"])
+		if list, ok := targets[name]; ok {
+			targets[name] = append(list, proxy)
+		}
+	}
+	return targets
+}
+
+func (targets dialerTargets) bind(cfg map[string]any) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	proxies, _ := cfg["proxies"].([]any)
+	groups, _ := cfg["proxy-groups"].([]any)
+	reserved := make(map[string]bool, len(groups))
+	for _, raw := range groups {
+		g, _ := raw.(map[string]any)
+		reserved[stringField(g["name"])] = true
+	}
+	visible := len(proxies)
+	id := 0
+	for i := 0; i < len(proxies); i++ {
+		proxy, _ := proxies[i].(map[string]any)
+		via := stringField(proxy["dialer-proxy"])
+		matches := targets[via]
+		if len(matches) == 0 {
+			continue
+		}
+		if len(matches) != 1 {
+			return errors.New("中转节点重名，请在订阅中为它们设置不同的名称")
+		}
+		target := matches[0]
+		if target["name"] == via && IsBlockedSelectableNodeName(via) {
+			// Retain only reachable dependencies after building selectable groups.
+			for {
+				id++
+				name := fmt.Sprintf("YouYu 订阅中转 %d", id)
+				if _, referenced := targets[name]; !referenced && !reserved[name] {
+					target["name"] = name
+					break
+				}
+			}
+			proxies = append(proxies, target)
+		}
+		proxy["dialer-proxy"] = target["name"]
+	}
+	if len(proxies) > visible {
+		cfg["proxies"] = proxies
+		for _, raw := range groups {
+			g, _ := raw.(map[string]any)
+			if g["include-all"] == true || g["include-all-proxies"] == true {
+				filter := "^YouYu 订阅中转 [0-9]+$"
+				if old := stringField(g["exclude-filter"]); old != "" {
+					filter = old + "\x60" + filter
+				}
+				g["exclude-filter"] = filter
+			}
+		}
+	}
+	return nil
 }
 
 func disambiguateInlineProxyCollisions(cfg map[string]any, addedGroups []any, proxyTarget string) string {

@@ -1,281 +1,210 @@
+// @vitest-environment jsdom
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
-const tokensSource = readFileSync(new URL('../../src/renderer/styles/tokens.css', import.meta.url), 'utf8');
-const materialSource = readFileSync(new URL('../../src/renderer/desktop/material.css', import.meta.url), 'utf8');
-const shellCssSource = readFileSync(new URL('../../src/renderer/desktop/shell.css', import.meta.url), 'utf8');
-const darkCssSource = readFileSync(new URL('../../src/renderer/desktop/dark.css', import.meta.url), 'utf8');
-const testCssSource = readFileSync(new URL('../../src/renderer/styles/test.css', import.meta.url), 'utf8');
-const rendererDir = fileURLToPath(new URL('../../src/renderer', import.meta.url));
-const demoMacCssPath = fileURLToPath(new URL('../../site/demo-mac.css', import.meta.url));
+const rendererDir = resolve('src/renderer');
+const sheets = new Map(
+  [...collectCssFiles(rendererDir), resolve('site/demo-mac.css')].map((file) => [
+    file,
+    postcss.parse(readFileSync(file, 'utf8'))
+  ])
+);
+const sheet = (name: string) => sheets.get(join(rendererDir, name + '.css'))!;
+const style = document.createElement('style');
+style.textContent = ['styles/tokens', 'styles/test', 'desktop/material', 'desktop/shell', 'desktop/dark']
+  .map((name) => sheet(name).toString())
+  .join('\n');
+document.head.append(style);
+document.body.innerHTML = `<section class="test-panel"><div class="route-test-row">
+<span class="test-ip is-empty">-</span><span class="test-region is-empty">-</span>
+<span class="test-number is-empty">-</span><span class="test-chain is-empty">-</span>
+<span class="test-retry-cell"><button class="test-retry test-retry-icon"><svg stroke="currentColor"></svg></button></span>
+</div></section>`;
 
-const baseTokens = parseBlockTokens(tokensSource, (selector) => selector.trim() === ':root');
-const lightDesktopTokens = {
-  ...baseTokens,
-  ...parseBlockTokens(
-    materialSource,
-    (selector) => selector.includes('youyu-desktop') && !selector.includes("data-theme='dark'")
-  )
-};
-const darkDesktopTokens = {
-  ...lightDesktopTokens,
-  ...parseBlockTokens(
-    materialSource,
-    (selector) => selector.includes("data-theme='dark'") && selector.includes('youyu-desktop')
-  )
-};
-
-function token(map: Record<string, string>, name: string): string {
-  const raw = map[name];
-  if (!raw) throw new Error(`Missing color token: ${name}`);
-  const expanded = expandHex(raw);
-  if (!expanded) throw new Error(`Expected hex color for ${name}, got: ${raw}`);
-  return expanded;
+type Tokens = Record<string, string>;
+function theme(mode: 'base' | 'light' | 'dark') {
+  const root = document.documentElement;
+  root.classList.toggle('youyu-desktop', mode !== 'base');
+  root.dataset.theme = mode === 'dark' ? 'dark' : 'light';
+  const styles = getComputedStyle(document.querySelector('.test-panel')!);
+  return Object.fromEntries(
+    [...Array.from(getComputedStyle(root)), ...Array.from(styles)]
+      .filter((name) => name.startsWith('--'))
+      .map((name) => [name, styles.getPropertyValue(name).trim()])
+  );
 }
 
+const baseTokens = theme('base');
+const lightDesktopTokens = theme('light');
+const darkDesktopTokens = theme('dark');
+
+function token(map: Tokens, name: string) {
+  const raw = map[name];
+  if (!raw) throw new Error('Missing token: ' + name);
+  return raw;
+}
+
+function resolveVars(value: string, tokens: Tokens) {
+  return value.replace(/var\((--[\w-]+)\)/g, (_, key) => token(tokens, key));
+}
+
+function color(tokens: Tokens, value: string) {
+  const resolved = value.startsWith('--') ? resolveVars(token(tokens, value), tokens) : value;
+  const hex = expandHex(resolved);
+  if (!hex) throw new Error('Invalid color: ' + resolved);
+  return hex;
+}
+
+// jsdom resolves the cascade but retains custom property references. Ask its
+// CSS engine for the sRGB result of the actual mix and opacity on the panel.
+function foreground(element: Element, tokens: Tokens) {
+  const computed = getComputedStyle(element);
+  const probe = document.createElement('span');
+  const ink = resolveVars(computed.color, tokens);
+  probe.style.color = `color-mix(in srgb, ${ink} ${Number(computed.opacity) * 100}%, ${tokens['--panel']})`;
+  document.body.append(probe);
+  const result = getComputedStyle(probe).color;
+  probe.remove();
+  const channels = result.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/);
+  if (!channels) throw new Error('Cannot resolve ' + ink + ' as sRGB: ' + result);
+  return (
+    '#' +
+    channels
+      .slice(1)
+      .map((n) =>
+        Math.round(Number(n) * 255)
+          .toString(16)
+          .padStart(2, '0')
+      )
+      .join('')
+  );
+}
+
+function checkContrast(name: string, tokens: Tokens, pairs: string[][]) {
+  describe(name, () => {
+    it.each(pairs)('%s text on %s meets WCAG AA', (ink, bg) => {
+      expect(contrastRatio(color(tokens, ink), color(tokens, bg))).toBeGreaterThanOrEqual(4.5);
+    });
+    it.each(['--panel', '--surface'])('scrollbar on %s has non-text contrast', (bg) => {
+      expect(contrastRatio(color(tokens, '--scrollbar-thumb'), color(tokens, bg))).toBeGreaterThanOrEqual(3);
+    });
+  });
+}
+
+const desktopPairs = [
+  ['--ink', '--panel'],
+  ['--ink-soft', '--surface-raised'],
+  ['--muted', '--panel'],
+  ['--muted', '--surface'],
+  ['--muted', '--surface-raised'],
+  ['--muted', '--mac-track-bg'],
+  ['--mac-idle-status', '--mac-compact-background'],
+  ['--success', '--status-ok-bg'],
+  ['#ffffff', '--mac-segment-glass'],
+  ['--mac-tint-btn-color', '--mac-tint-btn-bg'],
+  ['--mac-danger-btn-color', '--mac-danger-btn-bg']
+];
 describe('renderer accessibility styles', () => {
-  it.each([
-    ['base: accent text on soft accent', token(baseTokens, '--accent'), token(baseTokens, '--accent-soft')],
-    ['base: accent text on surface', token(baseTokens, '--accent'), token(baseTokens, '--surface')],
-    ['base: focus ring on surface', token(baseTokens, '--accent-strong'), token(baseTokens, '--surface')],
-    ['base: success text on success pill', token(baseTokens, '--success'), '#e3f4ee'],
-    ['base: warning text on warning surface', token(baseTokens, '--warning'), '#fffaf0'],
-    ['base: white text on warning action', '#ffffff', token(baseTokens, '--warning')],
-    ['base: danger text on danger pill', token(baseTokens, '--danger'), '#ffe7f0'],
-    ['base: danger text on danger surface', token(baseTokens, '--danger'), token(baseTokens, '--danger-soft')],
-    ['base: secondary text on raised surface', token(baseTokens, '--ink-soft'), token(baseTokens, '--surface-raised')],
-    ['base: muted text on white', token(baseTokens, '--muted'), '#ffffff']
-  ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
-    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
-  });
+  checkContrast('base', baseTokens, [
+    ['--accent', '--accent-soft'],
+    ['--accent', '--surface'],
+    ['--accent-strong', '--surface'],
+    ['--success', '--pill-ok-bg'],
+    ['--warning', '#fffaf0'],
+    ['#ffffff', '--warning'],
+    ['--danger', '--pill-err-bg'],
+    ['--danger', '--danger-soft'],
+    ['--ink-soft', '--surface-raised'],
+    ['--muted', '#ffffff']
+  ]);
+  checkContrast('light desktop', lightDesktopTokens, [
+    ...desktopPairs,
+    ['--accent', '--accent-soft'],
+    ['--accent-strong', '--surface'],
+    ['--danger', '--status-err-bg']
+  ]);
+  checkContrast('dark desktop', darkDesktopTokens, [
+    ...desktopPairs,
+    ['--ink', '--surface'],
+    ['--muted', '--accent-soft'],
+    ['--accent-strong', '--panel'],
+    ['--accent-strong', '--accent-soft'],
+    ['--success', '--pill-ok-bg'],
+    ['--warning', '--panel'],
+    ['--danger', '--danger-soft']
+  ]);
 
-  it.each([
-    ['light desktop: ink on panel', token(lightDesktopTokens, '--ink'), token(lightDesktopTokens, '--panel')],
-    [
-      'light desktop: ink-soft on surface-raised',
-      token(lightDesktopTokens, '--ink-soft'),
-      token(lightDesktopTokens, '--surface-raised')
-    ],
-    ['light desktop: muted on panel', token(lightDesktopTokens, '--muted'), token(lightDesktopTokens, '--panel')],
-    ['light desktop: muted on surface', token(lightDesktopTokens, '--muted'), token(lightDesktopTokens, '--surface')],
-    [
-      'light desktop: muted on surface-raised',
-      token(lightDesktopTokens, '--muted'),
-      token(lightDesktopTokens, '--surface-raised')
-    ],
-    [
-      'light desktop: muted on track',
-      token(lightDesktopTokens, '--muted'),
-      token(lightDesktopTokens, '--mac-track-bg')
-    ],
-    [
-      'light desktop: accent on accent-soft',
-      token(lightDesktopTokens, '--accent'),
-      token(lightDesktopTokens, '--accent-soft')
-    ],
-    [
-      'light desktop: accent-strong on surface',
-      token(lightDesktopTokens, '--accent-strong'),
-      token(lightDesktopTokens, '--surface')
-    ],
-    ['light desktop: success on running pill', token(lightDesktopTokens, '--success'), '#e8f6ef'],
-    ['light desktop: danger on failed pill', token(lightDesktopTokens, '--danger'), '#fdeef3'],
-    ['light desktop: white on segment pill', '#ffffff', token(lightDesktopTokens, '--mac-segment-glass')],
-    [
-      'light desktop: idle status on compact surface',
-      token(lightDesktopTokens, '--mac-idle-status'),
-      token(lightDesktopTokens, '--mac-compact-background')
-    ],
-    [
-      'light desktop: tint button text',
-      token(lightDesktopTokens, '--mac-tint-btn-color'),
-      token(lightDesktopTokens, '--mac-tint-btn-bg')
-    ],
-    [
-      'light desktop: danger button text',
-      token(lightDesktopTokens, '--mac-danger-btn-color'),
-      token(lightDesktopTokens, '--mac-danger-btn-bg')
-    ]
-  ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
-    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each([
-    ['dark desktop: ink on panel', token(darkDesktopTokens, '--ink'), token(darkDesktopTokens, '--panel')],
-    ['dark desktop: ink on surface', token(darkDesktopTokens, '--ink'), token(darkDesktopTokens, '--surface')],
-    [
-      'dark desktop: ink-soft on surface-raised',
-      token(darkDesktopTokens, '--ink-soft'),
-      token(darkDesktopTokens, '--surface-raised')
-    ],
-    ['dark desktop: muted on surface', token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--surface')],
-    [
-      'dark desktop: muted on surface-raised',
-      token(darkDesktopTokens, '--muted'),
-      token(darkDesktopTokens, '--surface-raised')
-    ],
-    ['dark desktop: muted on panel', token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--panel')],
-    ['dark desktop: muted on track', token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--mac-track-bg')],
-    [
-      'dark desktop: muted on accent-soft',
-      token(darkDesktopTokens, '--muted'),
-      token(darkDesktopTokens, '--accent-soft')
-    ],
-    [
-      'dark desktop: idle status on compact surface',
-      token(darkDesktopTokens, '--mac-idle-status'),
-      token(darkDesktopTokens, '--mac-compact-background')
-    ],
-    [
-      'dark desktop: accent-strong on panel',
-      token(darkDesktopTokens, '--accent-strong'),
-      token(darkDesktopTokens, '--panel')
-    ],
-    [
-      'dark desktop: accent-strong on accent-soft',
-      token(darkDesktopTokens, '--accent-strong'),
-      token(darkDesktopTokens, '--accent-soft')
-    ],
-    ['dark desktop: success on running badge', token(darkDesktopTokens, '--success'), '#1f3b30'],
-    ['dark desktop: success on test available pill', token(darkDesktopTokens, '--success'), '#244638'],
-    ['dark desktop: warning on panel', token(darkDesktopTokens, '--warning'), token(darkDesktopTokens, '--panel')],
-    [
-      'dark desktop: danger on danger-soft',
-      token(darkDesktopTokens, '--danger'),
-      token(darkDesktopTokens, '--danger-soft')
-    ],
-    ['dark desktop: white on segment pill', '#ffffff', token(darkDesktopTokens, '--mac-segment-glass')],
-    [
-      'dark desktop: tint button text',
-      token(darkDesktopTokens, '--mac-tint-btn-color'),
-      token(darkDesktopTokens, '--mac-tint-btn-bg')
-    ],
-    [
-      'dark desktop: danger button text',
-      token(darkDesktopTokens, '--mac-danger-btn-color'),
-      token(darkDesktopTokens, '--mac-danger-btn-bg')
-    ]
-  ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
-    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('keeps .route-test-row .is-empty readable at WCAG AA contrast in both light and dark desktop themes', () => {
-    const root = postcss.parse(testCssSource);
-    let emptyColor: string | undefined;
-    let emptyOpacity = 1;
-    root.walkRules((rule) => {
-      if (rule.selector.trim() === '.route-test-row .is-empty') {
-        rule.walkDecls((decl) => {
-          const prop = decl.prop.toLowerCase();
-          if (prop === 'color') emptyColor = decl.value.trim();
-          if (prop === 'opacity') emptyOpacity = Number(decl.value.trim());
-        });
-      }
-    });
-    expect(emptyColor).toBe('var(--muted)');
-
-    const lightEffective = blendOver(
-      token(lightDesktopTokens, '--muted'),
-      token(lightDesktopTokens, '--panel'),
-      emptyOpacity
-    );
-    const darkEffective = blendOver(
-      token(darkDesktopTokens, '--muted'),
-      token(darkDesktopTokens, '--panel'),
-      emptyOpacity
-    );
-    expect(contrastRatio(lightEffective, token(lightDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(darkEffective, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('keeps desktop .test-retry borderless and icon-only with subdued >= 3:1 contrast in light and dark themes', () => {
-    const shellRoot = postcss.parse(shellCssSource);
-    const desktopRetryDecls = new Map<string, string>();
-    shellRoot.walkRules((rule) => {
-      if (rule.selector.trim() === '.youyu-desktop .test-retry') {
-        rule.walkDecls((decl) => {
-          desktopRetryDecls.set(decl.prop.toLowerCase(), decl.value.trim());
-        });
-      }
-    });
-    expect(desktopRetryDecls.get('border')).toBe('0');
-    expect(desktopRetryDecls.get('background')).toBe('transparent');
-    expect(desktopRetryDecls.get('box-shadow')).toBe('none');
-
-    const darkRoot = postcss.parse(darkCssSource);
-    let darkRetryColor: string | undefined;
-    darkRoot.walkRules((rule) => {
-      if (rule.selector.trim() === ":where([data-theme='dark']).youyu-desktop .test-retry") {
-        rule.walkDecls((decl) => {
-          if (decl.prop.toLowerCase() === 'color') darkRetryColor = decl.value.trim();
-        });
-      }
-    });
-    expect(darkRetryColor).toContain('oklab');
-
-    const lightSoftIcon = blendOver(token(lightDesktopTokens, '--muted'), token(lightDesktopTokens, '--panel'), 0.74);
-    const darkSoftIcon = blendOver(token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--panel'), 0.72);
-    expect(contrastRatio(lightSoftIcon, token(lightDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(3);
-    expect(contrastRatio(darkSoftIcon, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(3);
-  });
-
-  it.each([
-    ['base: scrollbar thumb on panel', token(baseTokens, '--scrollbar-thumb'), token(baseTokens, '--panel')],
-    ['base: scrollbar thumb on surface', token(baseTokens, '--scrollbar-thumb'), token(baseTokens, '--surface')],
-    [
-      'light desktop: scrollbar thumb on panel',
-      token(lightDesktopTokens, '--scrollbar-thumb'),
-      token(lightDesktopTokens, '--panel')
-    ],
-    [
-      'light desktop: scrollbar thumb on surface',
-      token(lightDesktopTokens, '--scrollbar-thumb'),
-      token(lightDesktopTokens, '--surface')
-    ],
-    [
-      'dark desktop: scrollbar thumb on panel',
-      token(darkDesktopTokens, '--scrollbar-thumb'),
-      token(darkDesktopTokens, '--panel')
-    ],
-    [
-      'dark desktop: scrollbar thumb on surface',
-      token(darkDesktopTokens, '--scrollbar-thumb'),
-      token(darkDesktopTokens, '--surface')
-    ]
-  ])('%s meets WCAG 1.4.11 non-text contrast (>= 3:1)', (_name, foreground, background) => {
-    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(3);
-  });
-
-  it('defines concentric radius ladder and DPI-tiered hairline tokens', () => {
-    expect(baseTokens['--radius-panel']).toBe('16px');
-    expect(baseTokens['--radius-card']).toBe('12px');
-    expect(baseTokens['--radius-control']).toBe('8px');
-    expect(baseTokens['--radius-pill']).toBe('6px');
-    expect(baseTokens['--radius-full']).toBe('999px');
-    expect(baseTokens['--ease-spring']).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
-
-    expect(lightDesktopTokens['--mac-panel-radius']).toBe('var(--radius-panel)');
-    expect(lightDesktopTokens['--mac-control-radius']).toBe('var(--radius-control)');
-    expect(lightDesktopTokens['--mac-inner-radius']).toBe('var(--radius-pill)');
-
-    for (const hairlineToken of ['--mac-rim', '--mac-inner-stroke', '--mac-floating-rim']) {
-      expect(lightDesktopTokens[hairlineToken]).not.toContain('0.5px');
-      expect(darkDesktopTokens[hairlineToken]).not.toContain('0.5px');
+  it.each(['light', 'dark'] as const)('keeps empty cells readable and the retry icon unboxed in %s mode', (mode) => {
+    const tokens = theme(mode);
+    const panel = color(tokens, '--panel');
+    const row = document.querySelector('.route-test-row')!;
+    for (const cell of row.querySelectorAll('.is-empty')) {
+      expect(contrastRatio(foreground(cell, tokens), panel), cell.className).toBeGreaterThanOrEqual(4.5);
     }
-    expect(materialSource).toMatch(/@media\s*\(min-resolution:\s*1\.5dppx\)/);
+    const button = row.querySelector('button')!;
+    const retry = getComputedStyle(button);
+    expect(contrastRatio(foreground(button, tokens), panel)).toBeGreaterThanOrEqual(3);
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      const width = retry.getPropertyValue('border-' + side + '-width');
+      const border = retry.getPropertyValue('border-' + side + '-style');
+      expect(parseFloat(width) === 0 || border === 'none' || border === 'hidden').toBe(true);
+    }
+    expect(retry.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(retry.backgroundImage).toBe('none');
+    expect(retry.boxShadow || 'none').toBe('none');
+  });
+
+  it('preserves the nested radius order and compact controls across themes', () => {
+    for (const tokens of [lightDesktopTokens, darkDesktopTokens]) {
+      const size = (name: string) => parseFloat(resolveVars(token(tokens, name), tokens));
+      const steps = ['--radius-full', '--radius-panel', '--radius-card', '--radius-control', '--radius-pill'].map(size);
+      expect(steps.at(-1)).toBeGreaterThan(0);
+      for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeLessThan(steps[i - 1]);
+      expect(['--mac-panel-radius', '--mac-control-radius', '--mac-inner-radius'].map(size)).toEqual([
+        steps[1],
+        steps[3],
+        steps[4]
+      ]);
+    }
+    const curve = token(baseTokens, '--ease-spring').match(/^cubic-bezier\(([^)]+)\)$/);
+    const times = curve?.[1].split(',').map(Number) ?? [];
+    expect(times).toHaveLength(4);
+    for (const x of [times[0], times[2]]) expect(x >= 0 && x <= 1).toBe(true);
+    expect(times[1]).toBeGreaterThan(times[0]);
+    expect(times[3]).toBeGreaterThan(times[2]);
+  });
+
+  it('keeps one physical pixel hairlines at 1x and 2x in both desktop themes', () => {
+    const high = document.createElement('style');
+    sheet('desktop/material').walkAtRules('media', (rule) => {
+      const dppx = Number(rule.params.match(/min-resolution:\s*([.\d]+)dppx/)?.[1]);
+      if (rule.nodes && dppx > 1 && dppx <= 1.5) high.textContent += rule.nodes.map((n) => n.toString()).join('\n');
+    });
+    const widths = (tokens: Tokens, name: string) =>
+      Array.from(token(tokens, name).matchAll(/([.\d]+)px/g), (m) => Number(m[1]));
+    document.head.append(high);
+    try {
+      for (const mode of ['light', 'dark'] as const) {
+        const regular = mode === 'light' ? lightDesktopTokens : darkDesktopTokens;
+        const retina = theme(mode);
+        for (const name of ['--mac-rim', '--mac-inner-stroke', '--mac-floating-rim']) {
+          const normal = widths(regular, name);
+          expect(normal.length).toBeGreaterThan(0);
+          expect(normal.every((w) => w === 1)).toBe(true);
+          expect(widths(retina, name).map((w) => 2 * w)).toEqual(normal);
+        }
+      }
+    } finally {
+      high.remove();
+    }
   });
 
   it('forbids single-side thick decorative accent stripes, purple focus halos, hard currentColor outlines, and purple-white button gradients', () => {
-    const cssFiles = [...collectCssFiles(rendererDir), demoMacCssPath];
-    expect(cssFiles.length).toBeGreaterThan(0);
     const violations: string[] = [];
 
-    for (const filePath of cssFiles) {
-      const source = readFileSync(filePath, 'utf8');
-      const root = postcss.parse(source);
+    for (const [filePath, root] of sheets) {
       root.walkRules((rule) => {
         const selector = rule.selector;
         const decls = new Map<string, string>();
@@ -286,20 +215,20 @@ describe('renderer accessibility styles', () => {
         const hasRadius = hasNonZeroBorderRadius(decls.get('border-radius'));
         if (hasRadius) {
           for (const side of ['border-left', 'border-right', 'border-top', 'border-bottom']) {
-            const val = decls.get(side);
+            const val = decls.get(side + '-width') ?? decls.get(side);
             if (val && parseLeadingPx(val) >= 2) {
               violations.push(`${filePath}: ${selector} has rounded single-side thick ${side}: ${val}`);
             }
           }
           const shadow = decls.get('box-shadow');
-          if (shadow && /inset\s+[2-9]\d*px\s+0|inset\s+0\s+[2-9]\d*px/i.test(shadow)) {
+          if (shadow && postcss.list.comma(shadow).some(hasInsetStripe)) {
             violations.push(`${filePath}: ${selector} has fake inset stripe shadow: ${shadow}`);
           }
         }
 
         if (selector.includes(':focus-visible')) {
           const shadow = decls.get('box-shadow');
-          if (shadow && shadow !== 'none' && !/^inset\s+0\s+0\s+0\s+\d+px\s+var\(--surface\)$/i.test(shadow)) {
+          if (shadow && shadow !== 'none' && !isInsetSurfaceOutline(shadow)) {
             violations.push(`${filePath}: ${selector} uses box-shadow focus halo: ${shadow}`);
           }
           const outline = decls.get('outline');
@@ -322,7 +251,7 @@ describe('renderer accessibility styles', () => {
         ['light', lightDesktopTokens],
         ['dark', darkDesktopTokens]
       ] as const) {
-        const value = tokens[tokenName] ?? '';
+        const value = token(tokens, tokenName);
         if (/gradient\(/i.test(value)) {
           violations.push(`material.css (${themeName}): ${tokenName} must use a solid surface, got ${value}`);
         }
@@ -333,13 +262,9 @@ describe('renderer accessibility styles', () => {
   });
 
   it('forbids combining incompatible vendor pseudo-elements in the same selector list', () => {
-    const cssFiles = [...collectCssFiles(rendererDir), demoMacCssPath];
-    expect(cssFiles.length).toBeGreaterThan(0);
     const violations: string[] = [];
 
-    for (const filePath of cssFiles) {
-      const source = readFileSync(filePath, 'utf8');
-      const root = postcss.parse(source);
+    for (const [filePath, root] of sheets) {
       root.walkRules((rule) => {
         const vendors = new Set<string>();
         for (const match of rule.selector.matchAll(/::-(webkit|moz|ms)-/gi)) {
@@ -355,17 +280,19 @@ describe('renderer accessibility styles', () => {
   });
 });
 
-function parseBlockTokens(source: string, matchSelector: (selector: string) => boolean): Record<string, string> {
-  const tokens: Record<string, string> = {};
-  const root = postcss.parse(source);
-  root.walkRules((rule) => {
-    if (rule.parent?.type === 'atrule') return;
-    if (!matchSelector(rule.selector)) return;
-    rule.walkDecls((decl) => {
-      if (decl.prop.startsWith('--')) tokens[decl.prop] = decl.value.trim();
-    });
-  });
-  return tokens;
+function hasInsetStripe(layer: string) {
+  const parts = postcss.list.space(layer);
+  if (!parts.includes('inset')) return false;
+  const [x, y] = parts.filter((p) => /^-?(?:[\d.]+px|0)$/.test(p)).map(parseFloat);
+  return (Math.abs(x) >= 2 && y === 0) || (Math.abs(y) >= 2 && x === 0);
+}
+
+function isInsetSurfaceOutline(shadow: string) {
+  const match = shadow.match(/^inset\s+0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+[\d.]+px\s+(.+)$/i);
+  return (
+    !!match &&
+    [lightDesktopTokens, darkDesktopTokens].every((tokens) => resolveVars(match[1], tokens) === tokens['--surface'])
+  );
 }
 
 function collectCssFiles(dir: string): string[] {
@@ -384,7 +311,7 @@ function hasNonZeroBorderRadius(value: string | undefined): boolean {
 }
 
 function parseLeadingPx(value: string): number {
-  const match = /^(\d+(?:\.\d+)?)px\b/i.exec(value);
+  const match = /(?:^|\s)(\d+(?:\.\d+)?)px\b/i.exec(value);
   return match ? Number(match[1]) : 0;
 }
 
@@ -403,16 +330,6 @@ function hexToRgb(color: string): [number, number, number] {
     Number.parseInt(color.slice(3, 5), 16),
     Number.parseInt(color.slice(5, 7), 16)
   ];
-}
-
-function blendOver(foreground: string, background: string, alpha: number): string {
-  const [fr, fg, fb] = hexToRgb(foreground);
-  const [br, bg, bb] = hexToRgb(background);
-  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
-  const r = clamp(fr * alpha + br * (1 - alpha));
-  const g = clamp(fg * alpha + bg * (1 - alpha));
-  const b = clamp(fb * alpha + bb * (1 - alpha));
-  return `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function contrastRatio(foreground: string, background: string): number {

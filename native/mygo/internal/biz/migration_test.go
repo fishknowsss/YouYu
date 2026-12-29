@@ -87,7 +87,7 @@ func TestProfileMigrationAndRollbackInputs(t *testing.T) {
 	if err != nil || settings.SubscriptionURL != "https://cloud-rescued.invalid/sub" || settings.Mode != "global" || settings.RuleProfile != "subscription" || settings.ControllerSecret == "not-shared-old-secret" {
 		t.Fatalf("settings migration failed: err=%v sub=%q", err, settings.SubscriptionURL)
 	}
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	snap := callSnapshot(t, s, "getSnapshot", "[]")
 	if snap.Traffic.TotalUpload != 55 {
 		t.Fatal("unexpected local traffic after migration")
@@ -180,7 +180,7 @@ func TestMigrationProtectsPendingCredentialAndLocalOnlyData(t *testing.T) {
 	if err != nil || settings.RuleProfile != "subscription" {
 		t.Fatal("historical smart routing")
 	}
-	service := cloudTestService(t, dir, "")
+	service := isolatedService(t, dir)
 	if snap := callSnapshot(t, service, "getSnapshot", "[]"); snap.RuleProfile != "subscription" {
 		t.Fatal("unexpected ruleProfile", snap.RuleProfile)
 	}

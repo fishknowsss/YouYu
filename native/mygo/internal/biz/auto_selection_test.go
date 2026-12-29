@@ -2,10 +2,13 @@ package biz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,5 +191,50 @@ func BenchmarkLiveAuto(b *testing.B) {
 			b.ReportMetric(float64(calls.calls.Load())/float64(b.N), "controller/op")
 			b.ReportMetric(float64(hits.Load())/float64(b.N), "requests/op")
 		})
+	}
+}
+
+func TestStrictRegionSelectionSkipsFailingCandidate(t *testing.T) {
+	var regionCalls []string
+	var mu sync.Mutex
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/proxies":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Groups": map[string]any{
+					SelectorName: map[string]any{"type": "Selector", "now": "JP-Bad", "all": []string{"JP-Bad", "JP-Good"}},
+				},
+				"Delays": map[string]int{"JP-Bad": 20, "JP-Good": 35},
+			})
+			return true
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/region"):
+			node := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/proxies/"), "/region")
+			mu.Lock()
+			regionCalls = append(regionCalls, node)
+			mu.Unlock()
+			if node == "JP-Bad" {
+				w.WriteHeader(http.StatusBadGateway)
+				return true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"Region": "JP"})
+			return true
+		}
+		return false
+	})
+
+	svc := isolatedService(t, t.TempDir())
+	attachMockRunningCore(t, svc, ctrl, "https://sub.example.com")
+	now := time.Now().UnixNano()
+	svc.mihomo.cacheMu.Lock()
+	svc.mihomo.delayCache["JP-Bad"] = nodeDelay{ms: 20, successes: 2, checkedAt: now}
+	svc.mihomo.delayCache["JP-Good"] = nodeDelay{ms: 35, successes: 2, checkedAt: now}
+	svc.mihomo.cacheMu.Unlock()
+
+	chosen, notice, err := svc.mihomo.chooseAutomatic(context.Background(), NodeSelectionPolicy{PreferredRegion: "jp", RegionFallback: "strict"}, nil)
+	if err != nil || chosen != "JP-Good" || notice != "" {
+		t.Fatalf("strict mode failed to skip failing /region node: chosen=%q notice=%q err=%v calls=%v", chosen, notice, err, regionCalls)
+	}
+	if !slices.Equal(regionCalls, []string{"JP-Bad", "JP-Good"}) {
+		t.Fatalf("unexpected /region probe order: %v", regionCalls)
 	}
 }

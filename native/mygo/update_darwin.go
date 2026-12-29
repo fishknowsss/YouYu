@@ -48,6 +48,7 @@ func stageUpdate(ctx context.Context, file *update.File, r update.Release) (*ins
 	defer file.Remove()
 	cmd := exec.Command(exe, install.ApplyArgument, workerMetadata(r, file.Content))
 	cmd.ExtraFiles = []*os.File{f}
+	cmd.Stderr = os.Stderr
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	return install.Start(ctx, cmd, "staged "+r.Version)
@@ -55,7 +56,7 @@ func stageUpdate(ctx context.Context, file *update.File, r update.Release) (*ins
 
 // Run from the installed binary. No arbitrary destination, executable path,
 // archive path, or verification key is accepted on the command line.
-func applyMacUpdate(raw string) error {
+func applyMacUpdate(raw string, committed *bool) error {
 	app, err := currentApp()
 	if err != nil {
 		return err
@@ -92,6 +93,7 @@ func applyMacUpdate(raw string) error {
 			if err := install.Confirm("staged " + r.Version); err != nil {
 				return err
 			}
+			*committed = true
 			for until := time.Now().Add(15 * time.Second); time.Now().Before(until); {
 				if os.Getppid() != parent {
 					if next := r.TunnelSuccessor(updatePublicKey, tunnelHelperCDHash); validCodeHash(next) {

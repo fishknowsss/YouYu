@@ -166,8 +166,9 @@ func (s *stream) read(ctx context.Context, client *http.Client, addr string, off
 	}
 	// An unbuffered send hands off one buffer while the next read fills the other.
 	var buffers [2][readBytes]byte
-	for i := 0; ; i++ {
-		buf := buffers[i%2][:]
+	next := 0
+	for {
+		buf := buffers[next][:]
 		n, readErr := res.Body.Read(buf)
 		if n > 0 {
 			if offset+int64(n) > total {
@@ -177,6 +178,7 @@ func (s *stream) read(ctx context.Context, client *http.Client, addr string, off
 			if !send(buf[:n]) {
 				return ctx.Err()
 			}
+			next ^= 1
 		}
 		if readErr != nil {
 			return readErr

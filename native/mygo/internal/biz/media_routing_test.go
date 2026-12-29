@@ -48,7 +48,7 @@ func mediaGateway(t *testing.T, region string) string {
 }
 
 func TestLiveMediaRoute(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	jp, tw := mediaGateway(t, "JP"), mediaGateway(t, "TW")
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `proxies:
@@ -116,7 +116,7 @@ func TestLiveMediaRoute(t *testing.T) {
 }
 
 func TestLiveMediaProvider(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	jp, tw := mediaGateway(t, "JP"), mediaGateway(t, "TW")
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/nodes" {
@@ -126,6 +126,8 @@ func TestLiveMediaProvider(t *testing.T) {
   - {name: JP03, type: http, server: 127.0.0.1, port: %[1]s}
   - {name: NRT-04, type: http, server: 127.0.0.1, port: %[1]s}
   - {name: 其他 05, type: http, server: 127.0.0.1, port: %[1]s}
+  - {name: Telegram Channel, type: http, server: 127.0.0.1, port: %[1]s}
+  - {name: Official Website, type: http, server: 127.0.0.1, port: %[1]s}
   - {name: 香港 06, type: direct}
   - {name: CN09, type: http, server: 127.0.0.1, port: %[1]s}
   - {name: 上海 07, type: http, server: 127.0.0.1, port: %[1]s}
@@ -152,10 +154,13 @@ rules: ["MATCH,节点选择"]`, r.Host)
 	if err != nil || snap.CurrentNode != "🇯🇵 01" || len(groups[mediaBackup].All) != 1 || groups[mediaBackup].Now != "TSA-08 CN2" || groups[mediaSelector].Now != mediaBackup {
 		t.Fatal(err, snap.CurrentNode, groups[mediaSelector], groups[mediaBackup])
 	}
+	if ai := groups[aiFallbackGroupName].All; !slices.Contains(ai, "JP03") || slices.Contains(ai, "Telegram Channel") || slices.Contains(ai, "Official Website") {
+		t.Fatal("unexpected AI provider candidates", ai)
+	}
 }
 
 func TestOfflineMediaRuleAndNoAlternate(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	const jp = "  - {name: 大阪, type: http, server: 127.0.0.1, port: 20001}\n"
 	sub := SubscriptionProfileInput{Name: "test", Kind: "yaml", Activate: true, YamlContent: "proxies:\n" + jp + "  - {name: HK01, type: http, server: 127.0.0.1, port: 20002}\n"}
 	if _, err := s.saveSubscriptionProfile(t.Context(), sub); err != nil {
@@ -223,7 +228,7 @@ rules: ["DOMAIN,18comic.vip,REJECT","MATCH,主线路"]`
 
 // Local response codes distinguish resolvers without sending public DNS traffic.
 func TestLiveSmartDNSRules(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	seedLocalRulesets(t, s)
 	local, overseas := ipDirectDoHResolvers, stableProxyDoH
 	t.Cleanup(func() { ipDirectDoHResolvers, stableProxyDoH = local, overseas })
@@ -291,7 +296,7 @@ func TestLiveSmartDNSRules(t *testing.T) {
 // A manual-only subscription has no health check for HK. The imported
 // selector must not cause a hidden media group to sweep it on startup.
 func TestLiveMediaNoDuplicateSweep(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	seedLocalRulesets(t, s)
 	var checks atomic.Int32
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

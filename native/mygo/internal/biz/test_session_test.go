@@ -6,7 +6,7 @@ import (
 )
 
 func TestSessionOwnershipAndReset(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, s, newMockController(t, nil), "https://example.invalid/sub")
 	begin := func(kind, target, id string) (context.Context, *OperationRequest) {
 		req := &OperationRequest{RequestID: id}

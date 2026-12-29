@@ -7,7 +7,7 @@ import (
 
 func TestUpdateProxyOnlyPreference(t *testing.T) {
 	dir := t.TempDir()
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	if only, err := s.UpdateProxyOnly(); err != nil || only {
 		t.Fatalf("expected automatic updates by default: %v, %v", only, err)
 	}
@@ -19,7 +19,7 @@ func TestUpdateProxyOnlyPreference(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened := cloudTestService(t, dir, "")
+	reopened := isolatedService(t, dir)
 	if only, err := reopened.UpdateProxyOnly(); err != nil || !only {
 		t.Fatalf("lost proxy-only preference at restart: %v, %v", only, err)
 	}

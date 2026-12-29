@@ -579,7 +579,6 @@ describe('NodeList virtualization and EasyHome zero-subscription onboarding', ()
           onStop={vi.fn()}
           onRepair={vi.fn()}
           onModeChange={vi.fn()}
-          onStrategyChange={vi.fn()}
           onOpenNodes={vi.fn()}
           onOpenSubscription={onOpenSubscription}
           onUsageModeChange={vi.fn()}
@@ -639,7 +638,6 @@ describe('NodeList virtualization and EasyHome zero-subscription onboarding', ()
           onStop={vi.fn()}
           onRepair={vi.fn()}
           onModeChange={vi.fn()}
-          onStrategyChange={vi.fn()}
           onOpenNodes={vi.fn()}
           onOpenSubscription={onOpenSubscription}
           onUsageModeChange={vi.fn()}

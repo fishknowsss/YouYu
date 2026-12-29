@@ -14,10 +14,46 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
+
+type downloadReads []string
+
+func (r *downloadReads) Read(p []byte) (int, error) {
+	if len(*r) == 0 {
+		return 0, io.EOF
+	}
+	data := (*r)[0]
+	*r = (*r)[1:]
+	return copy(p, data), nil
+}
+
+func TestStreamRetainsChunkAcrossEmptyRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body := downloadReads{"first", "", "later"}
+		client := &http.Client{Transport: feedTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: 10, Body: io.NopCloser(&body)}, nil
+		})}
+		s := &stream{chunks: make(chan chunk)}
+		go func() {
+			defer close(s.chunks)
+			if err := s.read(t.Context(), client, releases+"/download/v2.4.7/YouYu-2.4.7-x64.exe", 0, 10, false, func() {}); err != io.EOF {
+				t.Error(err)
+			}
+		}()
+		var data strings.Builder
+		for part := range s.chunks {
+			synctest.Wait() // Let the producer reach its next send before consuming this chunk.
+			data.Write(part.data)
+		}
+		if data.String() != "firstlater" {
+			t.Fatalf("stream delivered %q", data.String())
+		}
+	})
+}
 
 func testSources(t *testing.T, key string, mirror, origin http.HandlerFunc) *Client {
 	t.Helper()

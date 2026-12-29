@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { App } from '../../src/renderer/App';
-import { createErrorMessage, emptyActionMessage, type ActionMessage } from '../../src/renderer/actionMessages';
+import { ConfigBackup } from '../../src/renderer/components/settings/ConfigBackup';
+import { emptyActionMessage } from '../../src/renderer/actionMessages';
 import { followSystemTheme, getThemePreference, setThemePreference } from '../../src/renderer/desktop/appearance';
 import { Settings } from '../../src/renderer/pages/Settings';
 import type { AppSnapshot } from '../../src/shared/ipc';
@@ -444,106 +445,73 @@ describe('Settings tabs and controls', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')?.value).toBe('9099');
   });
 
-  it('does not bounce back to custom when switching to auto after editing a dirty custom port', async () => {
-    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
-    const savedCustom: AppSnapshot = {
-      ...base,
-      features: { ...base.features, customMixedPort: 7890 }
-    };
-    const onSave = vi.fn();
-    const container = document.createElement('div');
-    document.body.append(container);
+  it.each([true, false])(
+    'follows the actual automatic port save while editing a custom port (success=%s)',
+    async (success) => {
+      window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=advanced');
+      const api = createDevYouYuApi({ preset: 'readme' });
+      await api.saveSettings({ customMixedPort: 7890 }, 'advanced-save');
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const saveSettings = vi.fn<typeof api.saveSettings>(async (...args) => {
+        await pending;
+        if (!success) throw new Error('端口切换失败');
+        return api.saveSettings(...args);
+      });
+      Object.defineProperty(window, 'youyu', { configurable: true, value: { ...api, saveSettings } });
+      const container = document.body.appendChild(document.createElement('div'));
+      root = createRoot(container);
+      await act(async () => root?.render(<App />));
+      const editor = () => container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]');
+      const [auto, custom] = container.querySelectorAll<HTMLButtonElement>('.settings-port-mode [role=radio]');
+      await act(async () => setInputValue(editor()!, '9099'));
+      await act(async () => auto.click());
+      expect(saveSettings).toHaveBeenCalledOnce();
+      expect(saveSettings.mock.calls[0][0]).toEqual({ customMixedPort: 0 });
+      expect(auto.getAttribute('aria-checked')).toBe('true');
+      expect(editor()).toBeNull();
+      expect(container.querySelector('.settings-port-mode [aria-busy=true]')).toBeTruthy();
+
+      await act(async () => finish());
+      expect(container.querySelector('.settings-port-mode [aria-busy=true]')).toBeNull();
+      expect(auto.getAttribute('aria-checked')).toBe(String(success));
+      expect(custom.getAttribute('aria-checked')).toBe(String(!success));
+      if (success) expect(editor()).toBeNull();
+      else expect(editor()?.value).toBe('7890');
+    }
+  );
+
+  it('previews a backup while connected but requires an idle, disconnected session to restore it', async () => {
+    const previewBackup = vi.fn(async () => ({ token: 'preview', profiles: 1, favorites: 2, rules: 3 }));
+    const restoreBackup = vi.fn(async () => ({}));
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { previewBackup, restoreBackup } });
+    const container = document.body.appendChild(document.createElement('div'));
     root = createRoot(container);
-
-    const renderNet = (snap: AppSnapshot, busy = false, msg: ActionMessage = emptyActionMessage) =>
-      act(async () =>
-        root?.render(
-          <Settings
-            snapshot={snap}
-            activeTab="advanced"
-            busy={busy}
-            operationKind={busy ? 'save-settings' : undefined}
-            message={msg}
-            onRepair={vi.fn()}
-            onSave={onSave}
-            onExportDiagnostics={vi.fn()}
-            onCheckUpdate={vi.fn()}
-            onInstallUpdate={vi.fn()}
-          />
-        )
-      );
-
-    await renderNet(savedCustom);
-    expect(container.querySelector('.settings-advanced-tab')).toBeTruthy();
-    const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
-    await act(async () => setInputValue(portInput, '9099'));
-
-    const autoRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
-      (btn) => btn.textContent === '自动'
+    const render = (stopped: boolean, updating = false) =>
+      act(async () => root?.render(<ConfigBackup stopped={stopped} updating={updating} busy={false} />));
+    await render(false);
+    await act(async () => container.querySelector('button')!.click());
+    const restore = [...container.querySelectorAll<HTMLButtonElement>('[role=radio]')].find(
+      (b) => b.textContent === '恢复'
     )!;
-    await act(async () => autoRadio.click());
-
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({ customMixedPort: 0 });
-    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
-    expect(container.querySelector('input[aria-label="自定义端口"]')).toBeNull();
-
-    // Still saving in flight (savedPort still 7890) -> must remain in auto mode
-    await renderNet(savedCustom, true);
-    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
-
-    // Save completes -> stays in auto mode cleanly
-    await renderNet({ ...base, features: { ...base.features, customMixedPort: 0 } }, false);
-    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
-  });
-
-  it('reverts port mode back to custom with persisted port when switching to auto fails', async () => {
-    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
-    const savedCustom: AppSnapshot = {
-      ...base,
-      features: { ...base.features, customMixedPort: 7890 }
-    };
-    const onSave = vi.fn();
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-
-    const renderNet = (snap: AppSnapshot, busy = false, msg: ActionMessage = emptyActionMessage) =>
-      act(async () =>
-        root?.render(
-          <Settings
-            snapshot={snap}
-            activeTab="advanced"
-            busy={busy}
-            operationKind={busy ? 'save-settings' : undefined}
-            message={msg}
-            onRepair={vi.fn()}
-            onSave={onSave}
-            onExportDiagnostics={vi.fn()}
-            onCheckUpdate={vi.fn()}
-            onInstallUpdate={vi.fn()}
-          />
-        )
-      );
-
-    await renderNet(savedCustom);
-    expect(container.querySelector('.settings-advanced-tab')).toBeTruthy();
-    const autoRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
-      (btn) => btn.textContent === '自动'
-    )!;
-    const customRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
-      (btn) => btn.textContent === '自定义'
-    )!;
-
-    await act(async () => autoRadio.click());
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({ customMixedPort: 0 });
-    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
-
-    // Save transitions busy true -> false without changing customMixedPort (failed save)
-    await renderNet(savedCustom, true);
-    await renderNet(savedCustom, false, createErrorMessage('保存失败'));
-
-    expect(customRadio.getAttribute('aria-checked')).toBe('true');
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')?.value).toBe('7890');
+    await act(async () => restore.click());
+    const submit = () => container.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(container.querySelector('[role=status]')?.textContent).toContain('断开');
+    expect(submit().disabled).toBe(false);
+    await act(async () => setInputValue(container.querySelector('input')!, 'test-secret'));
+    await act(async () => submit().click());
+    expect(previewBackup).toHaveBeenCalledOnce();
+    expect(submit().disabled).toBe(true);
+    await render(true, true);
+    expect(submit().disabled).toBe(true);
+    expect(restoreBackup).not.toHaveBeenCalled();
+    await render(true);
+    expect(submit().disabled).toBe(false);
+    await act(async () => submit().click());
+    expect(restoreBackup).toHaveBeenCalledExactlyOnceWith('preview');
+    expect(previewBackup).toHaveBeenCalledOnce();
   });
 
   it('keeps manual theme override when OS color scheme changes until restored to system', () => {
@@ -656,7 +624,6 @@ describe('Settings tabs and controls', () => {
           message={emptyActionMessage}
           onRepair={vi.fn()}
           onSave={onSave}
-          onRemoveUserRule={vi.fn(async () => true)}
           onExportDiagnostics={vi.fn()}
           onCheckUpdate={vi.fn()}
           onInstallUpdate={vi.fn()}

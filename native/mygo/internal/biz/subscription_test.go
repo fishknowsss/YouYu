@@ -33,7 +33,7 @@ func (p *noLaunchAdapter) StartChildProcess(*exec.Cmd) (func(), error) {
 
 func subscriptionService(t *testing.T, url string) (*Service, *noLaunchAdapter) {
 	t.Helper()
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	noLaunch := &noLaunchAdapter{PlatformAdapter: s.platform}
 	s.mihomo.platform = noLaunch
 	binary := []byte("fixture, never execute")

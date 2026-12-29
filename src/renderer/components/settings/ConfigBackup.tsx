@@ -31,7 +31,8 @@ export function ConfigBackup({ busy, stopped, updating }: { busy: boolean; stopp
   };
   useModalDialog(dialog, open, close);
   const restore = mode !== 'export';
-  const blocked = preview && (updating ? '请等待软件更新结束，再确认恢复' : !stopped ? '请先断开代理，再确认恢复' : '');
+  const restriction = updating ? '请等待软件更新结束，再确认恢复' : !stopped ? '请先断开代理，再确认恢复' : '';
+  const blocked = preview && restriction;
   async function submit() {
     const api = window.youyu;
     if (saving || busy || blocked || !api) return;
@@ -162,7 +163,7 @@ export function ConfigBackup({ busy, stopped, updating }: { busy: boolean; stopp
                   )}
                 </>
               )}
-              <p role="status">{blocked || message}</p>
+              <p role="status">{blocked || message || (restore && restriction && `可先预览。${restriction}`)}</p>
               <div className="settings-confirm-actions">
                 <button type="button" className="secondary-button" disabled={saving} onClick={close}>
                   关闭

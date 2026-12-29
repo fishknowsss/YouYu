@@ -9,7 +9,7 @@ import (
 // Windows packages use a single entry script, stylesheet and copy of each
 // asset. A broad extension match used for authenticated *incoming* archives
 // would also match a user's own scripts, pictures and licence files on disk.
-var windowsAsset = regexp.MustCompile("^web/assets/(index|style|main-spritesheet|extra-spritesheet|youyu-icon|InterVariable|YouYuSansSC)-[a-zA-Z0-9_-]{8}\\.(js|css|webp|png|woff2)$")
+var windowsAsset = regexp.MustCompile(`^web/assets/([a-zA-Z0-9_-]+)-[a-zA-Z0-9_-]{8}\.([a-z0-9]+)$`)
 
 // WindowsRemovalFilter accepts only known paths and at most one file of each
 // generated kind. Missing files are allowed when retiring a damaged install.

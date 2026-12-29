@@ -592,39 +592,39 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	}
 	s.autoCancel = &cancel
 	s.opsMu.Unlock()
-	s.lifecycleMu.Unlock()
 
 	var name, notice string
 	var err error
 	var reachable *int
-	if failed != "" {
-		// One failing endpoint cannot establish a route outage.
-		targets, timeout := s.mihomo.delayTestConfig()
-		if len(targets) == 1 {
-			s.mihomo.cacheMu.Lock()
-			if len(s.mihomo.customDelayTargets) > 0 {
-				targets = slices.Clone(s.mihomo.customDelayTargets)
-			} else {
-				targets = slices.Clone(delayTargets)
+	s.withoutLifecycleLock(func() {
+		if failed != "" {
+			// One failing endpoint cannot establish a route outage.
+			targets, timeout := s.mihomo.delayTestConfig()
+			if len(targets) == 1 {
+				s.mihomo.cacheMu.Lock()
+				if len(s.mihomo.customDelayTargets) > 0 {
+					targets = slices.Clone(s.mihomo.customDelayTargets)
+				} else {
+					targets = slices.Clone(delayTargets)
+				}
+				s.mihomo.cacheMu.Unlock()
 			}
-			s.mihomo.cacheMu.Unlock()
-		}
-		reachable, err = s.mihomo.measureDelay(ctx, generation, failed, timeout, targets, true)
-		if err == nil {
-			if reachable != nil {
-				trace("复测", failed, "当前出口复测通过，保留原线路")
-			} else {
-				trace("复测", failed, "当前出口复测失败，查找其他节点")
+			reachable, err = s.mihomo.measureDelay(ctx, generation, failed, timeout, targets, true)
+			if err == nil {
+				if reachable != nil {
+					trace("复测", failed, "当前出口复测通过，保留原线路")
+				} else {
+					trace("复测", failed, "当前出口复测失败，查找其他节点")
+				}
 			}
 		}
-	}
-	if choice.download != "" {
-		err = s.mihomo.limitReleaseCandidates(ctx, choice.download, choice.avoid)
-	}
-	if reachable == nil && err == nil {
-		name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, choice.avoid)
-	}
-	s.lifecycleMu.Lock()
+		if choice.download != "" {
+			err = s.mihomo.limitReleaseCandidates(ctx, choice.download, choice.avoid)
+		}
+		if reachable == nil && err == nil {
+			name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, choice.avoid)
+		}
+	})
 	s.opsMu.Lock()
 	owned := s.autoCancel == &cancel
 	if owned {

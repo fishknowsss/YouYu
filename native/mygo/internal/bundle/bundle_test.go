@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -350,6 +351,17 @@ func TestIsolatedProductRoundTrip(t *testing.T) {
 	}
 	if err = Extract(t.Context(), read(), dest, target, product.Version); err != nil {
 		t.Fatal(err)
+	}
+	if target == Windows {
+		allow := WindowsRemovalFilter()
+		if err := fs.WalkDir(os.DirFS(dest), ".", func(name string, entry fs.DirEntry, err error) error {
+			if err == nil && name != "." && !allow(name, entry.IsDir()) {
+				t.Errorf("Windows installer ships a path the uninstaller cannot retire: %s", name)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err = Inspect(dest, target, "9.9.9"); err == nil {
 		t.Fatal("wrong product version accepted")

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -257,7 +258,7 @@ func TestWindowsRecoveryPrecedesLocalLedger(t *testing.T) {
 }
 
 func TestWindowsNetworkNotificationsAreReleased(t *testing.T) {
-	p, _ := testWindowsPlatform(t)
+	p := &windowsPlatformAdapter{}
 	if name, _, err := defaultUplink(); err == nil {
 		if _, err = ValidatePhysicalInterface(name); err != nil {
 			t.Fatal(err)
@@ -274,6 +275,21 @@ func TestWindowsNetworkNotificationsAreReleased(t *testing.T) {
 	for _, name := range []string{"YouYu", "tun0", "bad\nname", "C:\\root"} {
 		if _, err := ValidatePhysicalInterface(name); err == nil {
 			t.Fatal("unexpected interface accepted")
+		}
+	}
+	check := windows.NewLazySystemDLL("netshell.dll").NewProc("NcIsValidConnectionName")
+	if err := check.Find(); err != nil {
+		t.Log("NcIsValidConnectionName unavailable", err)
+	} else {
+		t.Logf("NcIsValidConnectionName elevated=%t", windows.GetCurrentProcessToken().IsElevated())
+		for _, name := range []string{"Wi-Fi", "Ethernet 1/2", "USB & LAN", "Wi-Fi [2]", "Ethernet+"} {
+			ptr, err := windows.UTF16PtrFromString(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			valid, _, _ := check.Call(uintptr(unsafe.Pointer(ptr)))
+			_, rejected := ValidatePhysicalInterface(name)
+			t.Logf("NcIsValidConnectionName %q Windows=%t YouYu=%t", name, valid != 0, rejected == nil)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

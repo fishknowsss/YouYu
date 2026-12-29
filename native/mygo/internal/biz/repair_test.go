@@ -52,7 +52,7 @@ func TestLiveRepair(t *testing.T) {
 		fmt.Fprint(w, "proxies:\n  - {name: Local, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Local]}\nrules: [\"MATCH,节点选择\"]\n")
 	}))
 	t.Cleanup(server.Close)
-	s, base := realCore(t, server.URL)
+	s, base := realCore(t)
 	p := &repairTestNetwork{privateNetwork: base}
 	s.platform, s.opts.Platform = p, p
 	st := defaultSettings()
@@ -462,7 +462,7 @@ rules: ["MATCH,节点选择"]
 		fmt.Fprint(w, body)
 	}))
 	defer srv.Close()
-	s, platform := realCore(t, srv.URL)
+	s, platform := realCore(t)
 	seedLocalRulesets(t, s)
 	st := defaultSettings()
 	st.LocalSubscriptionURL = srv.URL

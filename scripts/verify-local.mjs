@@ -16,6 +16,7 @@ import { contractTests, mergeCandidate, workerBuilds } from './check-scope.mjs';
 import { localPlan } from './check-options.mjs';
 import { runPool } from './check-pool.mjs';
 import { desktopFiles } from './desktop-release.mjs';
+import { stageBrowserEvents } from '../native/mygo/product/webview.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const native = join(root, 'native/mygo');
@@ -97,15 +98,19 @@ function runTask(name, program, args, options = {}) {
 async function runWindowsCrossCheck() {
   const started = performance.now();
   const dir = mkdtempSync(join(tmpdir(), 'youyu-win-cross-'));
-  const crossEnv = { GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' };
+  const crossEnv = { ...env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' };
+  const go = (name, ...args) => runTask('win:' + name, 'go', args, { cwd: native, env: crossEnv });
   try {
+    const modfile = stageBrowserEvents(dir, crossEnv);
     const steps = await Promise.all([
-      runTask('win:test-c', 'go', ['test', '-c', '-o', dir, './internal/biz', '.'], { cwd: native, env: crossEnv }),
-      runTask('win:vet', 'go', ['vet', './...'], { cwd: native, env: crossEnv }),
-      runTask('win:vet:tagged', 'go', ['vet', '-tags', 'youyucheck', './...'], { cwd: native, env: crossEnv })
+      go('test-c', 'test', '-c', '-o', dir, './internal/biz', '.'),
+      go('vet', 'vet', './...'),
+      go('vet:tagged', 'vet', '-tags', 'youyucheck', './...'),
+      go('webview', 'build', modfile, '-trimpath', '-o', join(dir, 'webview.exe'), '.'),
+      go('webview:vet', 'vet', modfile, '.', 'github.com/egoist/mygo', 'github.com/egoist/mygo/internal/windows')
     ]);
-    for (const binary of ['biz.test.exe', 'mygo.test.exe']) {
-      if (!existsSync(join(dir, binary))) steps.push({ name: 'win:test-c', ok: false, output: '未生成 ' + binary });
+    for (const binary of ['biz.test.exe', 'mygo.test.exe', 'webview.exe']) {
+      if (!existsSync(join(dir, binary))) steps.push({ name: 'win:cross', ok: false, output: '未生成 ' + binary });
     }
     const failed = steps.filter((s) => !s.ok);
     return {

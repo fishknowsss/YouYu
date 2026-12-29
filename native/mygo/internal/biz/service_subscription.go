@@ -99,15 +99,17 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 	if receipt != nil && receipt.cachePath != filepath.Join(s.mihomo.workDir(), subscriptionCacheName(address)) {
 		receipt = nil
 	}
-	s.lifecycleMu.Unlock()
-	proxyURL := s.proxyURL()
-	if proxyURL == "" {
-		if reader, ok := s.platform.(systemProxyReader); ok {
-			proxyURL, _ = reader.SystemProxyURL(ctx)
+	var response *subscriptionResponse
+	var err error
+	s.withoutLifecycleLock(func() {
+		proxyURL := s.proxyURL()
+		if proxyURL == "" {
+			if reader, ok := s.platform.(systemProxyReader); ok {
+				proxyURL, _ = reader.SystemProxyURL(ctx)
+			}
 		}
-	}
-	response, err := fetchSubscriptionWithPolicy(ctx, address, receipt, proxyURL, allowLocal)
-	s.lifecycleMu.Lock()
+		response, err = fetchSubscriptionWithPolicy(ctx, address, receipt, proxyURL, allowLocal)
+	})
 	if s.subscriptionCancel == &cancel {
 		s.subscriptionCancel = nil
 	}

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -15,7 +16,7 @@ func TestWindowPreferenceRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	callSnapshot(t, s, "saveSubscriptionProfile", `[{"name":"fixture","kind":"url","url":"https://example.invalid/sub","activate":true}]`)
 	callSnapshot(t, s, "toggleFavoriteNode", `[" Japan Osaka "]`)
 	callSnapshot(t, s, "toggleFavoriteNode", `["Japan Osaka"]`)
@@ -172,4 +173,18 @@ func TestWindowRequestBoundary(t *testing.T) {
 			t.Errorf("renderer reached %s", m)
 		}
 	}
+}
+
+func TestDelayOmitzeroContractPreserved(t *testing.T) {
+	// Guardrail: zero delay must omit JSON field so untested/failed nodes never render as 0ms.
+	bNode, _ := json.Marshal(ProxyNode{Name: "dead"})
+	bHealth, _ := json.Marshal(CurrentNodeHealth{NodeName: "dead", DelayStatus: "failed"})
+	bStrat, _ := json.Marshal(StrategyGroup{Key: "auto", Label: "自动", Target: "自动选择"})
+	for name, raw := range map[string][]byte{"ProxyNode": bNode, "CurrentNodeHealth": bHealth, "StrategyGroup": bStrat} {
+		if strings.Contains(string(raw), `"delay"`) {
+			t.Fatalf("%s marshaled zero delay: %s", name, string(raw))
+		}
+	}
+	// Avoid unused import warning if sha256 ever gets trimmed elsewhere.
+	_ = sha256.Size
 }

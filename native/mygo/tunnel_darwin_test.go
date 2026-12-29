@@ -87,11 +87,119 @@ func TestTunnelIdentity(t *testing.T) {
 	run(exe)
 	// Compile but NEVER execute the administrator request.
 	run("/usr/bin/osacompile", "-o", filepath.Join(dir, "auth.scpt"), "-e", requestTunnel)
+	run("/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime", "--identifier", tunnelName, exe)
 	payload, err := os.ReadFile(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
 	testTunnelStaging(t, payload)
+	t.Run("registration", func(t *testing.T) { testTunnelRegistration(t, payload) })
+}
+
+func testTunnelRegistration(t *testing.T, payload []byte) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := filepath.Join(dir, "helpers")
+	daemons := filepath.Join(dir, "daemons")
+	must(os.Mkdir(daemons, 0755))
+	must(os.Chmod(daemons, 0755))
+	dest, plist := filepath.Join(base, tunnelID), filepath.Join(daemons, tunnelID+".plist")
+	loaded, fail := filepath.Join(dir, "loaded"), filepath.Join(dir, "fail")
+	run := func(src string) error {
+		t.Helper()
+		src = strings.NewReplacer("/Library/PrivilegedHelperTools", "$PWD/helpers", "/Library/LaunchDaemons", "$PWD/daemons",
+			"/bin/launchctl", "control", "'0:", "'"+strconv.Itoa(os.Getuid())+":").Replace(src)
+		if strings.Contains(src, "launchctl") || strings.Contains(src, "/Library/") || !strings.Contains(src, "base=$PWD/helpers") {
+			t.Fatal("registration fixture escaped temporary paths")
+		}
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-s")
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(`control() {
+  case "$1" in
+    print) [ -f loaded ] || return 113 ;;
+    bootout) /bin/rm loaded; [ ! -f interrupted ] ;;
+    bootstrap)
+      if [ -f fail ]; then /bin/rm fail; return 1; fi
+      [ -f "$3" ] && [ -x "$dest/service" ] && /usr/bin/touch loaded ;;
+    *) return 1 ;;
+  esac
+}
+` + src)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %.300s", err, out)
+		}
+		return nil
+	}
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+	host := strings.Repeat("a", 40)
+	first, err := tunnelScript(host, payload, digest)
+	must(err)
+	next, err := tunnelScript(strings.Repeat("b", 40), payload, digest)
+	must(err)
+	must(run(first))
+	interrupted := filepath.Join(dir, "interrupted")
+	must(os.WriteFile(interrupted, nil, 0600))
+	if run(next) == nil {
+		t.Fatal("bootout failure was ignored")
+	}
+	_, err = os.Stat(loaded)
+	must(err)
+	must(os.Remove(interrupted))
+	must(os.Remove(loaded))
+	must(os.Rename(plist, plist+".old"))
+	must(os.Rename(dest, dest+".old"))
+	unknown := filepath.Join(dest+".old", ".private")
+	must(os.WriteFile(unknown, []byte("preserve"), 0600))
+	if run(tunnelCheckCleanup(host)) == nil {
+		t.Fatal("unrecognized backup was removed")
+	}
+	data, err := os.ReadFile(unknown)
+	must(err)
+	if string(data) != "preserve" {
+		t.Fatal("changed unrelated backup entry")
+	}
+	must(os.Remove(unknown))
+	must(os.WriteFile(filepath.Join(dest+".old", "hosts"), []byte(host+"\n"+strings.Repeat("c", 40)+"\n"), 0644))
+	must(run(first))
+	must(os.WriteFile(fail, nil, 0600))
+	if run(next) == nil {
+		t.Fatal("failed bootstrap accepted")
+	}
+	actual, err := os.ReadFile(filepath.Join(dest, "hosts"))
+	must(err)
+	if string(actual) != host+"\n" {
+		t.Fatal("rollback lost previous grant")
+	}
+	_, err = os.Stat(loaded)
+	must(err)
+	must(os.Mkdir(dest+".old", 0755))
+	must(os.Chmod(dest+".old", 0755))
+	must(os.WriteFile(filepath.Join(dest+".old", "hosts"), []byte(host+"\n"), 0600))
+	if ok, err := tunnelFilesMatch(dest, host, digest); !ok || err != nil {
+		t.Fatal("lost registration", err)
+	}
+	must(os.Remove(filepath.Join(dest, "hosts")))
+	if ok, err := tunnelFilesMatch(dest, host, digest); ok || err != nil {
+		t.Fatal("missing authorization should permit re-registration", err)
+	}
+	must(run(next))
+	must(os.Remove(loaded))
+	must(os.Rename(plist, plist+".old"))
+	must(os.Rename(dest, dest+".old"))
+	must(os.Remove(filepath.Join(dest+".old", "hosts")))
+	must(run(tunnelCheckCleanup(host)))
+	for _, name := range []string{dest, dest + ".old", plist, plist + ".old", loaded} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			t.Fatal("leftover after removal", name)
+		}
+	}
 }
 
 func TestTunnelListenerChildHelper(t *testing.T) {

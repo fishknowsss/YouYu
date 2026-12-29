@@ -17,7 +17,6 @@ type AppApi = NonNullable<Window['youyu']>;
 
 export function useSettingsActions({
   snapshotStore,
-  commitSnapshot,
   operationRunner,
   operationKind,
   setOperationKind,
@@ -26,7 +25,6 @@ export function useSettingsActions({
   openSubscription
 }: {
   snapshotStore: AppSnapshotStore<AppSnapshot>;
-  commitSnapshot: (next: AppSnapshot, expectedGeneration?: number) => boolean;
   operationRunner: OperationRunner<AppSnapshot, AppApi>;
   operationKind: OperationKind | undefined;
   setOperationKind: Dispatch<SetStateAction<OperationKind | undefined>>;
@@ -35,28 +33,6 @@ export function useSettingsActions({
   openSubscription: (kind?: 'url' | 'manual') => void;
 }) {
   const runAction = operationRunner.run;
-
-  const removeSettingsUserRule = useCallback(
-    async (id: string): Promise<boolean> => {
-      const api = window.youyu;
-      if (!api?.removeUserRule) {
-        setSettingsMessage(createErrorMessage('核心接口未加载'));
-        return false;
-      }
-      const generation = snapshotStore.getGeneration();
-      try {
-        const next = await api.removeUserRule(id);
-        if (snapshotStore.isMounted() && (snapshotStore.isCurrent(next) || commitSnapshot(next, generation))) {
-          setSettingsMessage(createSuccessMessage('已删除规则'));
-        }
-        return true;
-      } catch (error) {
-        if (snapshotStore.isMounted()) setSettingsMessage(toActionMessageFromError(error));
-        return false;
-      }
-    },
-    [commitSnapshot, setSettingsMessage, snapshotStore]
-  );
 
   const exportDiagnostics = useCallback(
     async (includeConnections = false) => {
@@ -177,7 +153,6 @@ export function useSettingsActions({
   );
 
   return {
-    removeSettingsUserRule,
     exportDiagnostics,
     updateSubscription,
     cancelSubscription,

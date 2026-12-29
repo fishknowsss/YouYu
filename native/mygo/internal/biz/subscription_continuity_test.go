@@ -25,7 +25,7 @@ func TestRecoverSettingsAndRetrySettingsOnlyCloudSource(t *testing.T) {
 	if err := writeJSONAtomic(path, p); err != nil {
 		t.Fatal(err)
 	}
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	if s.hasCloudMigrationMarker() {
 		t.Fatal("marked full migration done")
 	}
@@ -38,7 +38,7 @@ func TestRecoverSettingsAndRetrySettingsOnlyCloudSource(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	again := cloudTestService(t, dir, "")
+	again := isolatedService(t, dir)
 	snap := callSnapshot(t, again, "getSnapshot", "[]")
 	if !again.hasCloudMigrationMarker() || !slices.ContainsFunc(snap.Subscriptions, func(p SubscriptionProfile) bool { return p.URL == remote }) || snap.ActiveSubscriptionID != "1" {
 		t.Fatal("missing pending cloud source after recovery")
@@ -65,7 +65,7 @@ func TestRecoverSettingsAndRetrySettingsOnlyCloudSource(t *testing.T) {
 
 func TestSubscriptionTransactionAndIsolation(t *testing.T) {
 	dir := t.TempDir()
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	save := func(id, name string) AppSnapshot {
 		t.Helper()
 		snap, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: id, Kind: "yaml", Name: name, YamlContent: "proxies: [{name: same, type: direct}]", Activate: true})
@@ -100,7 +100,7 @@ func TestSubscriptionTransactionAndIsolation(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s = cloudTestService(t, dir, "")
+	s = isolatedService(t, dir)
 	resumed, err := s.selectSubscriptionProfile(t.Context(), a)
 	if err != nil || resumed.Strategy != "manual" || resumed.CurrentNode != "same" || len(resumed.FavoriteNodes) != 1 || resumed.Features.AINode != "same" || resumed.SubscriptionTraffic.TotalUpload != 2 || resumed.SubscriptionTraffic.NodeUsage.LongestUsed.DurationMs != 100 || resumed.Traffic.TotalUpload != 22 {
 		t.Fatal("wrong active profile state after restart", err)
@@ -121,7 +121,7 @@ func TestSubscriptionTransactionAndIsolation(t *testing.T) {
 }
 
 func TestLiveYAMLReimportOfflineAndRollback(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.RuleProfile = "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -172,7 +172,7 @@ func TestLiveYAMLReimportOfflineAndRollback(t *testing.T) {
 func TestLivePendingLocalVersionAndOfflineChoice(t *testing.T) {
 	for _, kind := range []string{"yaml", "manual"} {
 		t.Run(kind, func(t *testing.T) {
-			s, _ := realCore(t, "")
+			s, _ := realCore(t)
 			st := defaultSettings()
 			st.RuleProfile = "subscription"
 			if err := s.settings.save(st); err != nil {
@@ -252,7 +252,7 @@ proxy-groups: [{name: 节点选择, type: select, proxies: [local], use: [routes
 rules: ["MATCH,节点选择"]`, r.Host)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.RuleProfile, st.LocalSubscriptionURL = "subscription", server.URL
 	if err := s.settings.save(st); err != nil {
@@ -280,7 +280,7 @@ func TestLiveURLRollbackRemainsOfflineUntilUpdate(t *testing.T) {
 		fmt.Fprintf(w, "proxies: [{name: node-%d, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [node-%d]}]\nrules: [\"MATCH,节点选择\"]", v, v)
 	}))
 	defer server.Close()
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL, "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -327,7 +327,7 @@ func TestLiveSharedURLRestoreAndDelete(t *testing.T) {
 		fmt.Fprint(w, "proxies: [{name: new, type: direct}, {name: extra, type: direct}]")
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL, "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -400,7 +400,7 @@ func TestLiveOfflineLinkRefresh(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL, "subscription"
 	if err := s.settings.save(st); err != nil {

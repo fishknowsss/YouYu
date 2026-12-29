@@ -59,7 +59,7 @@ rules: ["MATCH,节点选择"]
 		}
 	}))
 	t.Cleanup(endpoint.Close)
-	s, _ := realCore(t, endpoint.URL)
+	s, _ := realCore(t)
 	s.mihomo.customDelayTargets = []string{endpoint.URL + "/one", endpoint.URL + "/two"}
 	m := s.mihomo
 	meter := &responseMeter{RoundTripper: m.httpClient.Transport}
@@ -261,7 +261,7 @@ func TestCanceledBatchDiscardsPartialProgress(t *testing.T) {
 		}
 		return true
 	})
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, s, ctrl, "https://sub.example/test")
 	progress := make(chan NodeTestProgress, 4)
 	s.opts.OnNodeTests = func(_ context.Context, p NodeTestProgress) { progress <- p }
@@ -450,7 +450,7 @@ func TestTrayBatchCanBeRestoredAndCanceledByID(t *testing.T) {
 		<-r.Context().Done()
 		return true
 	})
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, s, ctrl, "https://example.invalid/sub")
 	done := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

@@ -13,6 +13,8 @@ import (
 
 const englishNoticePattern = `\b(?:traffic|remaining|subscription|subscribe|expire|official[\s\-_·:：]+(?:website|site|url|domain|group|channel|notice)|(?:website|latest|permanent)[\s\-_·:：]+address|reset[\s\-_·:：]+(?:remaining|date|day|days|traffic)|next[\s\-_·:：]+reset)\b`
 
+const noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|全部超时|通知群|交流群|售后群|用户群|官方群|官方频道|客服|防失联|失联|防走失|最新网址|最新地址|最新域名|导航页|发布页|永久域名|永久地址|邀请返利|续费|(?:\btelegram|\btg|电报)[\s\-_·:：]*(?:群组?|频道|通知|交流|客服|\b(?:group|channel)\b)|` + englishNoticePattern + `|全球直连|节点选择|自动节点|自动选择|全球拦截)`
+
 var (
 	noticeNodeKeywords = []string{
 		"失去支持", "更新你的代理客户端", "官网公告", "代理客户端", "剩余", "订阅", "官网", "全部超时",
@@ -36,7 +38,6 @@ var (
 		"失去支持", "客户端", "更新", "通知",
 	}
 	carrierHintsASCIIRe = regexp.MustCompile(`(?i)` + englishNoticePattern)
-	noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|全部超时|通知群|交流群|售后群|用户群|官方群|官方频道|客服|防失联|失联|防走失|最新网址|最新地址|最新域名|导航页|发布页|永久域名|永久地址|邀请返利|续费|(?:\btelegram|\btg|电报)[\s\-_·:：]*(?:群组?|频道|通知|交流|客服|\b(?:group|channel)\b)|` + englishNoticePattern + `|全球直连|节点选择|自动节点|自动选择|全球拦截)`
 
 	supportedNodeLinkSchemes = map[string]bool{
 		"ss":              true,

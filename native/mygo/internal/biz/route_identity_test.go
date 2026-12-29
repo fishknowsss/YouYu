@@ -60,7 +60,7 @@ func TestLiveSubscriptionRouteIdentity(t *testing.T) {
 	original := connectivityServices
 	connectivityServices = []connectivityServiceDef{{Key: "cloudflare", ProbeURL: srv.URL + "/trace", Kind: "trace"}}
 	t.Cleanup(func() { connectivityServices = original })
-	s, _ := realCore(t, srv.URL)
+	s, _ := realCore(t)
 	s.opts.ProbeExit = true
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Mode = srv.URL+"/sub", "subscription", "global"
@@ -119,7 +119,7 @@ func TestLiveProviderRouteIdentity(t *testing.T) {
 		fmt.Fprintf(w, "proxies:\n  - {name: same, type: http, server: 127.0.0.1, port: %d, tls: %t}\n  - {name: node-%d, type: direct}\n", 13001+n, phase.Load() == 4, n)
 	}))
 	t.Cleanup(srv.Close)
-	s, _ := realCore(t, srv.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = srv.URL+"/sub", "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -164,7 +164,7 @@ func TestLiveDirectRouteEpoch(t *testing.T) {
 		fmt.Fprint(w, "proxies: [{name: same, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [same, DIRECT]}]\nrules: [\"MATCH,节点选择\"]")
 	}))
 	t.Cleanup(srv.Close)
-	s, _ := realCore(t, srv.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = srv.URL, "subscription"
 	if err := s.settings.save(st); err != nil {

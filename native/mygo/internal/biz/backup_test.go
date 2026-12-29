@@ -13,7 +13,7 @@ import (
 func TestPortableBackup(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	src := cloudTestService(t, dir, "")
+	src := isolatedService(t, dir)
 	defer src.Close()
 	st := defaultSettings()
 	raw := []byte("proxies: [{name: sample, type: direct}]")
@@ -44,7 +44,7 @@ func TestPortableBackup(t *testing.T) {
 	if err != nil || bytes.Contains(file, []byte("example.test")) || bytes.Contains(file, []byte("private-profile")) {
 		t.Fatal("invalid envelope", err)
 	}
-	other := cloudTestService(t, t.TempDir(), "")
+	other := isolatedService(t, t.TempDir())
 	defer other.Close()
 	before, _ := other.settings.Read()
 	if _, err = other.PreviewBackup(ctx, "wrong-password", path); err == nil {
@@ -108,7 +108,7 @@ func TestPortableBackup(t *testing.T) {
 
 func TestBackupRestoreFailure(t *testing.T) {
 	t.Parallel()
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	defer s.Close()
 	st, _ := s.settings.Read()
 	data, err := makePortable(s.opts.DataDir, st)
@@ -142,7 +142,7 @@ func TestBackupRestoreFailure(t *testing.T) {
 
 func TestRestorePointCommitAndInterruption(t *testing.T) {
 	t.Parallel()
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	before, _ := s.settings.Read()
 	target := cloneSettings(before)
 	target.AutoConnectOnLaunch = !target.AutoConnectOnLaunch
@@ -203,7 +203,7 @@ func TestRestorePointCommitAndInterruption(t *testing.T) {
 
 func TestBackupRemapsForeignSourceIDs(t *testing.T) {
 	t.Parallel()
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	initial, err := s.settings.Update(AppSettingsInput{SubscriptionURL: new("https://one.example/a")})
 	if err != nil {
 		t.Fatal(err)

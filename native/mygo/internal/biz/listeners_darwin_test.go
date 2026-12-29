@@ -94,7 +94,7 @@ func TestLiveMacPortCollision(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	_, err = m.launch(ctx, st, ports, candidate)
+	err = m.launch(ctx, st, candidate)
 	m.mu.Lock()
 	child := m.cmd != nil
 	m.mu.Unlock()

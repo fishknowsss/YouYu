@@ -592,7 +592,6 @@ describe('easy home connection feedback', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -621,7 +620,6 @@ describe('easy home connection feedback', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -664,7 +662,6 @@ describe('easy home connection feedback', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -700,7 +697,6 @@ describe('easy home connection feedback', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -733,7 +729,6 @@ describe('advanced home diagnostics', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -761,7 +756,6 @@ describe('advanced home diagnostics', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -785,7 +779,6 @@ describe('advanced home diagnostics', () => {
         onStop={vi.fn()}
         onRepair={vi.fn()}
         onModeChange={vi.fn()}
-        onStrategyChange={vi.fn()}
         onOpenNodes={vi.fn()}
         onUsageModeChange={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -831,7 +824,6 @@ describe('advanced home diagnostics', () => {
       onStop: vi.fn(),
       onRepair: vi.fn(),
       onModeChange: vi.fn(),
-      onStrategyChange: vi.fn(),
       onOpenNodes: vi.fn(),
       onUsageModeChange: vi.fn(),
       onInstallUpdate: vi.fn()
@@ -894,7 +886,6 @@ describe('advanced home diagnostics', () => {
           onStop={vi.fn()}
           onRepair={vi.fn()}
           onModeChange={vi.fn()}
-          onStrategyChange={vi.fn()}
           onOpenNodes={vi.fn()}
           onUsageModeChange={vi.fn()}
           onInstallUpdate={vi.fn()}
@@ -925,7 +916,6 @@ describe('advanced home diagnostics', () => {
       onStop: vi.fn(),
       onRepair: vi.fn(),
       onModeChange: vi.fn(),
-      onStrategyChange: vi.fn(),
       onOpenNodes: vi.fn(),
       onUsageModeChange: vi.fn(),
       onInstallUpdate: vi.fn()

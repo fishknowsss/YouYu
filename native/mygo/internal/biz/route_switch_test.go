@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -67,7 +68,7 @@ func TestCloseSwitchIDsUsesOnlyOriginalSessions(t *testing.T) {
 				}
 				return true
 			})
-			s := cloudTestService(t, t.TempDir(), "")
+			s := isolatedService(t, t.TempDir())
 			attachMockRunningCore(t, s, ctrl, "https://sub.invalid")
 			err := s.mihomo.closeSwitchIDs(t.Context(), ids)
 			want := []string{"DELETE /connections/group?ids=1"}
@@ -114,7 +115,7 @@ rules: ["MATCH,节点选择"]
 	}))
 	t.Cleanup(server.Close)
 	defer close(wait)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode, st.Mode = server.URL+"/sub", "subscription", "manual", "A", "global"
 	st.CloseConnectionsOnNodeSwitch = false
@@ -213,7 +214,7 @@ rules: ["MATCH,节点选择"]
 }
 
 func TestSnapshotRouteChangeRetriesFailedAISync(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	var hk, usingFallback atomic.Bool
 	var writes atomic.Int32
 	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
@@ -293,4 +294,21 @@ func TestSnapshotRouteChangeRetriesFailedAISync(t *testing.T) {
 	if usingFallback.Load() || writes.Load() != 3 {
 		t.Fatal("late sync reused a superseded route", writes.Load())
 	}
+}
+
+func TestSnapshotWaitHasDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Service{mihomo: &MihomoProcess{switching: make(chan struct{})}}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stop := time.AfterFunc(2*time.Minute+time.Second, cancel)
+		defer stop.Stop()
+		if _, err := s.ReadSnapshot(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("window read waited for external cancellation", err)
+		}
+		cancel()
+		if _, err := s.ReadSnapshot(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatal("caller cancellation ignored", err)
+		}
+	})
 }

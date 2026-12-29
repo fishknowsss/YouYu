@@ -64,11 +64,15 @@ func TestWebViewUnknownOwnerPreserved(t *testing.T) {
 	if err = os.WriteFile(unknown, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = BeginWebViewSession(false); err == nil {
-		t.Fatal("accepted an invalid owner")
+	if _, err = BeginWebViewSession(false); !errors.Is(err, errWebViewRecord) {
+		t.Fatal("invalid owner not diagnosed", err)
 	}
-	if err = CheckWebViewIdle(); err == nil {
-		t.Fatal("update allowed with an unknown owner")
+	if err = CheckWebViewIdle(); !errors.Is(err, errWebViewRecord) {
+		t.Fatal("invalid owner not diagnosed during update", err)
+	}
+	session := WebViewSession{marker: dir}
+	if err = session.checkSavedBrowsers(time.Time{}); !errors.Is(err, errWebViewRecord) {
+		t.Fatal("unrecognized browser record reported as a running browser", err)
 	}
 	if got, e := os.ReadFile(unknown); e != nil || string(got) != "keep" {
 		t.Fatal("unexpected data changed", e)

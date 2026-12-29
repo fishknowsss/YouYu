@@ -929,6 +929,7 @@ func changeProxy(
   }
   return try finishJournal()
 }
+#if !YOUYU_RELEASE
 // Exercise the complete transaction against a disposable SystemConfiguration
 // preferences file. ApplyChanges is reserved for the real, user-initiated path.
 func verifyPreferenceTransaction() throws {
@@ -1432,15 +1433,26 @@ func verifyNetworksetupTransaction() throws {
   try simulate(nil, both)
 
   try simulate(19284, ethFixture)
+  var interruptedWrite: (Data, Data)?
   do {
     try simulate(nil, ethFixture) { args in
       let status = mockNetworksetup(args)
-      return args[0] == "-setwebproxy" ? 1 : status
+      guard args[0] == "-setwebproxy" && status == 0 else { return status }
+      interruptedWrite = try? (Data(contentsOf: file), Data(contentsOf: journal))
+      return 1
     }
     throw PlatformError.message("命令写入后失败却返回成功")
   } catch PlatformError.message(let msg) where msg.contains("命令失败") {}
   try require(!isProxyEnabled(read(ethProto)["HTTPEnable"]), "代理地址命令失败后未及时关闭中间状态")
   try simulate(nil, ethFixture)
+  // Replay the persisted state before the interrupted helper could compensate.
+  guard let (partial, ledger) = interruptedWrite else { throw PlatformError.message("未捕获恢复断点") }
+  try partial.write(to: file, options: .atomic)
+  try ledger.write(to: journal, options: .atomic)
+  try require(isProxyEnabled(read(ethProto)["HTTPEnable"]), "恢复断点未包含中间状态")
+  try simulate(nil, ethFixture)
+  try require(matchesExpectedProxyState(read(ethProto), firstEth) && !fm.fileExists(atPath: journal.path),
+    "会话中断后未按原记录恢复已关闭的代理")
 
   do {
     try simulate(19284, wifiFixture) { args in
@@ -1559,6 +1571,7 @@ func verifyNetworksetupTransaction() throws {
     "改名服务恢复失败或旧记录覆盖了同名新服务")
 
 }
+#endif
 func isTunnelOrLoopback(_ iface: String) -> Bool {
   return iface.hasPrefix("utun") || iface.hasPrefix("lo") || iface.hasPrefix("tun")
     || iface.hasPrefix("tap") || iface.hasPrefix("bridge")
@@ -1645,6 +1658,7 @@ func watchServices(journal: URL?) throws {
   CFRunLoopRun()
 }
 
+#if !YOUYU_RELEASE
 // Verify cross-NIC journal handoff and physical-interface filtering logic without
 // requiring root or mutating host SystemConfiguration preferences.
 func verifyCrossNICTransaction() throws {
@@ -1674,6 +1688,7 @@ func verifyCrossNICTransaction() throws {
       && restoredB["ExceptionsList"] as? [String] == ["localhost"],
     "跨网卡停止后新网卡恢复失败")
 }
+#endif
 do {
   let args = Array(CommandLine.arguments.dropFirst())
   switch args.first {
@@ -1692,6 +1707,7 @@ do {
   case "key", "read-key": FileHandle.standardOutput.write(try encryptionKey(create: args.first == "key"))
   case "proxy-session" where args.count == 2:
     proxySession(journal: URL(fileURLWithPath: args[1]))
+#if !YOUYU_RELEASE
   case "verify-preferences": try verifyPreferenceTransaction()
   case "verify-networksetup": try verifyNetworksetupTransaction()
   case "verify-cross-nic":
@@ -1709,6 +1725,7 @@ do {
       result["HTTPProxy"] as? String == "original"
         && result["HTTPSProxy"] as? String == "user-choice" && result["SOCKSEnable"] == nil
         && result["ExceptionsList"] != nil, "恢复检查失败")
+#endif
   default: throw PlatformError.message("未知操作")
   }
 } catch {

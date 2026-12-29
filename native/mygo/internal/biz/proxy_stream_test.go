@@ -80,7 +80,7 @@ func slowProxyStream(t *testing.T, protocol string) {
 		fmt.Fprintf(w, "proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: %d}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Local]}\n  - {name: AI, type: select, proxies: [REJECT]}\nrules: [\"MATCH,节点选择\"]\n", peer.Listener.Addr().(*net.TCPAddr).Port)
 	}))
 	t.Cleanup(sub.Close)
-	s, _ := realCore(t, sub.URL)
+	s, _ := realCore(t)
 	seedLocalRulesets(t, s)
 	// mihomo convert-ruleset domain text with +.chatgpt.com and +.openai.com
 	domains, err := hex.DecodeString("28b52ffd0400e50100a4024d52530100022c8000000001000006d5555554aa156d6f632e697461706e67657470616f682e632b2e2b060034d383362b186a12602197cc6901259d2221")

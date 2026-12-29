@@ -20,6 +20,9 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 }
 
 func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
+	// Share the window's read budget across waits and superseded catalogs.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	for {
 		read, err := s.mihomo.readableCatalog(ctx)
 		if err != nil {
@@ -1402,7 +1405,7 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 			}
 			s.recordAcceptedSubscriptionMetadata(plan.next)
 		} else if plan.diff.tunnel && !plan.next.TUNEnabled && s.isRunning() {
-			err = errors.Join(err, s.stopLocked(context.Background()))
+			err = errors.Join(err, s.restoreTunnelAfterReload(ctx))
 		}
 		return err
 

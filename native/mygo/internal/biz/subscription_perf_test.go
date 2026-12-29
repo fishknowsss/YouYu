@@ -39,7 +39,7 @@ func TestLiveBootAdmission(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	s, p := realCore(t, server.URL)
+	s, p := realCore(t)
 	counter := &launchCounter{PlatformAdapter: s.mihomo.platform}
 	s.mihomo.platform = counter
 	st := defaultSettings()
@@ -142,7 +142,7 @@ func TestLiveEasyStart(t *testing.T) {
 		fmt.Fprint(w, "proxies: [{name: local, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [local]}]\nrules: [\"MATCH,节点选择\"]\n")
 	}))
 	t.Cleanup(sub.Close)
-	s, _ := realCore(t, sub.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.SubscriptionRefreshIntervalHours = sub.URL+"/sub", "subscription", 0
 	st.Mode, st.Strategy, st.SelectedNode = "global", "manual", "local"
@@ -186,7 +186,7 @@ func TestLiveConnectAndRefresh(t *testing.T) {
 		fmt.Fprintf(w, "proxies: [{name: local-%d, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [local-%d]}]\nrules: [\"MATCH,节点选择\"]\n", n, n)
 	}))
 	t.Cleanup(sub.Close)
-	s, p := realCore(t, sub.URL)
+	s, p := realCore(t)
 	counter := &launchCounter{PlatformAdapter: s.mihomo.platform}
 	s.mihomo.platform = counter
 	st := defaultSettings()
@@ -222,7 +222,7 @@ func TestLiveStoppedRefresh(t *testing.T) {
 		fmt.Fprint(w, "proxies: [{name: accepted, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [accepted]}]\nrules: [\"MATCH,节点选择\"]\n")
 	}))
 	t.Cleanup(sub.Close)
-	s, p := realCore(t, sub.URL)
+	s, p := realCore(t)
 	m := s.mihomo
 	counter := &launchCounter{PlatformAdapter: m.platform}
 	m.platform = counter
@@ -333,7 +333,7 @@ func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 		fmt.Fprintf(w, "proxies: [{name: %s, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [%s]}]\nrules: [\"MATCH,节点选择\"]\n", name, name)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Mode = server.URL+"/sub", "subscription", "rule"
 	if err := s.settings.save(st); err != nil {
@@ -464,7 +464,7 @@ rules: ["MATCH,节点选择"]
 		}
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = server.URL+"/sub", "subscription", "manual", "first"
 	if err := s.settings.save(st); err != nil {
@@ -510,7 +510,7 @@ func BenchmarkLiveSubscription(b *testing.B) {
 		fmt.Fprintf(w, "proxies: [{name: node-%d, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [node-%d]}]\nrules: [\"MATCH,节点选择\"]\n", n, n)
 	}))
 	b.Cleanup(server.Close)
-	s, _ := realCore(b, server.URL)
+	s, _ := realCore(b)
 	counter := &launchCounter{PlatformAdapter: s.mihomo.platform}
 	s.mihomo.platform = counter
 	st := defaultSettings()
@@ -585,7 +585,7 @@ func BenchmarkLiveReconnectList(b *testing.B) {
 		_, _ = w.Write(body)
 	}))
 	b.Cleanup(server.Close)
-	s, _ := realCore(b, server.URL)
+	s, _ := realCore(b)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = server.URL, "subscription", "manual", names[2521]
 	if err := s.settings.save(st); err != nil {
@@ -634,7 +634,7 @@ func BenchmarkLiveUnchangedList(b *testing.B) {
 		_, _ = w.Write(body)
 	}))
 	b.Cleanup(server.Close)
-	s, _ := realCore(b, server.URL)
+	s, _ := realCore(b)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = server.URL, "subscription", "manual", names[42]
 	if err := s.settings.save(st); err != nil {

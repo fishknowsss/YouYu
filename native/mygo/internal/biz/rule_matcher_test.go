@@ -18,7 +18,7 @@ func checkRule(t *testing.T, s *Service, target string) RuleMatchResult {
 }
 
 func TestOfflineSubscriptionPolicyAndRuleSources(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	const source = `proxies:
   - {name: HK, type: direct}
   - {name: JP, type: direct}
@@ -89,7 +89,7 @@ rules:
 }
 
 func TestOfflineSmartMRSAdToggleAndAIFallback(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	sub := SubscriptionProfileInput{Name: "smart", Kind: "yaml", YamlContent: "proxies: [{name: 香港节点, type: direct}, {name: 日本节点, type: direct}]", Activate: true}
 	if _, err := s.saveSubscriptionProfile(t.Context(), sub); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestOfflineSmartMRSAdToggleAndAIFallback(t *testing.T) {
 }
 
 func TestProcessOnlyRuleMatch(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	callSnapshot(t, s, "addUserRule", `[{"type":"PROCESS-NAME","value":"Steam.exe","action":"DIRECT"}]`)
 	callSnapshot(t, s, "addUserRule", `[{"type":"DOMAIN-KEYWORD","value":"steam","action":"REJECT"}]`)
 	args, err := ParseWindowRequest("testRuleMatch", []byte(`[{"target":"","process":"Steam.exe"}]`))

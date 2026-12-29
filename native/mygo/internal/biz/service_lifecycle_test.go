@@ -3,6 +3,9 @@ package biz
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,4 +121,214 @@ func TestLiveUnexpectedExitAllowsRetry(t *testing.T) {
 	if snap := callSnapshot(t, s, "start", "[]"); snap.Status != "running" || s.MixedPort() == 0 {
 		t.Fatal("could not restart", snap.Status)
 	}
+}
+
+type blockingRebindPlatform struct {
+	PlatformAdapter
+	rebindEntered  chan struct{}
+	rebindCanceled chan struct{}
+	watchEntered   chan struct{}
+	watchCanceled  chan struct{}
+}
+
+func (p *blockingRebindPlatform) RebindSystemProxy(ctx context.Context, _ string, _ int) error {
+	select {
+	case p.rebindEntered <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	select {
+	case p.rebindCanceled <- struct{}{}:
+	default:
+	}
+	return ctx.Err()
+}
+
+func (p *blockingRebindPlatform) WatchNetwork(ctx context.Context, _ func(string)) error {
+	select {
+	case p.watchEntered <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	select {
+	case p.watchCanceled <- struct{}{}:
+	default:
+	}
+	return ctx.Err()
+}
+
+func TestCancelAllOpsInterruptsWatchStopAndRebindLocked(t *testing.T) {
+	plat := &blockingRebindPlatform{
+		PlatformAdapter: testPlatform(),
+		rebindEntered:   make(chan struct{}, 1),
+		rebindCanceled:  make(chan struct{}, 1),
+		watchEntered:    make(chan struct{}, 1),
+		watchCanceled:   make(chan struct{}, 1),
+	}
+	svc, err := NewService(Options{
+		Platform:     plat,
+		ResourcesDir: t.TempDir(),
+		DataDir:      t.TempDir(),
+		AppVersion:   "2.1.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	ctrl := newMockController(t, nil)
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+
+	svc.startNetworkWatch()
+	select {
+	case <-plat.watchEntered:
+	case <-time.After(time.Second):
+		t.Fatal("network watch did not start")
+	}
+
+	rebindDone := make(chan error, 1)
+	go func() {
+		svc.lifecycleMu.Lock()
+		err := svc.rebindLocked(context.Background())
+		svc.lifecycleMu.Unlock()
+		rebindDone <- err
+	}()
+	select {
+	case <-plat.rebindEntered:
+	case <-time.After(time.Second):
+		t.Fatal("rebindLocked did not enter RebindSystemProxy")
+	}
+
+	svc.cancelAllOps()
+
+	for name, ch := range map[string]chan struct{}{"watch": plat.watchCanceled, "rebind": plat.rebindCanceled} {
+		select {
+		case <-ch:
+		case <-time.After(time.Second):
+			t.Fatalf("cancelAllOps did not interrupt %s", name)
+		}
+	}
+	if err := <-rebindDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from rebindLocked, got %v", err)
+	}
+	svc.stateMu.Lock()
+	lastErr := svc.lastError
+	svc.stateMu.Unlock()
+	if lastErr != "" {
+		t.Fatalf("canceled rebindLocked recorded LastError: %q", lastErr)
+	}
+}
+
+func TestStopLockedCancelsInFlightSampleAndTryCheckTunnelHealthIsCancelable(t *testing.T) {
+	// 1. stopLocked cancels an in-flight TrafficTracker sample before running bounded Flush.
+	entered := make(chan struct{}, 1)
+	canceled := make(chan struct{}, 1)
+	var blockFirst atomic.Bool
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if blockFirst.CompareAndSwap(false, true) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			select {
+			case canceled <- struct{}{}:
+			default:
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer ctrl.Close()
+
+	svc, err := NewService(Options{
+		Platform:     testPlatform(),
+		ResourcesDir: t.TempDir(),
+		DataDir:      t.TempDir(),
+		AppVersion:   "2.1.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+
+	svc.tracker.Start()
+	select {
+	case svc.mihomo.routeHint <- struct{}{}:
+	default:
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background tracker sample did not start")
+	}
+	stopDone := make(chan error, 1)
+	go func() {
+		svc.lifecycleMu.Lock()
+		err := svc.stopLocked(context.Background())
+		svc.lifecycleMu.Unlock()
+		stopDone <- err
+	}()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("stopLocked did not cancel in-flight tracker sample before Flush")
+	}
+	select {
+	case <-stopDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stopLocked stalled waiting for tracker Flush")
+	}
+
+	// 2. tryCheckTunnelHealth wraps withOperation so cancelAllOps interrupts a blocked TunnelCall.
+	tunEntered := make(chan struct{}, 1)
+	tunCanceled := make(chan struct{}, 1)
+	svc2, err := NewService(Options{
+		Platform:     darwinTestPlatform{testPlatform()},
+		ResourcesDir: t.TempDir(),
+		DataDir:      t.TempDir(),
+		AppVersion:   "2.1.1",
+		TunnelCall: func(ctx context.Context, op string, _ TunnelTarget) error {
+			if op == "status" {
+				select {
+				case tunEntered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				select {
+				case tunCanceled <- struct{}{}:
+				default:
+				}
+				return ctx.Err()
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc2.Close() })
+	attachMockRunningCore(t, svc2, ctrl, "https://sub.invalid")
+	svc2.stateMu.Lock()
+	svc2.tunnelActive = true
+	svc2.stateMu.Unlock()
+
+	checkDone := make(chan struct{})
+	go func() {
+		defer close(checkDone)
+		svc2.tryCheckTunnelHealth(context.Background())
+	}()
+	select {
+	case <-tunEntered:
+	case <-time.After(time.Second):
+		t.Fatal("tryCheckTunnelHealth did not call TunnelCall(status)")
+	}
+	svc2.cancelAllOps()
+	select {
+	case <-tunCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("cancelAllOps did not interrupt tryCheckTunnelHealth")
+	}
+	<-checkDone
 }

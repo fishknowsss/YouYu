@@ -13,7 +13,7 @@ import (
 
 func favoriteCore(t *testing.T, sub string, favorites []string, selected string) (*Service, *probeCount) {
 	t.Helper()
-	s, _ := realCore(t, sub)
+	s, _ := realCore(t)
 	m := s.mihomo
 	calls := &probeCount{RoundTripper: &responseMeter{RoundTripper: m.httpClient.Transport}}
 	m.httpClient.Transport = calls

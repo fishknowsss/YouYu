@@ -16,6 +16,30 @@ import (
 
 const abandonedDownloadAge = 10 * time.Minute
 
+// Resolve only the system temp root. The resume cache and each private
+// staging directory must still pass their own no-reparse checks.
+func UpdateTempDir() (string, error) {
+	dir, err := os.Open(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil {
+		return "", err
+	}
+	buf := make([]uint16, 32768)
+	n, err := windows.GetFinalPathNameByHandle(windows.Handle(dir.Fd()), &buf[0], uint32(len(buf)), 0)
+	if err != nil || n == 0 || n >= uint32(len(buf)) {
+		return "", errCleanupIdentity
+	}
+	root := strings.TrimPrefix(windows.UTF16ToString(buf[:n]), `\\?\`)
+	if !filepath.IsAbs(root) || len(filepath.VolumeName(root)) != 2 || !sameDirectory(root, info) {
+		return "", errCleanupIdentity
+	}
+	return root, nil
+}
+
 func openStageRoot(dir string) (*os.File, error) {
 	h, err := openCleanupStage(dir, windows.FILE_LIST_DIRECTORY)
 	if err != nil {
@@ -48,8 +72,12 @@ func knownInstaller(name string, f *os.File) bool {
 }
 
 func scanDownloads(ctx context.Context, active, reference string, minAge time.Duration) bool {
+	root, err := UpdateTempDir()
+	if err != nil {
+		return false
+	}
 	cutoff := time.Now().Add(-minAge)
-	return visitStages(ctx, os.TempDir(), isOwnedUpdateTempDir, func(dir string) {
+	return visitStages(ctx, root, isOwnedUpdateTempDir, func(dir string) {
 		if active != "" && samePath(dir, filepath.Dir(active)) {
 			return
 		}

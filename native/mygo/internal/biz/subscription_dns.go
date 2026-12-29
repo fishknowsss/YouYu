@@ -24,6 +24,11 @@ var (
 	errSubscriptionConnect = errors.New("无法连接订阅服务")
 )
 
+type subscriptionConnectionFailure string
+
+func (e subscriptionConnectionFailure) Error() string { return string(e) }
+func (e subscriptionConnectionFailure) Unwrap() error { return errSubscriptionConnect }
+
 type subscriptionAddressBlock string
 
 func (e subscriptionAddressBlock) Error() string { return string(e) }
@@ -120,7 +125,10 @@ func subscriptionDNSQuery(ctx context.Context, client *http.Client, endpoint str
 		return nil, errVirtualDNSUnavailable
 	}
 	var answer dnsmessage.Message
-	if answer.Unpack(body) != nil || !answer.Response || answer.ID != query.ID || answer.OpCode != 0 || answer.Truncated || answer.RCode != dnsmessage.RCodeSuccess || len(answer.Questions) != 1 || answer.Questions[0] != q {
+	if answer.Unpack(body) != nil || !answer.Response || answer.ID != query.ID || answer.OpCode != 0 || answer.Truncated || answer.RCode != dnsmessage.RCodeSuccess || len(answer.Questions) != 1 {
+		return nil, errVirtualDNSUnavailable
+	}
+	if echoed := answer.Questions[0]; echoed.Type != q.Type || echoed.Class != q.Class || !strings.EqualFold(echoed.Name.String(), q.Name.String()) {
 		return nil, errVirtualDNSUnavailable
 	}
 	aliases := map[string]string{}

@@ -223,10 +223,7 @@ func NewService(opts Options) (*Service, error) {
 		st, _ = s.migrateLegacyCloudSubscription(st)
 		s.mihomo.ConfigureDelayTest(st.DelayTestTarget, st.DelayTestTimeoutMs)
 		if s.userinfoCache.restoreProfiles(st.Subscriptions) {
-			s.settings.mu.Lock()
-			err = s.settings.storeUpgradeLocked(st)
-			s.settings.mu.Unlock()
-			if err != nil {
+			if err := s.settings.storeUpgrade(st, false); err != nil {
 				s.logs.Append("订阅信息暂未保存")
 			}
 		}
@@ -453,7 +450,7 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	}
 	// Drift may persist after a timed-out PUT. Verify it on every existing
 	// sample rather than only the first sample observing a new node.
-	if s.favoriteDrift(node) || node != "DIRECT" && s.needsServiceSync(stats.Selected, node) {
+	if s.settings.favoriteDrift(node) || node != "DIRECT" && s.needsServiceSync(stats.Selected, node) {
 		s.queueServiceRoutes()
 	}
 	if stats.FailedAt != 0 && stats.FailedGroup == releaseGroup {
@@ -583,6 +580,13 @@ func (s *Service) subscriptionUpdated(changed bool) {
 	s.stateMu.Unlock()
 }
 
+// Callers must recheck ownership after the remote operation, even on success.
+func (s *Service) withoutLifecycleLock(run func()) {
+	s.lifecycleMu.Unlock()
+	defer s.lifecycleMu.Lock()
+	run()
+}
+
 // commitLocalSettings serializes settings read-modify-write under prefsMu.
 // Callers holding lifecycleMu must always keep lock order lifecycleMu -> prefsMu.
 func (s *Service) commitLocalSettings(mutate func(AppSettings) (AppSettings, error), afterSave func(before, after AppSettings)) (AppSettings, AppSettings, error) {
@@ -612,24 +616,14 @@ func (s *Service) applyDelayTestConfigIfChanged(before, after AppSettings) {
 	}
 }
 
-func (s *Service) usageOwner() string {
-	s.settings.mu.Lock()
-	id := ""
-	if st := s.settings.current; st != nil {
-		id = st.ActiveSubscriptionID
-	}
-	s.settings.mu.Unlock()
-	return id
-}
-
 func (s *Service) UsageBySubscription() (PersistentTrafficStats, *PersistentTrafficStats, string) {
-	id := s.usageOwner()
+	id := s.settings.usageOwner()
 	total, scoped := s.traffic.profileSnapshot(time.Now(), id)
 	return total, scoped, id
 }
 
 func (s *Service) recordTraffic(up, down int64, node string, ms int64, now time.Time) {
-	if err := s.traffic.addSubscriptionTraffic(s.usageOwner(), up, down, node, ms, now); err != nil {
+	if err := s.traffic.addSubscriptionTraffic(s.settings.usageOwner(), up, down, node, ms, now); err != nil {
 		s.recordError(errors.New("本机流量暂未保存"))
 	}
 }
@@ -1093,7 +1087,7 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 			return err
 		}
 	}
-	ports, err := s.mihomo.start(ctx, settings, source)
+	candidate, err := s.mihomo.start(ctx, settings, source)
 	if err != nil {
 		s.discardSubscriptionCandidate(settings, preserveRollback)
 		return err
@@ -1101,6 +1095,15 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 	admitted := false
 	defer func() {
 		if !admitted {
+			// A first fetch for an already saved source can serve a retry, but
+			// a failed takeover must never replace a working offline copy.
+			if candidate.fetched {
+				if _, e := os.Lstat(candidate.cachePath); errors.Is(e, os.ErrNotExist) {
+					if saved, e := s.CurrentSettings(); e == nil && saved.EffectiveSourceKey() == candidate.sourceKey {
+						s.mihomo.rememberStart(candidate, false)
+					}
+				}
+			}
 			s.discardSubscriptionCandidate(settings, cleanupCommitted)
 		}
 	}()
@@ -1122,7 +1125,7 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	if settings.SystemProxyEnabled {
-		if err = s.enableSystemProxy(ctx, ports.MixedPort, interactive && ctx.Value(proxyFingerprintKey{}) == nil); err == nil {
+		if err = s.enableSystemProxy(ctx, candidate.ports.MixedPort, interactive && ctx.Value(proxyFingerprintKey{}) == nil); err == nil {
 			err = ctx.Err()
 		}
 	} else if s.hasProxyOwnershipRecord() {
@@ -1152,6 +1155,7 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 	s.lastError = ""
 	s.stateMu.Unlock()
 	admitted = true
+	s.mihomo.rememberStart(candidate, settings.CustomMixedPort == 0)
 	s.recordAcceptedSubscriptionMetadata(settings)
 	if draft != nil && commit == nil {
 		s.notifySettingsChanged(*draft)
@@ -1180,6 +1184,30 @@ func (s *Service) UninstallTunnel(ctx context.Context) error {
 		return errors.New("请先断开代理")
 	}
 	return s.opts.TunnelCall(ctx, "uninstall", TunnelTarget{})
+}
+
+// reloadSubscription has already stopped an indeterminate configuration.
+func (s *Service) restoreTunnelAfterReload(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if ctx.Err() != nil || s.stopRequested.Load() || s.closing.Load() || !s.canResume(ctx) {
+		return s.stopLocked(context.Background())
+	}
+	iface, err := s.mihomo.readPhysicalUplink(ctx)
+	if err != nil || iface != s.mihomo.LoadedInterface() {
+		return errors.Join(err, s.stopLocked(context.Background()))
+	}
+	if err = s.resumeTunnel(ctx); err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
+	}
+	return nil
+}
+
+func (s *Service) resumeTunnel(ctx context.Context) error {
+	if err := s.startTunnel(ctx, false); err != nil {
+		return err
+	}
+	return s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
 }
 
 func (s *Service) startTunnel(ctx context.Context, interactive bool) error {

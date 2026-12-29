@@ -189,15 +189,7 @@ func (s *Service) migrateLegacyCloudSubscription(st AppSettings) (AppSettings, b
 		}
 		if changed || legacySettingsRemote != "" {
 			copied = changed
-			s.settings.mu.Lock()
-			s.settings.legacyRemoteSubURL = ""
-			s.settings.pendingSave = true
-			err := s.settings.storeUpgradeLocked(next)
-			if err != nil {
-				s.settings.legacyRemoteSubURL = legacySettingsRemote
-			}
-			s.settings.mu.Unlock()
-			if err != nil {
+			if err := s.settings.storeUpgrade(next, true); err != nil {
 				s.logs.Append("原云端订阅暂未保存，将在下次启动重试")
 				return st, false
 			}

@@ -130,7 +130,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
 
   const settingsActions = useSettingsActions({
     snapshotStore,
-    commitSnapshot,
     operationRunner,
     operationKind,
     setOperationKind,
@@ -261,7 +260,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     toggleFavoriteNode: proxyActions.toggleFavoriteNode,
     addUserRule: proxyActions.addUserRule,
     removeUserRule: proxyActions.removeUserRule,
-    removeSettingsUserRule: settingsActions.removeSettingsUserRule,
     testNode: proxyActions.testNode,
     testAllNodes: proxyActions.testAllNodes,
     cancelNodeTests: proxyActions.cancelNodeTests,

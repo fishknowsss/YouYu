@@ -13,36 +13,20 @@ import (
 
 const maxUserRules = 500
 
-func normalizeUserRuleType(raw string) (string, error) {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "DOMAIN":
-		return "DOMAIN", nil
-	case "DOMAIN-SUFFIX":
-		return "DOMAIN-SUFFIX", nil
-	case "DOMAIN-KEYWORD":
-		return "DOMAIN-KEYWORD", nil
-	case "IP-CIDR":
-		return "IP-CIDR", nil
-	case "PROCESS-NAME":
-		return "PROCESS-NAME", nil
-	case "PROCESS-PATH":
-		return "PROCESS-PATH", nil
+func normalizeUserRule(rule UserRule) (UserRule, error) {
+	rule.Type = strings.ToUpper(strings.TrimSpace(rule.Type))
+	rule.Action = strings.ToUpper(strings.TrimSpace(rule.Action))
+	switch rule.Action {
+	case "DIRECT", "PROXY", "REJECT":
 	default:
-		return "", errors.New("规则类型无效")
+		return UserRule{}, errors.New("规则动作无效")
 	}
-}
-
-func normalizeUserRuleAction(raw string) (string, error) {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "DIRECT":
-		return "DIRECT", nil
-	case "PROXY":
-		return "PROXY", nil
-	case "REJECT":
-		return "REJECT", nil
-	default:
-		return "", errors.New("规则动作无效")
+	value, err := normalizeUserRuleValue(rule.Type, rule.Value)
+	if err != nil {
+		return UserRule{}, err
 	}
+	rule.Value = value
+	return rule, nil
 }
 
 func isValidRuleDomain(host string) bool {
@@ -69,11 +53,7 @@ func isValidRuleDomain(host string) bool {
 	return true
 }
 
-func normalizeUserRuleValue(ruleType, raw string) (string, error) {
-	typ, err := normalizeUserRuleType(ruleType)
-	if err != nil {
-		return "", err
-	}
+func normalizeUserRuleValue(typ, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || utf8.RuneCountInString(trimmed) > 256 || strings.IndexFunc(trimmed, unicode.IsControl) >= 0 {
 		return "", errors.New("规则匹配内容无效")
@@ -158,19 +138,11 @@ func normalizeUserRules(in []UserRule) []UserRule {
 	seenKey := make(map[string]bool, len(in))
 	out := make([]UserRule, 0, len(in))
 	for _, raw := range in {
-		typ, err := normalizeUserRuleType(raw.Type)
+		rule, err := normalizeUserRule(raw)
 		if err != nil {
 			continue
 		}
-		action, err := normalizeUserRuleAction(raw.Action)
-		if err != nil {
-			continue
-		}
-		val, err := normalizeUserRuleValue(typ, raw.Value)
-		if err != nil {
-			continue
-		}
-		key := userRuleDedupKey(typ, val)
+		key := userRuleDedupKey(rule.Type, rule.Value)
 		if seenKey[key] {
 			continue
 		}
@@ -183,13 +155,9 @@ func normalizeUserRules(in []UserRule) []UserRule {
 		}
 		seenID[id] = true
 		seenKey[key] = true
-		out = append(out, UserRule{
-			ID:        id,
-			Type:      typ,
-			Value:     val,
-			Action:    action,
-			CreatedAt: strings.TrimSpace(raw.CreatedAt),
-		})
+		rule.ID = id
+		rule.CreatedAt = strings.TrimSpace(rule.CreatedAt)
+		out = append(out, rule)
 		if len(out) >= maxUserRules {
 			break
 		}
@@ -216,50 +184,28 @@ func buildUserRuleLines(rules []UserRule, proxyTarget string) []string {
 		return nil
 	}
 	out := make([]string, 0, len(rules))
-	for _, r := range rules {
-		typ, err := normalizeUserRuleType(r.Type)
+	for _, raw := range rules {
+		r, err := normalizeUserRule(raw)
 		if err != nil {
 			continue
 		}
-		action, err := normalizeUserRuleAction(r.Action)
-		if err != nil {
-			continue
-		}
-		val, err := normalizeUserRuleValue(typ, r.Value)
-		if err != nil {
-			continue
-		}
-		if typ == "IP-CIDR" {
-			prefix, err := netip.ParsePrefix(val)
-			if err != nil {
-				continue
+		suffix := ""
+		if r.Type == "IP-CIDR" {
+			if strings.Contains(r.Value, ":") {
+				r.Type = "IP-CIDR6"
 			}
-			ruleKind := "IP-CIDR"
-			if prefix.Addr().Is6() {
-				ruleKind = "IP-CIDR6"
-			}
-			out = append(out, ruleKind+","+val+","+userRuleTarget(action, proxyTarget)+",no-resolve")
-			continue
+			suffix = ",no-resolve"
 		}
-		out = append(out, typ+","+val+","+userRuleTarget(action, proxyTarget))
+		out = append(out, r.Type+","+r.Value+","+userRuleTarget(r.Action, proxyTarget)+suffix)
 	}
 	return out
 }
 
 func (s *Service) addUserRule(ctx context.Context, in UserRuleInput) (AppSnapshot, error) {
-	typ, err := normalizeUserRuleType(in.Type)
+	rule, err := normalizeUserRule(UserRule{Type: in.Type, Value: in.Value, Action: in.Action})
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	action, err := normalizeUserRuleAction(in.Action)
-	if err != nil {
-		return AppSnapshot{}, err
-	}
-	val, err := normalizeUserRuleValue(typ, in.Value)
-	if err != nil {
-		return AppSnapshot{}, err
-	}
-
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.closing.Load() {
@@ -270,18 +216,17 @@ func (s *Service) addUserRule(ctx context.Context, in UserRuleInput) (AppSnapsho
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	key := userRuleDedupKey(typ, val)
-	nowStr := formatISOMillis(time.Now())
+	key := userRuleDedupKey(rule.Type, rule.Value)
+	rule.CreatedAt = formatISOMillis(time.Now())
 	updatedIdx := slices.IndexFunc(next.UserRules, func(r UserRule) bool {
 		return userRuleDedupKey(r.Type, r.Value) == key
 	})
 	if updatedIdx >= 0 {
-		if next.UserRules[updatedIdx].Action == action && next.UserRules[updatedIdx].Value == val {
+		if next.UserRules[updatedIdx].Action == rule.Action && next.UserRules[updatedIdx].Value == rule.Value {
 			return s.ReadSnapshot(ctx)
 		}
-		next.UserRules[updatedIdx].Action = action
-		next.UserRules[updatedIdx].Value = val
-		next.UserRules[updatedIdx].CreatedAt = nowStr
+		rule.ID = next.UserRules[updatedIdx].ID
+		next.UserRules[updatedIdx] = rule
 	} else {
 		if len(next.UserRules) >= maxUserRules {
 			return AppSnapshot{}, errors.New("自定义规则数量已达上限")
@@ -290,13 +235,8 @@ func (s *Service) addUserRule(ctx context.Context, in UserRuleInput) (AppSnapsho
 		for slices.ContainsFunc(next.UserRules, func(r UserRule) bool { return r.ID == id }) {
 			id = "rule-" + randomHex(6)
 		}
-		next.UserRules = append([]UserRule{{
-			ID:        id,
-			Type:      typ,
-			Value:     val,
-			Action:    action,
-			CreatedAt: nowStr,
-		}}, next.UserRules...)
+		rule.ID = id
+		next.UserRules = append([]UserRule{rule}, next.UserRules...)
 	}
 	return s.applyUserRulesLocked(ctx, next)
 }

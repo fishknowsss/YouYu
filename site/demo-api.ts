@@ -22,7 +22,10 @@ import type {
 } from '../src/shared/ipc';
 import { measurementScope, nodeScope, routeScope } from '../src/renderer/nodeMeasurements';
 import { connectivityServices } from '../src/shared/connectivity';
+import { ipBytes } from '../src/shared/ip';
 import { matchRegion, type RegionGroupKey } from '../src/shared/regionCatalog';
+import { isValidRuleDomain, validateUserRuleInput } from '../src/shared/ruleInput';
+import { validLocalSubscriptionURL, validSubscriptionURL } from '../src/shared/subscription';
 import { updateInstallingMessage } from '../src/shared/updateProgress';
 
 declare const __YOUYU_APP_VERSION__: string;
@@ -39,6 +42,28 @@ const baseNodes: ProxyNode[] = [
 ];
 
 const demoAIRestrictedCodes = new Set(['CN', 'HK', 'MO', 'RU']);
+
+function demoHost(target: string) {
+  const raw = target.trim().toLowerCase();
+  if (!raw || ipBytes(raw)) return raw;
+  try {
+    return new URL(raw.includes('://') ? raw : 'https://' + raw).hostname.replace(/^\[|\]$|\.$/g, '');
+  } catch {
+    return raw;
+  }
+}
+
+function matchesSubnet(ip: number[], cidr: string) {
+  const [address, prefix] = cidr.split('/');
+  const network = ipBytes(address);
+  if (!network || ip.length !== network.length) return false;
+  const bits = Number(prefix);
+  for (let i = 0; i * 8 < bits; i++) {
+    const shift = Math.max(0, (i + 1) * 8 - bits);
+    if (ip[i] >> shift !== network[i] >> shift) return false;
+  }
+  return true;
+}
 
 function isDemoAIRestricted(nodeName: string): boolean {
   const matched = matchRegion(nodeName);
@@ -573,7 +598,10 @@ export function createDevYouYuApi(
       return structuredClone(rates);
     },
     async getRuleDomain(host) {
-      return host.split('.').slice(-2).join('.');
+      const name = host.trim().toLowerCase();
+      if (!isValidRuleDomain(name)) return '';
+      const { getDomain } = await import('tldts');
+      return getDomain(name, { allowPrivateDomains: true, extractHostname: false }) ?? '';
     },
     async getConnections(view) {
       if (snapshot.status !== 'running') {
@@ -639,9 +667,9 @@ export function createDevYouYuApi(
       });
     },
     async addUserRule(input: UserRuleInput) {
-      const value = input.value.trim();
-      if (!value) throw new Error('规则内容不能为空');
-      const normalized = input.type === 'PROCESS-NAME' || input.type === 'PROCESS-PATH' ? value : value.toLowerCase();
+      const checked = validateUserRuleInput(input);
+      if (!checked.ok) throw new Error(checked.error);
+      const normalized = checked.input.value;
       const existing = snapshot.userRules.find(
         (rule) => rule.type === input.type && rule.value.toLowerCase() === normalized.toLowerCase()
       );
@@ -686,12 +714,8 @@ export function createDevYouYuApi(
       return demoLogLevel;
     },
     async testRuleMatch(input: RuleMatchInput): Promise<RuleMatchResult> {
-      const raw =
-        input.target
-          .trim()
-          .toLowerCase()
-          .replace(/^https?:\/\//, '')
-          .split(/[/:]/)[0] || input.target.trim();
+      const raw = demoHost(input.target);
+      const ip = ipBytes(raw);
       const target = raw || input.processPath || input.process || '';
       const process = input.process || input.processPath?.split(/[/\\]/).pop();
       const inferred = !raw || undefined;
@@ -729,7 +753,8 @@ export function createDevYouYuApi(
           (rule.type === 'DOMAIN' && raw === rule.value.toLowerCase()) ||
           (rule.type === 'DOMAIN-SUFFIX' &&
             (raw === rule.value.toLowerCase() || raw.endsWith('.' + rule.value.toLowerCase()))) ||
-          (rule.type === 'DOMAIN-KEYWORD' && raw.includes(rule.value.toLowerCase())) ||
+          (rule.type === 'DOMAIN-KEYWORD' && !ip && raw.includes(rule.value.toLowerCase())) ||
+          (rule.type === 'IP-CIDR' && ip && matchesSubnet(ip, rule.value)) ||
           (rule.type === 'PROCESS-NAME' && process?.toLowerCase() === rule.value.toLowerCase()) ||
           (rule.type === 'PROCESS-PATH' && input.processPath?.toLowerCase() === rule.value.toLowerCase());
         if (hit) {
@@ -749,7 +774,10 @@ export function createDevYouYuApi(
           };
         }
       }
-      if (/(?:openai\.com|chatgpt\.com|claude\.ai|anthropic\.com|gemini\.google\.com)$/.test(raw)) {
+      if (
+        snapshot.ruleProfile === 'ruleset' &&
+        /(?:^|\.)(?:openai\.com|chatgpt\.com|claude\.ai|anthropic\.com|gemini\.google\.com)$/.test(raw)
+      ) {
         const ai = demoAI(mainNode);
         return {
           target,
@@ -770,7 +798,10 @@ export function createDevYouYuApi(
           note: ai === mainNode ? 'AI 服务跟随主线路' : 'AI 服务使用独立出口'
         };
       }
-      if (/(?:\.cn|baidu\.com|qq\.com|bilibili\.com|taobao\.com)$/.test(raw)) {
+      if (
+        snapshot.ruleProfile === 'ruleset' &&
+        /(?:^|\.)(?:cn|baidu\.com|qq\.com|bilibili\.com|taobao\.com)$/.test(raw)
+      ) {
         return {
           target,
           mode: snapshot.mode,
@@ -802,7 +833,7 @@ export function createDevYouYuApi(
       if (!name) throw new Error('请填写订阅名称');
       if (input.kind === 'url') {
         const url = input.url?.trim() ?? '';
-        if (!/^https?:\/\/\S+$/i.test(url)) {
+        if (!(input.allowLocal ? validLocalSubscriptionURL(url) : validSubscriptionURL(url))) {
           throw new Error(input.allowLocal ? '请填写有效的 HTTP 或 HTTPS 订阅地址' : '请填写有效的 HTTPS 订阅地址');
         }
       } else if (input.kind === 'manual') {
@@ -885,6 +916,8 @@ export function createDevYouYuApi(
       });
     },
     async saveSettings(settings, intent) {
+      if (settings.subscriptionUrl?.trim() && !validSubscriptionURL(settings.subscriptionUrl.trim()))
+        throw new Error('请填写有效的 HTTPS 订阅地址');
       if (
         intent === 'easy-start' &&
         !(settings.subscriptionUrl ?? snapshot.subscriptionUrl).trim() &&

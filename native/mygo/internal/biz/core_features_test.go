@@ -233,7 +233,7 @@ func TestMultiSubscriptionCRUDAndManualNodeLinks(t *testing.T) {
 
 	// 2. Service-level multi-subscription CRUD & manual prepareConfiguration.
 	dir := t.TempDir()
-	svc := cloudTestService(t, dir, "")
+	svc := isolatedService(t, dir)
 	binary := []byte("fixture-binary")
 	if err := os.WriteFile(svc.mihomo.binaryPath, binary, 0600); err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestParseSubscriptionUserinfoAndPersistence(t *testing.T) {
 		t.Fatalf("downloadSubscription userinfo failed: resp=%+v err=%v", resp, err)
 	}
 
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	subURL := srv.URL + "/sub"
 	callSnapshot(t, svc, "saveSettings", fmt.Sprintf(`[{"subscriptionUrl":%q},"advanced-save"]`, subURL))
 	svc.mihomo.mu.Lock()
@@ -405,7 +405,7 @@ func TestReadConnectionsAndSwitchPolicy(t *testing.T) {
 	}))
 	defer controller.Close()
 
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	callSnapshot(t, svc, "saveSettings", `[{"subscriptionUrl":"https://mock.invalid/sub"},"advanced-save"]`)
 	// Stopped service returns empty snapshot without error.
 	emptyRaw, err := svc.Dispatch(context.Background(), "getConnections", []byte("[]"))
@@ -609,7 +609,7 @@ func TestCustomMixedPortConflictAndAllowLanConfig(t *testing.T) {
 		t.Fatalf("AllocateRuntimePorts accepted busy port %d: %v", busyPort, err)
 	}
 
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	if _, err := svc.Dispatch(context.Background(), "saveSettings", []byte(fmt.Sprintf(`[{"customMixedPort":%d},"advanced-save"]`, busyPort))); err == nil || !strings.Contains(err.Error(), "已被占用") {
 		t.Fatalf("saveSettings accepted busy customMixedPort %d: %v", busyPort, err)
 	}
@@ -689,7 +689,7 @@ func TestLiveAllowLanCustomPortAndManualProfile(t *testing.T) {
 	}))
 	t.Cleanup(sub.Close)
 
-	s, p := realCore(t, sub.URL)
+	s, p := realCore(t)
 	portA, releaseA := bindTestPortPair(t, net.IPv4zero)
 	releaseA()
 	callSnapshot(t, s, "saveSettings", fmt.Sprintf(`[{"subscriptionUrl":%q,"ruleProfile":"subscription","allowLan":true,"customMixedPort":%d},"advanced-save"]`, sub.URL+"/sub", portA))

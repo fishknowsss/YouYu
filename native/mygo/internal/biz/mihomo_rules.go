@@ -502,8 +502,9 @@ func buildLANPrivateDirectRules() []string {
 	return out
 }
 
-func buildRulePrefix() []string {
-	out := make([]string, 0, len(msDirectDomains)+len(appleDirectDomains)+len(connectivityDirectDomains))
+func buildRulePrefix(target string, userRules []UserRule) []string {
+	out := buildUserRuleLines(userRules, target)
+	out = append(out, buildLANPrivateDirectRules()...)
 	for _, d := range msDirectDomains {
 		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
 	}
@@ -513,7 +514,7 @@ func buildRulePrefix() []string {
 	for _, d := range connectivityDirectDomains {
 		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
 	}
-	return dedupeStrings(out)
+	return out
 }
 
 func buildChinaDirectRules() []string {
@@ -576,19 +577,7 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 		}
 		return name
 	}
-	var out []string
-	// 0. Local user rules take highest precedence.
-	out = append(out, buildUserRuleLines(in.UserRules, proxy)...)
-	// 1. Remote custom rules.
-	if remote := in.RemoteConfig; remote != nil {
-		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
-		out = append(out, normalizeCustomRules(remote.ProxyRules, proxy)...)
-	}
-	// 2. Private/LAN/local direct rules.
-	out = append(out, buildLANPrivateDirectRules()...)
-	// 3. Apple/Microsoft/connectivity anti-breakage whitelist.
-	out = append(out, buildRulePrefix()...)
-	// 4. Optional ad & tracker blocking.
+	out := buildRulePrefix(proxy, in.UserRules)
 	if in.AdBlockEnabled {
 		out = append(out, "RULE-SET,Advertising,REJECT")
 	}
@@ -651,12 +640,10 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 	for _, d := range steamAccelDomains {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
 	}
-	// 6. China domain/IP direct.
 	out = append(out,
 		"RULE-SET,China,DIRECT",
 		"RULE-SET,China-IP,DIRECT,no-resolve",
 	)
-	// 7. Proxy & MATCH.
 	out = append(out,
 		"RULE-SET,Proxy,"+proxy,
 		"MATCH,"+proxy,
@@ -664,27 +651,15 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 	return dedupeStrings(out)
 }
 
-func buildManagedRules(target string, remote *RemoteControlConfig, userRules ...UserRule) []string {
-	var out []string
-	out = append(out, buildUserRuleLines(userRules, target)...)
-	if remote != nil {
-		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
-		out = append(out, normalizeCustomRules(remote.ProxyRules, target)...)
-	}
-	out = append(out, buildLANPrivateDirectRules()...)
-	out = append(out, buildRulePrefix()...)
+func buildSubscriptionRules(target string, userRules []UserRule, rawRules any, removedRuleProviders map[string]bool) []string {
+	out := buildRulePrefix(target, userRules)
 	out = append(out, buildChinaDirectRules()...)
 	out = append(out, buildPriorityProxyRules(target)...)
-	out = append(out, "MATCH,"+target)
-	return dedupeStrings(out)
-}
-
-func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteControlConfig, removedRuleProviders map[string]bool, userRules ...UserRule) []string {
-	arr, ok := rawRules.([]any)
-	if !ok || len(arr) == 0 {
-		return buildManagedRules(target, remote, userRules...)
+	arr, _ := rawRules.([]any)
+	if len(arr) == 0 {
+		return dedupeStrings(append(out, "MATCH,"+target))
 	}
-	var body, match []string
+	var match []string
 	for _, item := range arr {
 		r, ok := item.(string)
 		if !ok {
@@ -704,50 +679,8 @@ func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteCo
 		if strings.HasPrefix(upper, "MATCH,") {
 			match = append(match, trimmed)
 		} else {
-			body = append(body, trimmed)
+			out = append(out, trimmed)
 		}
 	}
-	var out []string
-	out = append(out, buildUserRuleLines(userRules, target)...)
-	if remote != nil {
-		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
-		out = append(out, normalizeCustomRules(remote.ProxyRules, target)...)
-	}
-	out = append(out, buildLANPrivateDirectRules()...)
-	out = append(out, buildRulePrefix()...)
-	out = append(out, buildChinaDirectRules()...)
-	out = append(out, buildPriorityProxyRules(target)...)
-	out = append(out, body...)
-	out = append(out, match...)
-	return dedupeStrings(out)
-}
-
-func normalizeCustomRules(rules []string, fallbackTarget string) []string {
-	var out []string
-	for _, r := range rules {
-		rawParts := strings.Split(r, ",")
-		var parts []string
-		for _, p := range rawParts {
-			if t := strings.TrimSpace(p); t != "" {
-				parts = append(parts, t)
-			}
-		}
-		if len(parts) < 2 {
-			continue
-		}
-		typ := strings.ToUpper(parts[0])
-		if !supportedCustomRuleTypes[typ] {
-			continue
-		}
-		if len(parts) == 2 {
-			out = append(out, typ+","+parts[1]+","+fallbackTarget)
-			continue
-		}
-		tgt := parts[2]
-		if strings.ToUpper(tgt) == "PROXY" {
-			tgt = fallbackTarget
-		}
-		out = append(out, strings.Join(append([]string{typ, parts[1], tgt}, parts[3:]...), ","))
-	}
-	return out
+	return dedupeStrings(append(out, match...))
 }

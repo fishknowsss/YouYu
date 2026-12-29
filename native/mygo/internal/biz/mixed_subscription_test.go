@@ -69,7 +69,7 @@ rules: ["MATCH,节点选择"]
 `, addr.Port(), private, public, r.Host, ssh, ssh)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	s.mihomo.customDelayTargets = []string{server.URL + "/a", server.URL + "/b"}
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/list", "subscription"
@@ -118,7 +118,7 @@ func TestLiveMixedClientLinks(t *testing.T) {
 		fmt.Fprint(w, encoded)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/list", "subscription"
 	st.Strategy, st.SelectedNode = "manual", "original"

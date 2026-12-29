@@ -83,7 +83,6 @@ export function App({
               onStop={controller.stop}
               onRepair={controller.repair}
               onModeChange={controller.setMode}
-              onStrategyChange={controller.selectStrategy}
               onOpenNodes={controller.openNodes}
               onOpenConnections={controller.openConnections}
               onOpenSubscription={controller.openSubscription}
@@ -146,7 +145,6 @@ export function App({
             onRestoreSubscription={controller.restoreSubscription}
             onSelectSubscriptionProfile={controller.selectSubscriptionProfile}
             onDeleteSubscriptionProfile={controller.deleteSubscriptionProfile}
-            onRemoveUserRule={controller.removeSettingsUserRule}
           />
         )}
       </AppShell>

@@ -65,7 +65,7 @@ func TestDiagnosticExportAfterSettingsFailure(t *testing.T) {
 	if err := os.WriteFile(path, []byte(corrupt), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	if _, err := s.ReadSnapshot(t.Context()); err == nil {
 		t.Fatal("expected a failed startup snapshot")
 	}
@@ -105,5 +105,130 @@ func BenchmarkDiagnosticBurst(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func withTestHomeDir(t *testing.T, home string) {
+	t.Helper()
+	_ = currentHomeRedactor() // ensure sync.Once has already executed
+	cachedHomeMu.Lock()
+	prev := cachedHomeRedactor
+	cachedHomeRedactor = compileHomePathRedactor(home)
+	cachedHomeMu.Unlock()
+	t.Cleanup(func() {
+		cachedHomeMu.Lock()
+		cachedHomeRedactor = prev
+		cachedHomeMu.Unlock()
+	})
+}
+
+func TestDiagnosticsSpaceUsernameAndExportTargetIPRedaction(t *testing.T) {
+	// 1. Spaced and Unicode home directories are hidden without eating trailing error text or breaking classification.
+	cases := []struct {
+		home     string
+		input    string
+		leaks    []string
+		preserve string
+		wantKind string
+	}{
+		{
+			home:     "/Users/John Doe",
+			input:    `open /Users/John Doe/Library/Application Support/YouYu/settings.json: permission denied`,
+			leaks:    []string{"John", "Doe"},
+			preserve: "permission denied",
+			wantKind: "permission",
+		},
+		{
+			home:     "/Users/Alice Smith",
+			input:    `/Users/Alice Smith timeout`,
+			leaks:    []string{"Alice", "Smith"},
+			preserve: "timeout",
+			wantKind: "network",
+		},
+		{
+			home:     `C:\Users\John Doe`,
+			input:    `C:\Users\John Doe\AppData\Local\YouYu permission denied`,
+			leaks:    []string{"John", "Doe"},
+			preserve: "permission denied",
+			wantKind: "permission",
+		},
+		{
+			home:     "/Users/张 三",
+			input:    `open /Users/张 三/Library/YouYu/config.yaml: connection timed out`,
+			leaks:    []string{"张", "三"},
+			preserve: "timed out",
+			wantKind: "network",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.home, func(t *testing.T) {
+			withTestHomeDir(t, tc.home)
+			out := RedactDiagnosticText(tc.input)
+			for _, leak := range tc.leaks {
+				if strings.Contains(out, leak) {
+					t.Fatalf("username token %q leaked: in=%q out=%q", leak, tc.input, out)
+				}
+			}
+			if !strings.Contains(out, tc.preserve) {
+				t.Fatalf("redaction ate trailing error text %q: out=%q", tc.preserve, out)
+			}
+			if got := ClassifyDiagnosticIssue(out); got != tc.wantKind {
+				t.Fatalf("ClassifyDiagnosticIssue(%q) = %q, want %q", out, got, tc.wantKind)
+			}
+		})
+	}
+
+	// Quoted paths with spaces are also redacted without matching currentHome, and unquoted unrelated errors keep classification.
+	for _, s := range []string{`failed to open "/Users/John Mary Doe"`, `open "C:\Users\Alice Bob\AppData"`} {
+		out := RedactDiagnosticText(s)
+		if containsAny(out, "John", "Mary", "Doe", "Alice", "Bob") {
+			t.Fatalf("quoted spaced username leaked: in=%q out=%q", s, out)
+		}
+	}
+	unmatched := RedactDiagnosticText(`/Users/Other User timeout`)
+	if !strings.Contains(unmatched, "timeout") || ClassifyDiagnosticIssue(unmatched) != "network" {
+		t.Fatalf("unmatched path ate trailing error text: %q", unmatched)
+	}
+
+	// 2. Exported diagnostic report redacts dial targets, mixed-case (Match ...), and real public proxy IPs while keeping local info readable.
+	withTestHomeDir(t, `C:\Users\John Doe`)
+	buf := NewDiagnosticLogBuffer()
+	buf.Append(`[mihomo] time="2026-12-22T01:02:03Z" level=warning msg="[TCP] dial 节点选择[JP-01] (Match DomainSuffix/secret.corp.example) 127.0.0.1:51234 --> api.secret-target.example:443 error: dial tcp 45.67.89.10:443: i/o timeout"`)
+	buf.Append(`[mihomo] level=warning msg="[UDP] dial 节点选择[HK-02] 127.0.0.1:53000 --> [2606:4700:4700::1111]:443 error: write udp 192.168.1.5:55555->103.21.244.10:443: network is unreachable"`)
+	buf.Append(`dial tcp: lookup private-relay.airport.example: no such host (fallback 203.0.113.55)`)
+
+	exportedLogs, _, _ := buf.snapshot(10, true)
+	report := BuildDiagnosticReport(DiagnosticReportInput{
+		ExportedAt:      time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC),
+		AppVersion:      "2.1.1",
+		BuildChannel:    "standard",
+		Status:          "running",
+		Platform:        "darwin",
+		Architecture:    "arm64",
+		OSRelease:       "24.0.0",
+		Ports:           RuntimePorts{MixedPort: 7890, ControllerPort: 9090, DNSPort: 1053},
+		LastError:       "dial tcp 198.51.100.77:443: connection refused at C:\\Users\\John Doe\\AppData\\Local\\YouYu",
+		Logs:            exportedLogs,
+		LogCapacity:     200,
+		DroppedLogCount: 0,
+	})
+	for _, secret := range []string{
+		"api.secret-target.example",
+		"secret.corp.example",
+		"45.67.89.10",
+		"2606:4700:4700::1111",
+		"103.21.244.10",
+		"private-relay.airport.example",
+		"203.0.113.55",
+		"198.51.100.77",
+		"John",
+		"Doe",
+	} {
+		if strings.Contains(report, secret) {
+			t.Fatalf("exported diagnostics leaked %q:\n%s", secret, report)
+		}
+	}
+	if !strings.Contains(report, "2026-12-22") || !strings.Contains(report, "版本: 2.1.1") || !strings.Contains(report, "mixed=7890") {
+		t.Fatalf("exported diagnostics corrupted non-sensitive metadata:\n%s", report)
 	}
 }

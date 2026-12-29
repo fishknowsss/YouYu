@@ -118,6 +118,31 @@ type SettingsStore struct {
 	mirrorNeeded       bool
 }
 
+func (s *SettingsStore) usageOwner() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil {
+		return ""
+	}
+	return s.current.ActiveSubscriptionID
+}
+
+func (s *SettingsStore) ruleFeatures() (FeatureSettings, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil || s.current.RuleProfile != "ruleset" {
+		return FeatureSettings{}, false
+	}
+	return s.current.FeatureSettings, true
+}
+
+func (s *SettingsStore) favoriteDrift(node string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.current
+	return st != nil && st.automaticFavorites() && st.Mode != "direct" && !slices.Contains(st.FavoriteNodes, node)
+}
+
 func (s *SettingsStore) legacyRemoteURL() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -513,6 +538,21 @@ func legacyPetHidden(dir string) bool {
 	var pet PetSettings
 	prefs, err := pet.Load(dir)
 	return err == nil && prefs != nil && prefs.Hidden
+}
+
+func (s *SettingsStore) storeUpgrade(st AppSettings, retireRemote bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !retireRemote {
+		return s.storeUpgradeLocked(st)
+	}
+	old, pending := s.legacyRemoteSubURL, s.pendingSave
+	s.legacyRemoteSubURL, s.pendingSave = "", true
+	if err := s.storeUpgradeLocked(st); err != nil {
+		s.legacyRemoteSubURL, s.pendingSave = old, pending
+		return err
+	}
+	return nil
 }
 
 func (s *SettingsStore) storeUpgradeLocked(st AppSettings) error {

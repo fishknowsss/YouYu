@@ -53,7 +53,7 @@ func TestLiveRefreshExternalLists(t *testing.T) {
 		}
 	}))
 	t.Cleanup(endpoint.Close)
-	s, _ := realCore(t, endpoint.URL)
+	s, _ := realCore(t)
 	m := s.mihomo
 	meter := &responseMeter{RoundTripper: m.httpClient.Transport}
 	calls := &probeCount{RoundTripper: meter, paths: &sync.Map{}}

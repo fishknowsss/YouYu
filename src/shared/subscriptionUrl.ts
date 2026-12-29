@@ -1,3 +1,5 @@
+import { ipv6Words } from './ip';
+
 const textEncoder = new TextEncoder();
 const internalDomain = /(?:^|\.)(?:localhost|local|localdomain|internal|home\.arpa|lan|home|intranet|corp|private)$/;
 const domainLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -16,14 +18,8 @@ function publicIPv4(a: number, b: number): boolean {
   );
 }
 
-// URL has already checked and canonicalized the bracketed IPv6 address.
 function publicIPv6(host: string): boolean {
-  const [left, right] = host.slice(1, -1).split('::');
-  const head = left ? left.split(':') : [];
-  const tail = right ? right.split(':') : [];
-  const [a, b, c, d, e, f, g] = [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].map((hex) =>
-    Number.parseInt(hex, 16)
-  );
+  const [a, b, c, d, e, f, g] = ipv6Words(host);
   if (
     (a >= 0xfc00 && a < 0xfe00) ||
     a >= 0xfe80 ||

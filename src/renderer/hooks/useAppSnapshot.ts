@@ -18,12 +18,7 @@ export const emptySnapshot: AppSnapshot = {
       totalCount: 15
     }
   },
-  strategies: [
-    { key: 'auto', label: '自动节点', target: '自动节点', active: true },
-    { key: 'fallback', label: '故障转移', target: '故障转移', active: false },
-    { key: 'load-balance', label: '均衡', target: '负载均衡', active: false },
-    { key: 'direct', label: '直连', target: 'DIRECT', active: false }
-  ],
+  strategies: [],
   mode: 'rule',
   strategy: 'auto',
   ruleProfile: 'ruleset',

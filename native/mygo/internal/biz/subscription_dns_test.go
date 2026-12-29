@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,6 +74,12 @@ func setupFakeDNS(t *testing.T) *fakeDNSFixture {
 			record([4]byte{93, 184, 216, 34}),
 		}
 		switch f.mode.Load() {
+		case "case-folded":
+			msg.Questions[0].Name = dnsmessage.MustNewName("ExAmPlE.cOm.")
+		case "wrong-type":
+			msg.Questions[0].Type = dnsmessage.TypeTXT
+		case "wrong-class":
+			msg.Questions[0].Class = dnsmessage.ClassCHAOS
 		case "private":
 			msg.Answers = append(msg.Answers, record([4]byte{10, 0, 0, 1}))
 		case "loopback":
@@ -143,12 +150,12 @@ func setupFakeDNS(t *testing.T) *fakeDNSFixture {
 
 func TestSubscriptionVirtualDNS(t *testing.T) {
 	f := setupFakeDNS(t)
-	for _, mode := range []string{"ok", "ipv6", "mixed-public", "private", "loopback", "virtual", "wrong-host", "mixed-private", "redirect", "dns-redirect"} {
+	for _, mode := range []string{"ok", "ipv6", "mixed-public", "case-folded", "private", "loopback", "virtual", "wrong-host", "wrong-type", "wrong-class", "mixed-private", "redirect", "dns-redirect"} {
 		f.mode.Store(mode)
 		queries, hits, dials := f.queries.Load(), f.hits.Load(), f.dials.Load()
 		r, err := downloadSubscription(t.Context(), fixtureSubscription, "test-etag", "")
 		switch mode {
-		case "ok", "ipv6", "mixed-public":
+		case "ok", "ipv6", "mixed-public", "case-folded":
 			if err != nil || r == nil || string(r.body) != fixtureYAML || f.hits.Load() != hits+1 {
 				t.Fatalf("%s: %v", mode, err)
 			}
@@ -183,6 +190,32 @@ func TestSubscriptionVirtualDNS(t *testing.T) {
 	case <-f.canceled:
 	case <-time.After(time.Second):
 		t.Fatal("DNS request outlived cancellation")
+	}
+}
+
+func TestSubscriptionConnectionErrors(t *testing.T) {
+	lookup := subscriptionLookupNetIP
+	t.Cleanup(func() { subscriptionLookupNetIP = lookup })
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{nil, "解析"},
+		{&net.DNSError{Name: "fixture", Err: "not found"}, "解析"},
+		{&tls.CertificateVerificationError{Err: errors.New("fixture")}, "证书"},
+		{context.DeadlineExceeded, "超时"},
+		{errors.New("fixture"), "无法连接"},
+	} {
+		subscriptionLookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+			if tc.err == nil {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("fixture: %w", tc.err)
+		}
+		_, err := downloadSubscription(t.Context(), fixtureSubscription, "", "")
+		if !errors.Is(err, errSubscriptionConnect) || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "fixture") {
+			t.Errorf("%T: %v", tc.err, err)
+		}
 	}
 }
 
@@ -246,7 +279,7 @@ func TestSubscriptionVirtualDNSProxyPriority(t *testing.T) {
 
 func TestLiveVirtualDNSSubscriptionLifecycle(t *testing.T) {
 	f := setupFakeDNS(t)
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.RuleProfile = "subscription"
 	st.SystemProxyEnabled = false
@@ -267,5 +300,111 @@ func TestLiveVirtualDNSSubscriptionLifecycle(t *testing.T) {
 	snap = callSnapshot(t, s, "repair", "[]")
 	if snap.Diagnostics.LastError != "" || snap.Status != "stopped" || f.hits.Load() != 2 {
 		t.Fatal("repair failed", snap.Diagnostics.LastError)
+	}
+}
+
+func TestFakeIPAndDNSPoisoningFallbackToProxyAndDowngradeShortCircuit(t *testing.T) {
+	origAllow := allowLoopbackInTests
+	origLookup := subscriptionLookupNetIP
+	origEdge := ruleEdgeBaseURL
+	origFallback := ruleFallbackBaseURL
+	t.Cleanup(func() {
+		allowLoopbackInTests = origAllow
+		subscriptionLookupNetIP = origLookup
+		ruleEdgeBaseURL = origEdge
+		ruleFallbackBaseURL = origFallback
+	})
+
+	allowLoopbackInTests = false
+	subscriptionLookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		switch strings.ToLower(host) {
+		case "sub.example.com", "dl.fishknowsss.com":
+			return []netip.Addr{netip.MustParseAddr("198.18.0.42")}, nil
+		case "poisoned.example.com":
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		default:
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		}
+	}
+
+	var proxyMu sync.Mutex
+	proxyHosts := map[string]int{}
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyMu.Lock()
+		proxyHosts[strings.ToLower(r.Host)]++
+		proxyMu.Unlock()
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxySrv.Close()
+	proxyCount := func(host string) int {
+		proxyMu.Lock()
+		defer proxyMu.Unlock()
+		if host == "" {
+			total := 0
+			for _, n := range proxyHosts {
+				total += n
+			}
+			return total
+		}
+		return proxyHosts[strings.ToLower(host)]
+	}
+
+	// 1. Literal private/Fake-IP or non-public hostnames must stay hard-blocked and NEVER touch fallbackProxy.
+	for _, blocked := range []string{
+		"https://127.0.0.1/sub",
+		"https://198.18.0.42/sub",
+		"https://10.0.0.1/sub",
+		"https://router.local/sub",
+	} {
+		before := proxyCount("")
+		if _, err := downloadSubscription(context.Background(), blocked, "", proxySrv.URL); !errors.Is(err, errBlockedSubscriptionAddress) {
+			t.Fatalf("expected hard block for %s, got %v", blocked, err)
+		}
+		if proxyCount("") != before {
+			t.Fatalf("hard-blocked target %s leaked to fallbackProxy", blocked)
+		}
+	}
+
+	// 2. Public HTTPS domain whose local DNS resolves to Fake-IP or DNS-poisoned loopback:
+	//    - Direct-only refuses connection and returns errBlockedSubscriptionAddress.
+	//    - With fallbackProxy, direct refuses but falls back to proxy (bypassing Fake-IP/poisoning).
+	for _, tc := range []struct{ url, host string }{
+		{"https://sub.example.com/sub", "sub.example.com:443"},
+		{"https://poisoned.example.com/sub", "poisoned.example.com:443"},
+	} {
+		if _, err := downloadSubscription(context.Background(), tc.url, "", ""); !errors.Is(err, errBlockedSubscriptionAddress) {
+			t.Fatalf("direct-only %s expected errBlockedSubscriptionAddress, got %v", tc.url, err)
+		}
+		before := proxyCount(tc.host)
+		_, _ = downloadSubscription(context.Background(), tc.url, "", proxySrv.URL)
+		if proxyCount(tc.host) == before {
+			t.Fatalf("public domain %s under Fake-IP/DNS poisoning did not fall back to proxy", tc.url)
+		}
+	}
+
+	// 3. Ruleset edge prefetch (dl.fishknowsss.com) under Fake-IP falls back to proxyURL.
+	beforeRuleset := proxyCount("dl.fishknowsss.com:443")
+	ruleEdgeBaseURL = "https://dl.fishknowsss.com/rules"
+	ruleFallbackBaseURL = "https://127.0.0.1:1/unused"
+	m := &MihomoProcess{userDataDir: t.TempDir()}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	transport := newRulesetHTTPTransport(nil)
+	defer transport.CloseIdleConnections()
+	direct := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
+	_, err := fetchRulesetMRSWithClient(ctx, direct, ruleEdgeBaseURL+"/China.mrs", time.Second, false, "domain")
+	if !errors.Is(err, errResolvedNonPublicAddress) {
+		t.Fatalf("expected errResolvedNonPublicAddress on direct Fake-IP ruleset fetch, got %v", err)
+	}
+	_ = m.prefetchMissingRulesets(ctx, proxySrv.URL, true)
+	if proxyCount("dl.fishknowsss.com:443") == beforeRuleset {
+		t.Fatal("dl.fishknowsss.com ruleset prefetch under Fake-IP did not fall back to proxy")
+	}
+
+	// 4. HTTPS -> HTTP redirect downgrade must return errInvalidSubscriptionRedirect and short-circuit fallbackProxy.
+	origReq, _ := http.NewRequest(http.MethodGet, "https://sub.example.com/start", nil)
+	downgradeReq, _ := http.NewRequest(http.MethodGet, "http://sub.example.com/plain", nil)
+	if err := subscriptionRedirect(downgradeReq, []*http.Request{origReq}); !errors.Is(err, errInvalidSubscriptionRedirect) {
+		t.Fatalf("HTTPS->HTTP downgrade expected errInvalidSubscriptionRedirect, got %v", err)
 	}
 }

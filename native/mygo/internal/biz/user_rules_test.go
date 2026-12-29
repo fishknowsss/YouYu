@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -16,106 +15,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
-
-func TestNoticeNodeFilterV220BoundariesAndEmojiPreservation(t *testing.T) {
-	excludeRe := regexp.MustCompile(noticeExcludeFilter)
-
-	blocked := []string{
-		"Telegram群组：@demo",
-		"加入 Telegram 群获取最新通知",
-		"TG群：@airport_chat",
-		"官方TG群防失联",
-		"TG 频道订阅",
-		"电报群 t.me/demo",
-		"电报通知频道",
-		"通知群 @demo",
-		"交流群 @demo",
-		"官方频道：@demo",
-		"联系客服",
-		"在线客服处理工单",
-		"防失联地址：example.com",
-		"失联备用入口",
-		"防走失导航页",
-		"最新网址：demo.com",
-		"永久导航页",
-		"邀请返利 30%",
-		"套餐即将到期请及时续费",
-		"TG Group Official",
-		"Telegram Channel",
-	}
-	for _, name := range blocked {
-		if !IsBlockedSelectableNodeName(name) {
-			t.Errorf("IsBlockedSelectableNodeName failed to block promo/notice %q", name)
-		}
-		if !excludeRe.MatchString(name) {
-			t.Errorf("noticeExcludeFilter failed to match promo/notice %q", name)
-		}
-	}
-
-	allowed := []string{
-		"香港 TG 专线 01",
-		"日本 TG 节点",
-		"新加坡 01 🎞",
-		"台湾 02 🇹🇼 🎞 流媒体",
-		"香港 Telegram 专线 02",
-		"日本 Telegram 节点",
-		"美国 GPT 专线 01",
-		"丛雨云 01",
-		"JP Unofficial 02",
-		"Automobile 01",
-		"香港 电信联通中转 01",
-	}
-	for _, name := range allowed {
-		if IsBlockedSelectableNodeName(name) {
-			t.Errorf("IsBlockedSelectableNodeName false positive on real node %q", name)
-		}
-		if excludeRe.MatchString(name) {
-			t.Errorf("noticeExcludeFilter false positive on real node %q", name)
-		}
-	}
-
-	cfgText, err := BuildMihomoConfig(MihomoConfigInput{
-		SubscriptionURL: "https://example.invalid/sub",
-		Secret:          "0123456789abcdef",
-		Mode:            "rule",
-		RuleProfile:     "ruleset",
-		AdBlockEnabled:  true,
-		SubscriptionConfigText: `
-proxies:
-  - { name: "香港 TG 专线 01", type: direct }
-  - { name: "日本 TG 节点", type: direct }
-  - { name: "新加坡 01 🎞", type: direct }
-  - { name: "台湾 02 🇹🇼 🎞", type: direct }
-  - { name: "Telegram群组 @demo", type: direct }
-  - { name: "防失联导航页", type: direct }
-  - { name: "邀请返利 20%", type: direct }
-  - { name: "请及时续费", type: direct }
-`,
-		Ports: RuntimePorts{MixedPort: 17890, ControllerPort: 19090, DNSPort: 11053},
-	})
-	if err != nil {
-		t.Fatalf("BuildMihomoConfig failed: %v", err)
-	}
-	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(cfgText), &parsed); err != nil {
-		t.Fatal(err)
-	}
-	gotNames := map[string]bool{}
-	for _, raw := range parsed["proxies"].([]any) {
-		m := raw.(map[string]any)
-		gotNames[m["name"].(string)] = true
-	}
-	for _, keep := range []string{"香港 TG 专线 01", "日本 TG 节点", "新加坡 01 🎞", "台湾 02 🇹🇼 🎞"} {
-		if !gotNames[keep] {
-			t.Fatalf("expected node %q preserved verbatim (including emojis), got %v", keep, gotNames)
-		}
-	}
-	for _, drop := range []string{"Telegram群组 @demo", "防失联导航页", "邀请返利 20%", "请及时续费"} {
-		if gotNames[drop] {
-			t.Fatalf("notice node %q was not filtered out", drop)
-		}
-	}
-}
 
 func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 	// 1. Normalization and injection checks.
@@ -145,11 +44,7 @@ func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 		{ID: "rule-2", Type: "DOMAIN-SUFFIX", Value: "internal.corp", Action: "PROXY"},
 		{ID: "rule-3", Type: "PROCESS-NAME", Value: "curl", Action: "REJECT"},
 	}
-	remote := &RemoteControlConfig{
-		DirectRules: []string{"DOMAIN,remote-direct.example"},
-		ProxyRules:  []string{"DOMAIN,remote-proxy.example"},
-	}
-	rsRules := buildRuleSetRules("主节点", MihomoConfigInput{RemoteConfig: remote, AdBlockEnabled: true, UserRules: userRules}, nil)
+	rsRules := buildRuleSetRules("主节点", MihomoConfigInput{AdBlockEnabled: true, UserRules: userRules}, nil)
 	if !slices.Equal(rsRules[:3], []string{
 		"DOMAIN,api.openai.com,DIRECT",
 		"DOMAIN-SUFFIX,internal.corp,主节点",
@@ -157,7 +52,7 @@ func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 	}) {
 		t.Fatalf("ruleset user rules not at highest priority: %v", rsRules[:5])
 	}
-	subRules := buildRulesForFullSubscription([]any{"DOMAIN,sub.example,主节点", "MATCH,主节点"}, "主节点", remote, nil, userRules...)
+	subRules := buildSubscriptionRules("主节点", userRules, []any{"DOMAIN,sub.example,主节点", "MATCH,主节点"}, nil)
 	if !slices.Equal(subRules[:3], []string{
 		"DOMAIN,api.openai.com,DIRECT",
 		"DOMAIN-SUFFIX,internal.corp,主节点",
@@ -206,56 +101,6 @@ func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 	}
 }
 
-func TestLegacySettingsWithRemovedGroupSelectionsLoadsCleanly(t *testing.T) {
-	dataDir := t.TempDir()
-	legacyJSON := `{
-  "settingsVersion": 6,
-  "subscriptionUrl": "https://sub.example.invalid/profile.yaml",
-  "controllerSecret": "0123456789abcdef0123456789abcdef",
-  "mode": "rule",
-  "strategy": "manual",
-  "ruleProfile": "ruleset",
-  "selectedNode": "JP-01",
-  "adBlockEnabled": false,
-  "favoriteNodes": ["JP-01", "US-01"],
-  "userRules": [
-    {"id": "rule-1", "type": "DOMAIN-SUFFIX", "value": "example.org", "action": "DIRECT"}
-  ],
-  "policyGroupSelections": {"AI": "US-01", "国际媒体": "DIRECT"},
-  "groupSelections": {"AI": "Node A"}
-}`
-	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(legacyJSON), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	store := NewSettingsStore(dataDir)
-	loaded, err := store.Read()
-	if err != nil {
-		t.Fatalf("legacy settings.json with removed group selection keys failed to load: %v", err)
-	}
-	if loaded.SubscriptionURL != "https://sub.example.invalid/profile.yaml" ||
-		loaded.Mode != "rule" ||
-		loaded.Strategy != "manual" ||
-		loaded.RuleProfile != "ruleset" ||
-		loaded.SelectedNode != "JP-01" ||
-		loaded.AdBlockEnabled != false ||
-		!slices.Equal(loaded.FavoriteNodes, []string{"JP-01", "US-01"}) ||
-		len(loaded.UserRules) != 1 || loaded.UserRules[0].Value != "example.org" {
-		t.Fatalf("legacy settings fields were not preserved cleanly: %+v", loaded)
-	}
-
-	svc, err := NewService(Options{DataDir: dataDir, ResourcesDir: t.TempDir(), Platform: testPlatform()})
-	if err != nil {
-		t.Fatalf("NewService failed with legacy settings.json: %v", err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-
-	snap := callSnapshot(t, svc, "getSnapshot", "[]")
-	if snap.RuleProfile != "ruleset" || snap.Features.AdBlockEnabled != false || len(snap.UserRules) != 1 {
-		t.Fatalf("snapshot mismatch after loading legacy settings.json: %+v", snap)
-	}
-}
-
 func TestLiveUserRulesHotReload(t *testing.T) {
 	// Serve minimal valid .mrs files on loopback so real Mihomo loads ruleset mode 100% offline.
 	mrsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -290,7 +135,7 @@ func TestLiveUserRulesHotReload(t *testing.T) {
 		ruleEdgeBaseURL, ruleFallbackBaseURL, delayTargets = origEdge, origFallback, origDelay
 	})
 
-	svc, _ := realCore(t, subSrv.URL)
+	svc, _ := realCore(t)
 	var deleteConnCalls atomic.Int32
 	var mu sync.Mutex
 	var closedConnPaths []string

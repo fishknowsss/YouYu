@@ -225,10 +225,7 @@ func (s *Service) repairSession(ctx context.Context, st AppSettings, tunnel bool
 			if err = s.changeTunnel(ctx, false); err != nil {
 				return err
 			}
-			if err = s.startTunnel(ctx, false); err == nil {
-				err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
-			}
-			if err != nil {
+			if err = s.resumeTunnel(ctx); err != nil {
 				return errors.Join(errors.New("系统隧道异常，请重新连接"), s.stopLocked(context.Background()))
 			}
 		}

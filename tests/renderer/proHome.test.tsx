@@ -53,7 +53,6 @@ function createProHomeProps(snapshot: AppSnapshot, overrides: Partial<ProHomePro
     onStop: vi.fn(),
     onRepair: vi.fn(),
     onModeChange: vi.fn(),
-    onStrategyChange: vi.fn(),
     onOpenNodes: vi.fn(),
     onOpenConnections: vi.fn(),
     onUsageModeChange: vi.fn(),

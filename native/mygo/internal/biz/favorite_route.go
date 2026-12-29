@@ -172,13 +172,6 @@ func (m *MihomoProcess) restoreFavorite(ctx context.Context, st AppSettings, pre
 	return m.updateSelection(ctx, groups, steps, name, undo)
 }
 
-func (s *Service) favoriteDrift(node string) bool {
-	s.settings.mu.Lock()
-	defer s.settings.mu.Unlock()
-	st := s.settings.current
-	return st != nil && st.automaticFavorites() && st.Mode != "direct" && !slices.Contains(st.FavoriteNodes, node)
-}
-
 func (s *Service) replaceFavoritePolicyLocked(ctx context.Context, prev, next AppSettings, commit func(string) error) error {
 	plan := buildSettingsPlan(prev, next, AppSettingsInput{}, "", true)
 	return s.executeSettingsPlanLocked(ctx, &plan, nil, func() error {

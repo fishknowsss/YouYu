@@ -3,8 +3,11 @@ package biz
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -29,7 +32,7 @@ func TestTrafficSlowFinalSample(t *testing.T) {
 		fmt.Fprintf(w, `{"uploadTotal":71,"downloadTotal":90,"selected":{%q:"Local"}}`, SelectorName)
 	}))
 	defer ctrl.Close()
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	svc.tracker.Start()
 	snap := callSnapshot(t, svc, "stop", "[]")
@@ -56,7 +59,7 @@ func TestTrafficLastReadingOnStop(t *testing.T) {
 			}))
 			defer ctrl.Close()
 			dir := t.TempDir()
-			svc := cloudTestService(t, dir, "")
+			svc := isolatedService(t, dir)
 			attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 			svc.tracker.Start()
 			if _, err := svc.Execute(t.Context(), "getThroughput", nil); err != nil {
@@ -111,7 +114,7 @@ func TestUsageControllerClock(t *testing.T) {
 		}
 	}))
 	defer ctrl.Close()
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	svc.tracker.Start()
 	defer svc.tracker.Stop()
@@ -179,7 +182,7 @@ func TestModeTrafficAttribution(t *testing.T) {
 		fmt.Fprintf(w, `{"uploadTotal":%d,"downloadTotal":%d,"selected":{%q:%q,"Balance":"","GLOBAL":"Other"}}`, step, step*100, SelectorName, node)
 	}))
 	defer ctrl.Close()
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	svc.tracker.Start()
 	defer svc.tracker.Stop()
@@ -260,7 +263,7 @@ func TestLiveRatesDoNotSampleOrRecordUsage(t *testing.T) {
 		fmt.Fprint(w, `{"uploadTotal":170,"downloadTotal":260}`)
 	}))
 	defer ctrl.Close()
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -292,5 +295,96 @@ func TestLiveRateBoundaries(t *testing.T) {
 		if r := transferRates(before, next); r.UploadPerSecond != 0 || r.DownloadPerSecond != 0 {
 			t.Fatalf("stale rate %+v", r)
 		}
+	}
+}
+
+func TestTrafficSwitchOvertakesSlowSample(t *testing.T) {
+	t.Parallel()
+	reading, reply := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(reading)
+		<-reply
+		fmt.Fprint(w, `{"uploadTotal":8,"downloadTotal":23}`)
+	}))
+	defer server.Close()
+	s := isolatedService(t, t.TempDir())
+	attachMockRunningCore(t, s, server, "https://sub.invalid")
+	tracker := s.tracker
+	tracker.Start()
+	defer tracker.Stop()
+	done := make(chan error, 1)
+	go func() { done <- tracker.Flush(t.Context()) }()
+	select {
+	case <-reading:
+	case err := <-done:
+		t.Fatal("no request", err)
+	}
+	boundary := make(chan struct{})
+	go func() {
+		tracker.beforeNodeChange("new")(s.mihomo.usageSequence.Add(1),
+			map[string]mihomoProxyItem{SelectorName: {Now: "old"}},
+			&RuntimeStats{UploadTotal: 17, DownloadTotal: 42})
+		close(boundary)
+	}()
+	select {
+	case <-boundary:
+	case <-time.After(time.Second):
+		t.Error("selector waited for an older HTTP response")
+	}
+	close(reply)
+	<-boundary
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	total, _, _ := s.UsageBySubscription()
+	if total.TotalUpload != 17 || total.TotalDownload != 42 {
+		t.Fatal("late sample rewound accounting", total.TotalUpload, total.TotalDownload)
+	}
+}
+
+func TestTrafficTrackerStopCancelsInFlightSample(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	aborted := make(chan struct{}, 1)
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+			select {
+			case aborted <- struct{}{}:
+			default:
+			}
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer ctrl.Close()
+
+	m := NewMihomoProcess(filepath.Join(t.TempDir(), "mihomo"), t.TempDir(), testPlatform(), nil, nil)
+	m.mu.Lock()
+	m.cmd = &exec.Cmd{}
+	m.ports = RuntimePorts{ControllerPort: ctrl.Listener.Addr().(*net.TCPAddr).Port}
+	m.mu.Unlock()
+	tracker := NewTrafficTracker(func(int64, int64, string, int64, time.Time) {}, m)
+	tracker.Start()
+
+	// Trigger an immediate sample via routeHint.
+	m.routeHint <- struct{}{}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight sample did not start")
+	}
+
+	start := time.Now()
+	tracker.Stop()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("TrafficTracker.Stop blocked on in-flight sample for %v", elapsed)
+	}
+	select {
+	case <-aborted:
+	case <-time.After(time.Second):
+		t.Fatal("in-flight sample HTTP request was not canceled by Stop")
 	}
 }

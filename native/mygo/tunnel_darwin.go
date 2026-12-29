@@ -54,6 +54,15 @@ const tunnelID = tunnelName + ".v3"
 const tunnelHome = "/Library/PrivilegedHelperTools/" + tunnelID
 const tunnelPlist = "/Library/LaunchDaemons/" + tunnelID + ".plist"
 
+const tunnelManifest = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>$label</string>
+<key>ProgramArguments</key><array><string>$dest/service</string></array>
+<key>MachServices</key><dict><key>$label</key><true/></dict>
+<key>ThrottleInterval</key><integer>1</integer>
+<key>ProcessType</key><string>Interactive</string>
+</dict></plist>`
+
 func tunnelLabel(_ string) string { return tunnelID }
 
 // Keep the helper out of the command line. macOS owns the authorization UI.
@@ -82,20 +91,12 @@ digest=$(/usr/bin/openssl dgst -sha256 -r "$dir/service")
 /usr/bin/codesign --verify --strict "$dir/service"
 echo "` + host + `" >"$dir/hosts"
 /bin/cat >"$dir/service.plist" <<YY_END
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>Label</key><string>$label</string>
-<key>ProgramArguments</key><array><string>$dest/service</string></array>
-<key>MachServices</key><dict><key>$label</key><true/></dict>
-<key>ThrottleInterval</key><integer>1</integer>
-<key>ProcessType</key><string>Interactive</string>
-</dict></plist>
+` + tunnelManifest + `
 YY_END
 /bin/chmod 644 "$dir/service.plist" "$dir/hosts"
 /usr/bin/plutil -lint "$dir/service.plist"
 # stage end
 /bin/chmod 755 "$dir"
-[ "$loaded" = 0 ] || /bin/launchctl bootout "system/$label"
 rollback() {
   if [ -e "$dest.old" ]; then
     [ ! -e "$dest" ] || /bin/mv "$dest" "$dir"
@@ -105,14 +106,18 @@ rollback() {
   fi
   if [ -f "$plist.old" ]; then
     /bin/mv -f "$plist.old" "$plist"
-    [ "$loaded" = 0 ] || /bin/launchctl bootstrap system "$plist"
   elif [ ! -f "$dir/service.plist" ]; then
     /bin/rm -f "$plist"
   fi
-  /bin/rm -f "$dir/service" "$dir/service.plist" "$dir/hosts"
-  /bin/rmdir "$dir"
+  discard "$dir"
+  if [ "$loaded" = 1 ]; then
+    /bin/launchctl print "system/$label" >/dev/null 2>&1 || {
+      [ "$?" -eq 113 ] && /bin/launchctl bootstrap system "$plist"
+    }
+  fi
 }
 trap rollback EXIT
+[ "$loaded" = 0 ] || /bin/launchctl bootout "system/$label"
 [ ! -f "$plist" ] || /bin/mv "$plist" "$plist.old"
 [ ! -d "$dest" ] || /bin/mv "$dest" "$dest.old"
 /bin/mv "$dir" "$dest"
@@ -120,10 +125,7 @@ trap rollback EXIT
 /bin/launchctl bootstrap system "$plist"
 trap - EXIT
 /bin/rm -f "$plist.old"
-if [ -d "$dest.old" ]; then
-  /bin/rm -f "$dest.old/service" "$dest.old/hosts"
-  /bin/rmdir "$dest.old"
-fi
+discard "$dest.old"
 `, nil
 }
 
@@ -134,24 +136,55 @@ base=/Library/PrivilegedHelperTools
 dest="$base/$label"
 plist="/Library/LaunchDaemons/$label.plist"
 [ -e "$base" ] || /bin/mkdir -m 755 "$base"
-for d in "$base" /Library/LaunchDaemons "$dest"; do
+for d in "$base" /Library/LaunchDaemons "$dest" "$dest.old"; do
   [ ! -L "$d" ] || exit 1
   if [ -e "$d" ]; then
     [ -d "$d" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$d")" = '0:755' ] || exit 1
   fi
 done
-for f in "$dest.old" "$plist.old" "$plist"; do
+discard() {
+  [ -d "$1" ] || return 0
+  /bin/rm -f "$1/service" "$1/hosts" "$1/service.plist"
+  /bin/rmdir "$1"
+}
+for f in "$plist" "$plist.old" "$dest"/* "$dest"/.[!.]* "$dest"/..?* "$dest.old"/* "$dest.old"/.[!.]* "$dest.old"/..?*; do
   [ ! -L "$f" ] || exit 1
+  [ -e "$f" ] || continue
+  [ -f "$f" ] || exit 1
+  mode=$(/usr/bin/stat -f '%u:%Lp' "$f")
+  case "$f" in
+    "$plist"|"$plist.old"|"$dest/service.plist")
+      [ "$mode" = '0:644' ] || exit 1
+      /usr/bin/cmp -s - "$f" <<YY_END
+` + tunnelManifest + `
+YY_END
+      ;;
+    */service)
+      [ "$mode" = '0:755' ] || exit 1
+      /usr/bin/codesign --verify --strict -R='identifier "` + tunnelName + `"' "$f" ;;
+    */hosts)
+      [ "$mode" = '0:644' ] || [ "$mode" = '0:600' ] || exit 1
+      /usr/bin/awk 'length != 40 || /[^0-9a-f]/ {exit 1} END {if (NR < 1 || NR > 2) exit 1}' "$f" ;;
+    *) exit 1 ;;
+  esac
 done
-[ ! -e "$dest.old" ] && [ ! -e "$plist.old" ] || exit 1
-[ ! -e "$plist" ] || [ -f "$plist" ] || exit 1
-loaded=1
 if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
   loaded=1
 else
   [ "$?" -eq 113 ] || exit 1
   loaded=0
 fi
+# A stopped replacement keeps the predecessor until bootstrap succeeds.
+if [ -d "$dest.old" ]; then
+  if [ ! -d "$dest" ] || { [ "$loaded" = 0 ] && [ -f "$plist.old" ] &&
+       [ -f "$dest.old/service" ] && [ -f "$dest.old/hosts" ]; }; then
+    discard "$dest"
+    /bin/mv "$dest.old" "$dest"
+  else
+    discard "$dest.old"
+  fi
+fi
+[ ! -f "$plist.old" ] || /bin/mv -f "$plist.old" "$plist"
 `
 
 // Never reinstall on a transient XPC failure. Only a confirmed mismatch
@@ -161,15 +194,25 @@ func tunnelCompatible(ctx context.Context, host string) (bool, error) {
 	if err != nil || !loaded {
 		return loaded, err
 	}
-	installed, err := os.ReadFile(tunnelHome + "/service")
+	return tunnelFilesMatch(tunnelHome, host, tunnelHelperDigest)
+}
+
+func tunnelFilesMatch(home, host, digest string) (bool, error) {
+	installed, err := os.ReadFile(filepath.Join(home, "service"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
 	if err != nil {
 		return false, errors.New("无法确认 TUN 服务版本")
 	}
 	sum := sha256.Sum256(installed)
-	if hex.EncodeToString(sum[:]) != tunnelHelperDigest {
+	if hex.EncodeToString(sum[:]) != digest {
 		return false, nil
 	}
-	data, err := os.ReadFile(tunnelHome + "/hosts")
+	data, err := os.ReadFile(filepath.Join(home, "hosts"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
 	if err != nil {
 		return false, errors.New("无法确认 TUN 服务授权")
 	}
@@ -209,6 +252,12 @@ func tunnelRegistration() int {
 	if loaded {
 		return 1
 	}
+	// An interrupted bootout can leave only the on-disk registration.
+	for _, path := range []string{tunnelHome, tunnelPlist, tunnelHome + ".old", tunnelPlist + ".old"} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return -1
+		}
+	}
 	return 0
 }
 
@@ -247,8 +296,8 @@ func tunnelCheckCleanup(host string) string {
 	}
 	return tunnelPaths + `
 [ "$loaded" = 0 ] || /bin/launchctl bootout "system/$label"
-/bin/rm -f "$plist" "$dest/service" "$dest/hosts"
-[ ! -d "$dest" ] || /bin/rmdir "$dest"
+/bin/rm -f "$plist"
+discard "$dest"
 `
 }
 

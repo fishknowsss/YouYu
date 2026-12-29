@@ -316,7 +316,7 @@ func (m *MihomoProcess) lastAutoPort() int {
 	return n
 }
 
-func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, source subscriptionSource) (RuntimePorts, error) {
+func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, source subscriptionSource) (*configurationCandidate, error) {
 	m.ConfigureDelayTest(settings.DelayTestTarget, settings.DelayTestTimeoutMs)
 	var lease startPortLease
 	defer lease.release()
@@ -336,44 +336,45 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, source 
 	// so freshly probed ports are bound by Mihomo immediately with minimal race window.
 	candidate, err := m.prepareConfigurationWithAllocator(ctx, settings, RuntimePorts{}, allocatePorts, source, nil, nil)
 	if err != nil {
-		return RuntimePorts{}, err
+		return nil, err
 	}
 	if err = m.Stop(); err != nil {
-		return RuntimePorts{}, err
+		return nil, err
 	}
-	launch := func(c *configurationCandidate) (RuntimePorts, error) {
-		ports, e := m.launch(ctx, settings, c.ports, c)
+	launch := func(c *configurationCandidate) error {
+		e := m.launch(ctx, settings, c)
 		if errors.Is(e, errRejectedConfig) && ctx.Err() == nil && c.removeAIBackup() {
-			ports, e = m.launch(ctx, settings, c.ports, c)
+			e = m.launch(ctx, settings, c)
 			if e == nil {
 				m.logAIBackupDisabled()
 			}
 		}
-		return ports, e
+		return e
 	}
-	result, err := launch(candidate)
+	err = launch(candidate)
 	// Only a definite parse refusal is eligible for fallback. Do not retry
 	// a cancelled operation, an ownership conflict or a process failure.
 	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
-		return result, err
+		return candidate, err
 	}
 	saved, e := m.prepareConfigurationWithAllocator(ctx, settings, RuntimePorts{}, allocatePorts, currentSubscription, nil, nil)
 	if e != nil {
 		if ctx.Err() != nil {
-			return RuntimePorts{}, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return RuntimePorts{}, err
+		return nil, err
 	}
-	result, err = launch(saved)
+	err = launch(saved)
 	if err == nil && m.logLine != nil {
 		m.logLine("订阅配置无效，已加载上次验证通过的订阅")
 	}
-	return result, err
+	return saved, err
 }
 
-func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports RuntimePorts, candidate *configurationCandidate) (RuntimePorts, error) {
+func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
+	ports := candidate.ports
 	if err := ctx.Err(); err != nil {
-		return RuntimePorts{}, err
+		return err
 	}
 	workDir := m.workDir()
 	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", "-")
@@ -381,20 +382,20 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	cmd.Env = append(m.mihomoEnv(), "YOUYU_MANAGED_STDIN=1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return RuntimePorts{}, err
+		return err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return RuntimePorts{}, err
+		return err
 	}
 	input, err := cmd.StdinPipe()
 	if err != nil {
-		return RuntimePorts{}, err
+		return err
 	}
 	release, err := m.startCoreProcess(cmd)
 	if err != nil {
 		_ = input.Close()
-		return RuntimePorts{}, fmt.Errorf("启动代理内核失败: %w", err)
+		return fmt.Errorf("启动代理内核失败: %w", err)
 	}
 	sent := make(chan error, 1)
 	go func() {
@@ -484,14 +485,14 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 
 	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, settings.AllowLan, done, ready); err != nil {
 		if errors.Is(err, errEarlyExit) && cmd.ProcessState.ExitCode() == 78 {
-			return RuntimePorts{}, errRejectedConfig
+			return errRejectedConfig
 		}
-		return RuntimePorts{}, errors.Join(err, m.Stop())
+		return errors.Join(err, m.Stop())
 	}
 	// Managed startup reads through EOF before emitting the readiness hint.
 	// Never accept a truncated but still parseable document.
 	if err := <-sent; err != nil {
-		return RuntimePorts{}, errors.Join(errors.New("无法完整写入代理配置"), m.Stop())
+		return errors.Join(errors.New("无法完整写入代理配置"), m.Stop())
 	}
 	m.mu.Lock()
 	running := m.cmd == cmd && !m.stopping
@@ -508,7 +509,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	accepted.Store(running)
 	m.mu.Unlock()
 	if !running {
-		return RuntimePorts{}, errEarlyExit
+		return errEarlyExit
 	}
 	m.cacheMu.Lock()
 	m.hasProviders = candidate.hasProviders
@@ -516,24 +517,27 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 
 	if err = ctx.Err(); err != nil {
 		_ = m.Stop()
-		return RuntimePorts{}, err
+		return err
 	}
 	if err = m.restoreSelection(ctx, settings, candidate); err != nil {
-		return RuntimePorts{}, errors.Join(err, m.Stop())
+		return errors.Join(err, m.Stop())
 	}
 	// Only admitted configurations become the rollback payload for hot reload.
 	if err = writeFileAtomic(filepath.Join(workDir, "config.yaml"), candidate.config); err != nil {
-		return RuntimePorts{}, errors.Join(err, m.Stop())
+		return errors.Join(err, m.Stop())
 	}
-	if settings.CustomMixedPort == 0 && m.lastAutoPort() != ports.MixedPort {
-		if err := writeFileAtomic(filepath.Join(workDir, "auto-port"), []byte(strconv.Itoa(ports.MixedPort))); err != nil && m.logLine != nil {
+	return nil
+}
+
+func (m *MihomoProcess) rememberStart(candidate *configurationCandidate, automaticPort bool) {
+	if automaticPort && m.lastAutoPort() != candidate.ports.MixedPort {
+		if err := writeFileAtomic(filepath.Join(m.workDir(), "auto-port"), []byte(strconv.Itoa(candidate.ports.MixedPort))); err != nil && m.logLine != nil {
 			m.logLine("无法记住自动端口，下次启动时可能变化")
 		}
 	}
-	if err = m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
+	if err := m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
 		m.logLine("无法保存已验证的订阅")
 	}
-	return ports, nil
 }
 
 func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample, undo *rollbackStack) (map[string]mihomoProxyItem, error) {

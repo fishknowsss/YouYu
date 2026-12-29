@@ -1,233 +1,74 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import ts from 'typescript';
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
-const ROOT = resolve('.');
-const GO_RULES_PATH = resolve(ROOT, 'native/mygo/internal/biz/mihomo_rules.go');
-const WORKER_INDEX_PATH = resolve(ROOT, 'cloudflare/youyu-download/src/index.ts');
-
-type GoRuleSetDef = {
-  name: string;
-  file: string;
-  behavior: string;
+// The Worker uses a separate TS environment. Load its public runtime API
+// without introducing Worker globals into the desktop type checker.
+const { RULESET_MRS_UPSTREAMS, parseRulesetPath } = (await import(
+  new URL('../../cloudflare/youyu-download/src/index.ts', import.meta.url).href
+)) as {
+  RULESET_MRS_UPSTREAMS: Record<string, string>;
+  parseRulesetPath(path: string): { filename: string; subpath: string; upstreamUrl: string } | null;
 };
 
-function stripGoComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-}
-
-function extractBraceBlock(source: string, openBraceIndex: number): string {
-  let depth = 0;
-  let inString: '"' | '`' | "'" | null = null;
-  let escaped = false;
-  for (let i = openBraceIndex; i < source.length; i++) {
-    const ch = source[i];
-    if (inString) {
-      if (inString !== '`' && escaped) {
-        escaped = false;
-        continue;
-      }
-      if (inString !== '`' && ch === '\\') {
-        escaped = true;
-        continue;
-      }
-      if (ch === inString) inString = null;
-      continue;
-    }
-    if (ch === '"' || ch === '`' || ch === "'") {
-      inString = ch;
-      continue;
-    }
-    if (ch === '{') {
-      depth++;
-    } else if (ch === '}') {
-      depth--;
-      if (depth === 0) return source.slice(openBraceIndex + 1, i);
-    }
-  }
-  throw new Error('Unbalanced brace block in Go source');
-}
-
-function parseGoRuleSetDefs(source: string): GoRuleSetDef[] {
-  const clean = stripGoComments(source);
-  const match = /var\s+ruleSetDefs\s*=\s*\[\]ruleSetDef\s*\{/.exec(clean);
-  if (!match) throw new Error('ruleSetDefs not found in mihomo_rules.go');
-  const block = extractBraceBlock(clean, match.index + match[0].length - 1);
-
-  const defs: GoRuleSetDef[] = [];
-  let cursor = 0;
-  while (cursor < block.length) {
-    const open = block.indexOf('{', cursor);
-    if (open < 0) break;
-    const entry = extractBraceBlock(block, open).trim();
-    cursor = open + entry.length + 2;
-
-    const keyedName = entry.match(/\bName\s*:\s*"([^"]+)"/)?.[1];
-    const keyedFile = entry.match(/\bFile\s*:\s*"([^"]+)"/)?.[1];
-    const keyedBehavior = entry.match(/\bBehavior\s*:\s*"([^"]+)"/)?.[1];
-    if (keyedName && keyedFile && keyedBehavior) {
-      defs.push({ name: keyedName, file: keyedFile, behavior: keyedBehavior });
-      continue;
-    }
-
-    const positional = [...entry.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    if (positional.length === 3) {
-      defs.push({ name: positional[0], file: positional[1], behavior: positional[2] });
-      continue;
-    }
-
-    throw new Error(`Unable to parse ruleSetDef entry: {${entry}}`);
-  }
-  return defs;
-}
-
-function extractGoFunctionBody(source: string, funcName: string): string {
-  const clean = stripGoComments(source);
-  const re = new RegExp(`func\\s+${funcName}\\s*\\([^)]*\\)[^{]*\\{`);
-  const match = re.exec(clean);
-  if (!match) throw new Error(`Go function not found: ${funcName}`);
-  return extractBraceBlock(clean, match.index + match[0].length - 1);
-}
-
-function parseWorkerMrsConfig(source: string): {
-  fallbackBase: string;
-  rulesetPathRegex: RegExp;
-  upstreams: Record<string, string>;
-} {
-  const sf = ts.createSourceFile(WORKER_INDEX_PATH, source, ts.ScriptTarget.ES2022, true);
-  let fallbackBase = '';
-  let rulesetPathRegex: RegExp | null = null;
-  let upstreams: Record<string, string> | null = null;
-
-  ts.forEachChild(sf, (node) => {
-    if (!ts.isVariableStatement(node)) return;
-    for (const decl of node.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
-      if (decl.name.text === 'GITHUB_MRS_RULESETS_BASE' && ts.isStringLiteral(decl.initializer)) {
-        fallbackBase = decl.initializer.text;
-      } else if (decl.name.text === 'RULESET_PATH' && ts.isRegularExpressionLiteral(decl.initializer)) {
-        const raw = decl.initializer.text;
-        const lastSlash = raw.lastIndexOf('/');
-        rulesetPathRegex = new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
-      } else if (decl.name.text === 'RULESET_MRS_UPSTREAMS') {
-        const init =
-          ts.isCallExpression(decl.initializer) && decl.initializer.arguments.length === 1
-            ? decl.initializer.arguments[0]
-            : decl.initializer;
-        if (ts.isObjectLiteralExpression(init)) {
-          const map: Record<string, string> = {};
-          for (const prop of init.properties) {
-            if (!ts.isPropertyAssignment(prop)) continue;
-            const key = ts.isStringLiteral(prop.name) || ts.isIdentifier(prop.name) ? prop.name.text : '';
-            const val = ts.isStringLiteral(prop.initializer) ? prop.initializer.text : '';
-            if (key && val) map[key] = val;
-          }
-          upstreams = map;
-        }
-      }
-    }
-  });
-
-  if (!fallbackBase || !rulesetPathRegex || !upstreams) {
-    throw new Error('Failed to parse RULESET_MRS_UPSTREAMS config from cloudflare/youyu-download/src/index.ts');
-  }
-  return { fallbackBase, rulesetPathRegex, upstreams };
-}
-
-type RuleSetUsage = {
-  name: string;
-  hasNoResolve: boolean;
-  line: string;
-  index: number;
+type Config = {
+  'rule-providers': Record<string, { format: string; behavior: string; path: string; url: string }>;
+  rules: string[];
 };
+const names = Object.keys(RULESET_MRS_UPSTREAMS)
+  .map((file) => file.replace(/\.mrs$/, ''))
+  .sort();
+const { count, edge, fallback, plain } = JSON.parse(
+  execFileSync('go', ['-C', 'native/mygo', 'run', '-mod=readonly', './testdata/contracts.go', ...names], {
+    encoding: 'utf8'
+  })
+) as { count: number; edge: Config; fallback: Config; plain: Config };
 
-function parseBuildRuleSetUsages(fnBody: string): RuleSetUsage[] {
-  const usages: RuleSetUsage[] = [];
-  const ruleExpr = /"RULE-SET,([A-Za-z0-9-]+),[^"]*"(?:\s*\+\s*[A-Za-z0-9_.]+\s*(?:\+\s*"[^"]*")?)?/g;
-  for (const match of fnBody.matchAll(ruleExpr)) {
-    const expr = match[0];
-    usages.push({
-      name: match[1],
-      hasNoResolve: expr.includes(',no-resolve'),
-      line: expr,
-      index: match.index ?? 0
-    });
-  }
-  return usages;
-}
-
-describe('Go mihomo_rules.go <-> buildRuleSetRules <-> youyu-download .mrs allowlist', () => {
-  const goSource = readFileSync(GO_RULES_PATH, 'utf8');
-  const workerSource = readFileSync(WORKER_INDEX_PATH, 'utf8');
-  const workerConfig = parseWorkerMrsConfig(workerSource);
-
-  it('aligns .mrs edge and GitHub fallback base URLs with youyu-download', () => {
-    const goEdgeBase = goSource.match(/defaultRuleEdgeBaseURL\s*=\s*"([^"]+)"/)?.[1];
-    const goFallbackBase = goSource.match(/defaultRuleFallbackBaseURL\s*=\s*"([^"]+)"/)?.[1];
-
-    expect(goEdgeBase).toBe('https://dl.fishknowsss.com/rulesets');
-    expect(goFallbackBase).toBe(workerConfig.fallbackBase);
+describe('Generated Mihomo rules and the download Worker', () => {
+  it('exposes one provider per definition and Worker entry', () => {
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBe(names.length);
+    for (const cfg of [edge, fallback]) expect(Object.keys(cfg['rule-providers']).sort()).toEqual(names);
+    expect(Object.keys(plain['rule-providers']).sort()).toEqual(names.filter((name) => name !== 'Advertising'));
   });
 
-  it('keeps Go ruleSetDefs 1:1 synchronized with youyu-download RULESET_MRS_UPSTREAMS', () => {
-    const defs = parseGoRuleSetDefs(goSource);
-
-    const goMap: Record<string, string> = {};
-    for (const def of defs) {
-      const filename = `${def.name}.mrs`;
-      expect(goMap[filename], `Duplicate ruleSetDef name: ${def.name}`).toBeUndefined();
-      goMap[filename] = def.file;
-
-      if (def.file.startsWith('geosite/')) {
-        expect(def.behavior, `${def.name} geosite ruleset must use domain behavior`).toBe('domain');
-      } else if (def.file.startsWith('geoip/')) {
-        expect(def.behavior, `${def.name} geoip ruleset must use ipcidr behavior`).toBe('ipcidr');
-      } else {
-        throw new Error(`Unexpected .mrs upstream path for ${def.name}: ${def.file}`);
-      }
-
-      expect(
-        workerConfig.rulesetPathRegex.test(`/rulesets/${filename}`),
-        `youyu-download RULESET_PATH must accept /rulesets/${filename}`
-      ).toBe(true);
+  it('resolves all generated edge URLs to their exact fallback, local file and behavior', () => {
+    for (const name of names) {
+      const file = name + '.mrs';
+      const provider = edge['rule-providers'][name];
+      const upstream = RULESET_MRS_UPSTREAMS[file];
+      expect(upstream).toMatch(/^(?:geosite|geoip)\/.+\.mrs$/);
+      expect(provider).toMatchObject({
+        format: 'mrs',
+        behavior: upstream.startsWith('geosite/') ? 'domain' : 'ipcidr',
+        path: './rulesets/' + file,
+        url: 'https://dl.fishknowsss.com/rulesets/' + file
+      });
+      const destination = parseRulesetPath(new URL(provider.url).pathname);
+      expect(destination).toEqual({
+        filename: file,
+        subpath: upstream,
+        upstreamUrl: fallback['rule-providers'][name].url
+      });
+      expect(fallback['rule-providers'][name]).toEqual({ ...provider, url: destination!.upstreamUrl });
     }
-
-    expect(goMap).toEqual(workerConfig.upstreams);
-
-    const providersBody = extractGoFunctionBody(goSource, 'buildRuleProviders');
-    expect(providersBody).toContain('"format"');
-    expect(/"format"\s*:\s*"mrs"/.test(providersBody) || /=\s*"mrs"/.test(goSource)).toBe(true);
-    expect(providersBody.includes('.mrs') || /=\s*"\.mrs"/.test(goSource)).toBe(true);
   });
 
-  it('references every ruleSetDef in buildRuleSetRules with correct ipcidr no-resolve and Advertising REJECT order', () => {
-    const defs = parseGoRuleSetDefs(goSource);
-    const defByName = new Map(defs.map((d) => [d.name, d]));
-    const rulesBody = extractGoFunctionBody(goSource, 'buildRuleSetRules');
-    const usages = parseBuildRuleSetUsages(rulesBody);
-    const usageByName = new Map(usages.map((u) => [u.name, u]));
-
-    expect([...usageByName.keys()].sort()).toEqual([...defByName.keys()].sort());
-
-    for (const def of defs) {
-      const usage = usageByName.get(def.name);
-      expect(usage, `buildRuleSetRules missing RULE-SET for ${def.name}`).toBeDefined();
-      if (def.behavior === 'ipcidr') {
-        expect(usage?.hasNoResolve, `ipcidr ruleset ${def.name} must include no-resolve`).toBe(true);
-      } else {
-        expect(usage?.hasNoResolve, `domain ruleset ${def.name} should not include no-resolve`).toBe(false);
-      }
+  it('orders LAN exemptions before ad blocking and checks the resolver policy on every generated rule', () => {
+    const rules = edge.rules;
+    expect(fallback.rules).toEqual(rules);
+    const ads = rules.indexOf('RULE-SET,Advertising,REJECT');
+    for (const local of ['DOMAIN-SUFFIX,localhost,DIRECT', 'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve']) {
+      const index = rules.indexOf(local);
+      expect(index, local).toBeGreaterThanOrEqual(0);
+      expect(ads).toBeGreaterThan(index);
     }
-
-    const ads = usageByName.get('Advertising');
-    const china = usageByName.get('China');
-    expect(ads?.line).toContain('RULE-SET,Advertising,REJECT');
-    expect(ads && china && ads.index < china.index, 'Advertising must appear before China direct rules').toBe(true);
-
-    const lanIdx = rulesBody.indexOf('buildLANPrivateDirectRules()');
-    const adsOffset = rulesBody.indexOf('RULE-SET,Advertising,REJECT');
-    expect(lanIdx).toBeGreaterThanOrEqual(0);
-    expect(adsOffset).toBeGreaterThan(lanIdx);
+    expect(rules.indexOf('RULE-SET,China,DIRECT')).toBeGreaterThan(ads);
+    expect(plain.rules).toEqual(rules.filter((_, index) => index !== ads));
+    const usages = rules.filter((r) => r.startsWith('RULE-SET,')).map((rule) => rule.split(','));
+    expect(usages.map((parts) => parts[1]).sort()).toEqual(names);
+    for (const [, name, policy, ...flags] of usages) {
+      expect(policy, name).toBeTruthy();
+      expect(flags, name).toEqual(edge['rule-providers'][name].behavior === 'ipcidr' ? ['no-resolve'] : []);
+    }
   });
 });

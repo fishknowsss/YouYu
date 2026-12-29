@@ -90,7 +90,7 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "YouYu-update-")
+	dir, err := newDownloadDir()
 	if err != nil {
 		return nil, errors.New("无法创建更新目录")
 	}
@@ -105,6 +105,14 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 			_ = dest.Remove()
 		}
 	}()
+	if c.cacheDir != "" {
+		// Fail before downloading if finish cannot open this staging directory.
+		stage, err := resumeDir(dir, false)
+		if err != nil {
+			return nil, errWrite
+		}
+		stage.Close()
+	}
 	urls := [2]string{downloadMirror + "/v" + r.Version + "/" + r.Filename(), r.URL}
 	plan := c.patchFor(r)
 	if plan.patch != nil {

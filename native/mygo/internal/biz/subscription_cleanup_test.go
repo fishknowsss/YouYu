@@ -87,7 +87,7 @@ func TestLiveSubscriptionDraftFailureRefreshAndRollback(t *testing.T) {
 	body.Store(old)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body.Load()) }))
 	defer server.Close()
-	s, platform := realCore(t, server.URL)
+	s, platform := realCore(t)
 	dir := s.mihomo.workDir()
 	address := server.URL + "/first?token=private"
 	cache := subscriptionCacheName(address)
@@ -223,7 +223,7 @@ func TestSubscriptionStopsWhenControllerRollbackIsUncertain(t *testing.T) {
 		http.Error(w, "controller interrupted", http.StatusServiceUnavailable)
 		return true
 	})
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	callSnapshot(t, s, "saveSettings", `[{"subscriptionUrl":"https://example.org/old","ruleProfile":"subscription"},"advanced-save"]`)
 	attachMockRunningCore(t, s, ctrl, "https://example.org/old")
 	links := "socks5://u:rejected@127.0.0.1:1#new"
@@ -240,7 +240,7 @@ func TestSubscriptionStopsWhenControllerRollbackIsUncertain(t *testing.T) {
 
 func TestSubscriptionCleanupAfterInterruptedRemoval(t *testing.T) {
 	dir := t.TempDir()
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	const old = "https://example.org/old?token=private"
 	const keep = "https://example.org/keep"
 	before := callSnapshot(t, s, "saveSubscriptionProfile", fmt.Sprintf(`[{"kind":"url","name":"A","url":%q,"activate":true}]`, old))
@@ -279,7 +279,7 @@ func TestSubscriptionCleanupAfterInterruptedRemoval(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("fixture did not block cleanup", err)
 	}
-	reopened := cloudTestService(t, dir, "")
+	reopened := isolatedService(t, dir)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("orphaned original retained", err)
 	}
@@ -354,7 +354,7 @@ func TestSubscriptionLimitDoesNotTruncateExistingProfiles(t *testing.T) {
 	if err = settings.save(st); err != nil {
 		t.Fatal(err)
 	}
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	reset, err := s.resetSettings(t.Context())
 	if err != nil || !profilesEqual(st.Subscriptions, reset.Subscriptions) {
 		t.Fatal("lost a legacy source when opening or resetting preferences", err)
@@ -362,7 +362,7 @@ func TestSubscriptionLimitDoesNotTruncateExistingProfiles(t *testing.T) {
 }
 
 func TestQuotaSnapshotsDuringRefresh(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	const source = "https://example.org/concurrent"
 	st, err := s.settings.Update(AppSettingsInput{SubscriptionURL: new(source)})
 	if err != nil {
@@ -404,5 +404,39 @@ func TestQuotaSnapshotsDuringRefresh(t *testing.T) {
 	if err != nil || !userinfoEqual(latest.Subscriptions[0].Userinfo, &SubscriptionUserinfo{Total: new(int64(10))}) ||
 		!userinfoEqual(latest.Subscriptions[0].Userinfo, newSubscriptionUserinfoStore(s.opts.DataDir).Get(source)) {
 		t.Fatal("final accepted quota was not persisted", err)
+	}
+}
+
+func TestLiveColdStartKeepsLastWorkingSubscription(t *testing.T) {
+	t.Parallel()
+	cfg := func(name string) string {
+		return fmt.Sprintf("proxies: [{name: %s, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [%s]}]\nrules: [\"MATCH,节点选择\"]\n", name, name)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, cfg("new")) }))
+	defer server.Close()
+	s, platform := realCore(t)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/sub", "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(s.mihomo.workDir(), subscriptionCacheName(st.LocalSubscriptionURL))
+	if err := writeFileAtomic(cache, []byte(cfg("old"))); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.platform = &canceledClaim{PlatformAdapter: platform, cancel: cancel}
+	_, err := s.Dispatch(ctx, "start", []byte("[]"))
+	if !errors.Is(err, context.Canceled) || s.mihomo.IsRunning() {
+		t.Fatal("claim not canceled", err)
+	}
+	server.Close()
+	s.platform = platform
+	if raw, err := os.ReadFile(cache); err != nil || string(raw) != cfg("old") || s.mihomo.lastAutoPort() != 0 || s.mihomo.lastAcceptedConfig(nil, false) != nil {
+		t.Error("failed start published candidate", err)
+	}
+	if snap := callSnapshot(t, s, "start", "[]"); snap.CurrentNode != "old" {
+		t.Fatal("offline start lost prior route", snap.CurrentNode)
 	}
 }

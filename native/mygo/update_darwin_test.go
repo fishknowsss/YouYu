@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
@@ -23,6 +24,19 @@ import (
 )
 
 const macFixture = "YOUYU_MAC_INSTALL_TEST"
+
+func TestMacUpdateWorkerReportsFailure(t *testing.T) {
+	if os.Getenv("YOUYU_TEST_INVALID_UPDATE") == "1" {
+		runPlatformHelper([]string{install.ApplyArgument, "{}"})
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMacUpdateWorkerReportsFailure$")
+	cmd.Env = append(os.Environ(), "YOUYU_TEST_INVALID_UPDATE=1")
+	out, err := cmd.Output()
+	if err == nil || !bytes.HasPrefix(out, []byte("error ")) || bytes.Count(out, []byte("\n")) != 1 || bytes.Contains(out, []byte("/")) {
+		t.Fatalf("unexpected update worker reply %q (%v)", out, err)
+	}
+}
 
 // This driver exists only in the test binary. A temporary signed app runs the
 // production parent/worker/renderer handshake with a private HOME and key.
@@ -70,7 +84,7 @@ func TestMain(m *testing.M) {
 			os.Exit(15)
 		}
 	case len(os.Args) == 3 && os.Args[1] == install.ApplyArgument:
-		if applyMacUpdate(os.Args[2]) != nil {
+		if !runPlatformHelper(os.Args[1:]) {
 			os.Exit(16)
 		}
 		// The real candidate has acknowledged a mounted React window and

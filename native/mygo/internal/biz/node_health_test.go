@@ -88,7 +88,7 @@ func TestLiveConnectivityCancel(t *testing.T) {
 		connectivityServices[i].ProbeURL = handler.URL + "/" + connectivityServices[i].Key
 	}
 	t.Cleanup(func() { connectivityServices = old })
-	s, _ := realCore(t, handler.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = handler.URL+"/sub", "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -134,7 +134,7 @@ func TestConnectivityOriginAndFinalCancellation(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		for _, scenario := range []string{"stable", "failed-first-read", "switch", "replace", "cancel"} {
 			t.Run(fmt.Sprintf("batch=%v/%s", batch, scenario), func(t *testing.T) {
-				s := cloudTestService(t, t.TempDir(), "")
+				s := isolatedService(t, t.TempDir())
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				var reads atomic.Int32
@@ -233,7 +233,7 @@ func TestCancelBeforeRegistration(t *testing.T) {
 }
 
 func TestExitObservationIsSingleAndScoped(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	s.opts.ProbeExit = true
 	var calls atomic.Int32
 	first := make(chan struct{})
@@ -316,7 +316,7 @@ func TestLiveRoutedAvailability(t *testing.T) {
 	old := connectivityServices
 	connectivityServices = []connectivityServiceDef{{Key: "cloudflare", ProbeURL: backend.URL + "/trace", Kind: "trace"}}
 	t.Cleanup(func() { connectivityServices = old })
-	s, _ := realCore(t, backend.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = backend.URL+"/sub", "subscription", "manual", "Local"
 	if err := s.settings.save(st); err != nil {

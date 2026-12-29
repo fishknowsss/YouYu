@@ -49,10 +49,23 @@ export function buildTerminalProxyCommand(port: number, platform?: string): stri
     (typeof document !== 'undefined' ? document.documentElement.dataset.platform : '') ??
     (typeof navigator !== 'undefined' ? navigator.platform : '');
   const isWindows = /^win(?:dows|32|64)?(?:\b|$)/i.test(detected.trim());
-  if (isWindows) {
-    return `$env:HTTP_PROXY="http://127.0.0.1:${port}"; $env:HTTPS_PROXY="http://127.0.0.1:${port}"; $env:ALL_PROXY="socks5://127.0.0.1:${port}"; $env:NO_PROXY="127.0.0.1,localhost,::1"`;
-  }
-  return `export http_proxy=http://127.0.0.1:${port} https_proxy=http://127.0.0.1:${port} all_proxy=socks5://127.0.0.1:${port} NO_PROXY=127.0.0.1,localhost,::1`;
+  const http = `http://127.0.0.1:${port}`;
+  const vars = {
+    HTTP_PROXY: http,
+    HTTPS_PROXY: http,
+    ALL_PROXY: `socks5://127.0.0.1:${port}`,
+    NO_PROXY: '127.0.0.1,localhost,::1'
+  };
+  if (isWindows)
+    return Object.entries(vars)
+      .map(([key, value]) => `$env:${key}="${value}"`)
+      .join('; ');
+  return (
+    'export ' +
+    Object.entries(vars)
+      .map(([key, value]) => `${key.toLowerCase()}=${value} ${key}=${value}`)
+      .join(' ')
+  );
 }
 
 // Synchronizes a React boolean open state with a native modal <dialog closedby="any">

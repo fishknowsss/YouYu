@@ -1,5 +1,6 @@
 import type { ActiveConnection } from '../../shared/ipc';
 
+const aiFallbackGroups = new Set(['AI 自动避坑', 'YouYu AI 自动避坑']);
 const groupLikeNames = new Set([
   '自动节点',
   '自动选择',
@@ -7,7 +8,12 @@ const groupLikeNames = new Set([
   '故障转移',
   '负载均衡',
   'AI',
-  'AI 自动避坑',
+  ...aiFallbackGroups,
+  'YouYu AI',
+  'YouYu 地区分流',
+  'YouYu 备用地区',
+  'YouYu 收藏节点',
+  'YouYu GitHub 下载',
   '苹果服务',
   '微软服务',
   '开发平台',
@@ -20,7 +26,7 @@ const groupLikeNames = new Set([
 ]);
 
 export function isAIAutoAvoidanceConnection(conn: Pick<ActiveConnection, 'chains'>): boolean {
-  return Boolean(conn.chains?.some((item) => item.trim() === 'AI 自动避坑'));
+  return Boolean(conn.chains?.some((item) => aiFallbackGroups.has(item.trim())));
 }
 
 export function isDirectConnection(conn: Pick<ActiveConnection, 'chains' | 'rule'>): boolean {

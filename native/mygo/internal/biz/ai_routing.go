@@ -15,7 +15,7 @@ const (
 )
 
 // Excludes restricted AI regions and notice nodes for provider-only subscriptions.
-const aiRestrictedExcludeFilter = `(?i)(香港|深港|广港|廣港|沪港|滬港|京港|莞港|粤港|粵港|中港|hong\s*kong|\bhk\b|\bhkg\b|澳门|澳門|macau|macao|\bmo\b|\bmfm\b|中国大陆|中国内地|中國大陸|北京|上海|广州|深圳|杭州|成都|\bchina\b|\bcn\b|俄罗斯|俄羅斯|俄国|莫斯科|圣彼得堡|russia|moscow|\bru\b|白俄罗斯|belarus|朝鲜|北韩|north\s*korea|伊朗|iran|叙利亚|syria|古巴|cuba|剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|全部超时|通知群|交流群|售后群|用户群|官方群|官方频道|客服|防失联|失联|防走失|最新网址|最新地址|最新域名|导航页|发布页|永久域名|永久地址|邀请返利|续费|全球直连|节点选择|自动节点|自动选择|全球拦截)`
+const aiRestrictedExcludeFilter = `(?i)(香港|深港|广港|廣港|沪港|滬港|京港|莞港|粤港|粵港|中港|hong\s*kong|\bhk\b|\bhkg\b|澳门|澳門|macau|macao|\bmo\b|\bmfm\b|中国大陆|中国内地|中國大陸|北京|上海|广州|深圳|杭州|成都|\bchina\b|\bcn\b|俄罗斯|俄羅斯|俄国|莫斯科|圣彼得堡|russia|moscow|\bru\b|白俄罗斯|belarus|朝鲜|北韩|north\s*korea|伊朗|iran|叙利亚|syria|古巴|cuba)|` + noticeExcludeFilter
 
 var extraAIRestrictedKeywords = []string{
 	"白俄罗斯", "白俄羅斯", "belarus",
@@ -246,13 +246,10 @@ func (s *Service) needsServiceSync(selected map[string]string, node string) bool
 	if current == "" && media == "" {
 		return false
 	}
-	s.settings.mu.Lock()
-	if s.settings.current == nil || s.settings.current.RuleProfile != "ruleset" {
-		s.settings.mu.Unlock()
+	st, smart := s.settings.ruleFeatures()
+	if !smart {
 		return false
 	}
-	st := s.settings.current.FeatureSettings
-	s.settings.mu.Unlock()
 	if media != "" && selected[mediaBackup] != "" && (media == mediaBackup) != useMediaBackup(node, selected[mediaBackup]) {
 		return true
 	}

@@ -56,16 +56,25 @@ func TestWindowsOwnsTunnelTarget(t *testing.T) {
 }
 
 func TestMixedPortOwnershipDecisionOtherWildcardPriority(t *testing.T) {
-	if mixedPortOwnershipDecision(false, true, false, true, false) {
+	noFallback := func() bool {
+		t.Fatal("IPv4 already decided ownership")
+		return false
+	}
+	if mixedPortOwnershipDecision(false, true, false, true, noFallback) {
 		t.Fatal("otherWildcard4 must reject ownWildcard4 when ownLoopback is absent")
 	}
-	if mixedPortOwnershipDecision(false, false, false, true, true) {
+	if mixedPortOwnershipDecision(false, false, false, true, noFallback) {
 		t.Fatal("otherWildcard4 must reject ownWildcard6")
 	}
-	if !mixedPortOwnershipDecision(true, false, false, true, false) {
+	if !mixedPortOwnershipDecision(true, false, false, true, noFallback) {
 		t.Fatal("explicit ownLoopback without otherLoopback should be accepted")
 	}
-	if mixedPortOwnershipDecision(true, true, true, false, false) {
+	if mixedPortOwnershipDecision(true, true, true, false, noFallback) {
 		t.Fatal("otherLoopback must always reject")
+	}
+	for _, owner := range []bool{true, false} {
+		if mixedPortOwnershipDecision(false, false, false, false, func() bool { return owner }) != owner {
+			t.Fatal("missing IPv4 listener must check IPv6 wildcard ownership")
+		}
 	}
 }

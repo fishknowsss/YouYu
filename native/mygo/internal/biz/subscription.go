@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -547,7 +548,7 @@ func dialSubscription(ctx context.Context, network, addr string, resolveVirtual 
 		return nil, err
 	}
 	if len(addrs) == 0 {
-		return nil, errors.New("无法解析订阅域名")
+		return nil, &net.DNSError{Err: "no addresses", IsNotFound: true}
 	}
 	allowed := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
@@ -800,6 +801,17 @@ func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL 
 				if errors.Is(err, reason) {
 					return nil, reason
 				}
+			}
+			var network net.Error
+			var dns *net.DNSError
+			var certificate *tls.CertificateVerificationError
+			switch {
+			case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout():
+				return nil, subscriptionConnectionFailure("订阅服务连接超时")
+			case errors.As(err, &dns):
+				return nil, subscriptionConnectionFailure("订阅域名解析失败")
+			case errors.As(err, &certificate):
+				return nil, subscriptionConnectionFailure("订阅服务证书校验失败")
 			}
 			return nil, errSubscriptionConnect
 		}

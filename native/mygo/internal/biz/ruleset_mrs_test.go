@@ -41,7 +41,7 @@ func TestMRSTypeContentsAndLookup(t *testing.T) {
 }
 
 func TestLiveRepairReadsMRSWithCore(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	m := s.mihomo
 	for _, def := range ruleSetDefs {
 		if err := writeFileAtomic(filepath.Join(m.workDir(), "rulesets", def.Name+".mrs"), fixtureMRS(def.Name+".mrs")); err != nil {

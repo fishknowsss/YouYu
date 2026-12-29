@@ -611,7 +611,9 @@ export function SubscriptionTab({
           onChange={(next) => onSave({ subscriptionRefreshIntervalHours: next })}
         />
         <SettingsSegmented<RuleProfile>
-          label="规则来源"
+          label={
+            snapshot.mode === 'rule' ? '规则来源（广告拦截和 AI 分流需智能规则）' : '规则来源（切到规则模式后生效）'
+          }
           value={snapshot.ruleProfile}
           options={ruleProfileOptions}
           field="ruleProfile"

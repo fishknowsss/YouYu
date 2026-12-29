@@ -59,7 +59,7 @@ func activeSessions(t testing.TB, n int) (*MihomoProcess, *responseMeter) {
 		}
 	}))
 	t.Cleanup(endpoint.Close)
-	s, _ := realCore(t, endpoint.URL)
+	s, _ := realCore(t)
 	m := s.mihomo
 	meter := &responseMeter{RoundTripper: m.httpClient.Transport}
 	m.httpClient.Transport = meter
@@ -237,7 +237,7 @@ func TestConnectionViewBounds(t *testing.T) {
 		}
 		return true
 	})
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	if _, err := svc.Dispatch(t.Context(), "getConnections", []byte(`["preview"]`)); err == nil {
 		t.Fatal("accepted truncated preview")
@@ -306,7 +306,7 @@ func TestLargeConnectionFrameAndCounterDelta(t *testing.T) {
 		fmt.Fprint(w, "]}")
 		return true
 	})
-	svc := cloudTestService(t, t.TempDir(), "")
+	svc := isolatedService(t, t.TempDir())
 	defer svc.Close()
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	frame, err := svc.mihomo.ReadConnections(t.Context())

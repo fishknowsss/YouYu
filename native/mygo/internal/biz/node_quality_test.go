@@ -70,7 +70,7 @@ rules: ["MATCH,节点选择"]
 `, jp, ref)
 	}))
 	t.Cleanup(srv.Close)
-	s, _ := realCore(t, srv.URL)
+	s, _ := realCore(t)
 	seedLocalRulesets(t, s)
 	st := defaultSettings()
 	st.LocalSubscriptionURL = srv.URL + "/sub"
@@ -161,7 +161,7 @@ func TestMixedAICandidates(t *testing.T) {
 }
 
 func TestAutomaticPreferencesAndDisabledRecovery(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	var probes atomic.Int32
 	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Query().Get("timeout") != "" {

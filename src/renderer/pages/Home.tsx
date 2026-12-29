@@ -1,4 +1,4 @@
-import type { AppSnapshot, MihomoMode, StrategyKey } from '../../shared/ipc';
+import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../actionMessages';
 import type { UsageMode } from '../components/AppShell';
 import { EasyHome } from './EasyHome';
@@ -17,7 +17,6 @@ export type HomeProps = {
   onStop: () => void;
   onRepair: () => void;
   onModeChange: (mode: MihomoMode) => void;
-  onStrategyChange: (strategy: StrategyKey) => void;
   onOpenNodes: () => void;
   onOpenConnections?: () => void;
   onOpenSubscription?: (kind?: 'url' | 'manual', links?: string) => void;

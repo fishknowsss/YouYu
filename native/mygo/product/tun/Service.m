@@ -672,13 +672,11 @@ static NSArray<NSString *> *authorizedHosts(void) {
 // release and its separate host grant. Keep one predecessor for rollback.
 - (void)approveSuccessor:(NSString *)hash reply:(void (^)(NSString *))reply {
   dispatch_async(self.queue, ^{
-    NSString *current = authorizedHosts().lastObject;
-    if (self.closed || self.child > 0 || !isConsoleUser(self.peerUid) || !current ||
-        ![hash isKindOfClass:NSString.class] || !YYRequirement(YYHost, hash)) {
+    NSString *next = YYUpdatedHosts(self.peer, authorizedHosts(), hash);
+    if (self.closed || self.child > 0 || !isConsoleUser(self.peerUid) || !next) {
       reply(@"无法接续 TUN 授权");
       return;
     }
-    NSString *next = [NSString stringWithFormat:@"%@\n%@\n", current, hash];
     if (![next writeToFile:grantsPath atomically:YES encoding:NSASCIIStringEncoding error:nil] ||
         chmod(grantsPath.fileSystemRepresentation, 0644) != 0) {
       reply(@"无法保存 TUN 授权");
@@ -938,10 +936,6 @@ static NSArray<NSString *> *authorizedHosts(void) {
 @end
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
-    if (argc == 2 && strcmp(argv[1], "--check-config") == 0) {
-      printf("%s", configForPorts(12345, 12346, @"utun30").UTF8String);
-      return 0;
-    }
     if (argc == 2 && strcmp(argv[1], "--check-core") == 0) {
       NSString *err = nil;
       if (!stageAndVerifyCore(nil, 0, &err)) {
@@ -949,6 +943,11 @@ int main(int argc, const char *argv[]) {
         return 1;
       }
       printf("ok\n");
+      return 0;
+    }
+#ifndef YOUYU_RELEASE
+    if (argc == 2 && strcmp(argv[1], "--check-config") == 0) {
+      printf("%s", configForPorts(12345, 12346, @"utun30").UTF8String);
       return 0;
     }
     if ((argc == 6 || argc == 7) && strcmp(argv[1], "--check-target") == 0) {
@@ -1000,6 +999,7 @@ int main(int argc, const char *argv[]) {
       printf("triggered\n");
       return 0;
     }
+#endif
     if (geteuid() != 0 || argc != 1) return 1;
     NSMutableArray *checks = [NSMutableArray array];
     for (NSString *hash in authorizedHosts())

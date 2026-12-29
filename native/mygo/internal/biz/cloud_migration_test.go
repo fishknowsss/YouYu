@@ -59,7 +59,7 @@ func TestStrategyBCloudSubscriptionMigrationAndReadOnlyTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := cloudTestService(t, dir, "")
+	svc := isolatedService(t, dir)
 	snap := callSnapshot(t, svc, "getSnapshot", "[]")
 	if snap.SubscriptionURL != remoteURL {
 		t.Fatalf("Strategy B did not rescue cloud subscription: got %q, want %q", snap.SubscriptionURL, remoteURL)
@@ -106,7 +106,7 @@ func TestStrategyBCloudSubscriptionMigrationAndReadOnlyTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened := cloudTestService(t, dir, "")
+	reopened := isolatedService(t, dir)
 	snap2 := callSnapshot(t, reopened, "getSnapshot", "[]")
 	for _, p := range snap2.Subscriptions {
 		if p.URL == remoteURL {
@@ -207,7 +207,7 @@ func TestTrafficModeSwitchFlushesImmediatelyToDisk(t *testing.T) {
 	defer ctrl.Close()
 
 	dir := t.TempDir()
-	svc := cloudTestService(t, dir, "")
+	svc := isolatedService(t, dir)
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
 	svc.tracker.Start()
 	defer svc.tracker.Stop()
@@ -245,7 +245,7 @@ func TestFullLocalSubscriptionListRetriesCloudMigration(t *testing.T) {
 	if err := writeJSONAtomic(filepath.Join(dir, "cloud", legacyRemoteConfigFile), legacyRemoteConfigCache{SchemaVersion: 1, Config: RemoteControlConfig{Enabled: true, Version: 3, SubscriptionURL: url}}); err != nil {
 		t.Fatal(err)
 	}
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	if s.hasCloudMigrationMarker() {
 		t.Fatal("premature completion")
 	}
@@ -256,7 +256,7 @@ func TestFullLocalSubscriptionListRetriesCloudMigration(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	again := cloudTestService(t, dir, "")
+	again := isolatedService(t, dir)
 	snap := callSnapshot(t, again, "getSnapshot", "[]")
 	if snap.SubscriptionURL != url || len(snap.Subscriptions) != maxSubscriptionProfiles || !again.hasCloudMigrationMarker() {
 		t.Fatal("migration was not retried")

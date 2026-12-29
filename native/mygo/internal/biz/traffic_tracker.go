@@ -65,11 +65,7 @@ func (t *TrafficTracker) Start() {
 			case <-ticker.C:
 			case <-t.mihomo.routeHint:
 			}
-			t.flushMu.Lock()
-			if t.stopCh == stopCh {
-				_ = t.sample(sampleCtx)
-			}
-			t.flushMu.Unlock()
+			_ = t.Flush(sampleCtx)
 		}
 	}()
 }
@@ -107,12 +103,6 @@ func (t *TrafficTracker) Stop() {
 	t.lastUpload, t.lastDownload = 0, 0
 	t.uploadRate, t.downloadRate = 0, 0
 	t.lastSampleAt = time.Time{}
-}
-
-func (t *TrafficTracker) Flush(ctx context.Context) error {
-	t.flushMu.Lock()
-	defer t.flushMu.Unlock()
-	return t.sample(ctx)
 }
 
 // Consecutive requests and a reset can share a Windows clock tick.
@@ -168,16 +158,25 @@ func (t *TrafficTracker) finalSample() error {
 	return err
 }
 
-func (t *TrafficTracker) sample(ctx context.Context) error {
-	if t.stopCh == nil || !t.mihomo.IsRunning() {
+func (t *TrafficTracker) Flush(ctx context.Context) error {
+	order := t.mihomo.usageSequence.Add(1)
+	t.stateMu.Lock()
+	active := t.sampleCtx != nil
+	t.stateMu.Unlock()
+	if !active || ctx.Err() != nil || !t.mihomo.IsRunning() {
 		return nil
 	}
-	order := t.mihomo.usageSequence.Add(1)
 	stats, err := t.mihomo.readStats(ctx, true)
-	stats.routeOrder = order
 	if err != nil {
 		return err
 	}
+	// A switch, stop or restart can settle a later reading while HTTP is pending.
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	if t.stopCh == nil || order <= t.appliedOrder || ctx.Err() != nil {
+		return nil
+	}
+	stats.routeOrder = order
 	route := t.mihomo.sampledRoute(stats.Selected)
 	now := time.Now()
 	t.addSample(stats.RuntimeStats, usageLeaf(route), now)

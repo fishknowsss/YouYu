@@ -124,7 +124,7 @@ func TestLiveProxyPortReuseAndConflict(t *testing.T) {
 		fmt.Fprint(w, "proxies: [{name: Local, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [Local]}]\nrules: [\"MATCH,节点选择\"]\n")
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/sub", "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -186,5 +186,35 @@ func TestOverlappingLaunchesReserveAllListenersUntilAdmission(t *testing.T) {
 	again, err := second.allocate(ports.DNSPort, false)
 	if err != nil || again.MixedPort != ports.DNSPort {
 		t.Fatal("abandoned port not released", err)
+	}
+}
+
+func TestAllowLanCustomPortRejectsLoopbackOccupancy(t *testing.T) {
+	tcpBlocker, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcpBlocker.Close()
+	tcpPort := tcpBlocker.Addr().(*net.TCPAddr).Port
+	if err := checkMixedPortAvailable(tcpPort, true); err == nil {
+		t.Fatalf("AllowLan port check missed occupied 127.0.0.1 TCP port %d", tcpPort)
+	}
+
+	udpBlocker, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udpBlocker.Close()
+	udpPort := udpBlocker.LocalAddr().(*net.UDPAddr).Port
+	if err := checkMixedPortAvailable(udpPort, true); err == nil {
+		t.Fatalf("AllowLan port check missed occupied 127.0.0.1 UDP port %d", udpPort)
+	}
+
+	if v6Blocker, err := net.ListenTCP("tcp6", &net.TCPAddr{IP: net.IPv6unspecified, Port: 0}); err == nil {
+		defer v6Blocker.Close()
+		v6Port := v6Blocker.Addr().(*net.TCPAddr).Port
+		if err := checkMixedPortAvailable(v6Port, true); err == nil {
+			t.Fatalf("AllowLan port check missed occupied [::] TCP port %d", v6Port)
+		}
 	}
 }

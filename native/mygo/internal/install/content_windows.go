@@ -34,7 +34,11 @@ func (w windowsLocation) startContent(ctx context.Context, source, version, meta
 		return nil, errors.New("更新文件无效")
 	}
 	defer f.Close()
-	stage, err := newPrivateStage(os.TempDir(), updateStagePrefix)
+	root, err := UpdateTempDir()
+	if err != nil {
+		return nil, err
+	}
+	stage, err := newPrivateStage(root, updateStagePrefix)
 	if err != nil {
 		return nil, err
 	}

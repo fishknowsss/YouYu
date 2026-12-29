@@ -151,7 +151,7 @@ rules: ["MATCH,节点选择"]
 `, slow, fast, slow)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	s.mihomo.customDelayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
 	m := s.mihomo
 	dir := filepath.Join(m.workDir(), "rulesets")
@@ -330,7 +330,7 @@ rules: ["MATCH,节点选择"]
 		}
 	}))
 	t.Cleanup(server.Close)
-	s, network := realCore(t, server.URL)
+	s, network := realCore(t)
 	s.mihomo.customDelayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
 	st := defaultSettings()
 	// Global mode exercises the selected outbound even for loopback destinations.
@@ -561,7 +561,7 @@ func TestRouteRecoveryPolicy(t *testing.T) {
 }
 
 func TestManualNodeJitterWarningWithoutAutoSwitch(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	ctrl := newMockController(t, nil)
 	attachMockRunningCore(t, s, ctrl, "https://example.invalid/sub")
 	st, err := s.settings.Read()
@@ -634,7 +634,7 @@ func TestLiveNodeTrafficBoundary(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.Mode, st.RuleProfile = "global", "subscription"
 	st.Strategy, st.SelectedNode = "manual", names[0]
@@ -721,7 +721,7 @@ rules: ["MATCH,节点选择"]
 		}
 	}))
 	t.Cleanup(srv.Close)
-	s, _ := realCore(t, srv.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL = srv.URL + "/list"
 	st.Mode, st.RuleProfile, st.Strategy, st.SelectedNode = "global", "subscription", "manual", "A"

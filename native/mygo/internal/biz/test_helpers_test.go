@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -96,7 +100,7 @@ func requireLiveCore(t testing.TB) (string, string) {
 	return liveCoreDir, digest
 }
 
-func realCore(t testing.TB, _ string) (*Service, *privateNetwork) {
+func realCore(t testing.TB) (*Service, *privateNetwork) {
 	t.Helper()
 	resources, digest := requireLiveCore(t)
 	platform := &privateNetwork{PlatformAdapter: NewDefaultPlatformAdapter(resources)}
@@ -112,7 +116,7 @@ func realCore(t testing.TB, _ string) (*Service, *privateNetwork) {
 	return s, platform
 }
 
-func cloudTestService(t *testing.T, dir, _ string) *Service {
+func isolatedService(t *testing.T, dir string) *Service {
 	t.Helper()
 	svc, err := NewService(Options{Platform: testPlatform(), DataDir: dir, ResourcesDir: t.TempDir(), AppVersion: "2.3.11"})
 	if err != nil {
@@ -151,4 +155,111 @@ func callSnapshot(t *testing.T, svc *Service, method, args string) AppSnapshot {
 		t.Fatal(err)
 	}
 	return snap
+}
+
+func attachMockRunningCore(t *testing.T, svc *Service, controller *httptest.Server, loadedSub string) {
+	t.Helper()
+	if err := os.MkdirAll(svc.mihomo.workDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(svc.mihomo.workDir(), "config.yaml"), []byte("proxies: [{name: old, type: direct}]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	close(done)
+	svc.mihomo.mu.Lock()
+	svc.mihomo.cmd = &exec.Cmd{}
+	svc.mihomo.done = done
+	svc.mihomo.ports = RuntimePorts{
+		ControllerPort: controller.Listener.Addr().(*net.TCPAddr).Port,
+		MixedPort:      17890,
+		DNSPort:        11053,
+	}
+	svc.mihomo.loadedSubURL = loadedSub
+	svc.mihomo.liveMode = "rule"
+	svc.mihomo.mu.Unlock()
+	svc.stateMu.Lock()
+	svc.status = "running"
+	svc.stateMu.Unlock()
+	t.Cleanup(func() {
+		svc.mihomo.mu.Lock()
+		svc.mihomo.cmd = nil
+		svc.mihomo.ports = RuntimePorts{}
+		svc.mihomo.mu.Unlock()
+		svc.stateMu.Lock()
+		svc.status = "stopped"
+		svc.tunnelActive = false
+		svc.stateMu.Unlock()
+	})
+}
+
+func newMockController(t *testing.T, extra func(w http.ResponseWriter, r *http.Request) bool) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	selected := map[string]string{
+		SelectorName: "JP-01",
+		"自动选择":       "JP-01",
+		"GLOBAL":     SelectorName,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if extra != nil && extra(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/group":
+			mu.Lock()
+			selNow := selected[SelectorName]
+			autoNow := selected["自动选择"]
+			globalNow := selected["GLOBAL"]
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"proxies": []any{
+					map[string]any{"name": SelectorName, "type": "Selector", "now": selNow, "all": []string{"自动选择", "JP-01", "HK-01"}},
+					map[string]any{"name": "自动选择", "type": "URLTest", "now": autoNow, "all": []string{"JP-01", "HK-01"}},
+					map[string]any{"name": "GLOBAL", "type": "Selector", "now": globalNow, "all": []string{SelectorName}},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/proxies":
+			mu.Lock()
+			selNow := selected[SelectorName]
+			autoNow := selected["自动选择"]
+			globalNow := selected["GLOBAL"]
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Groups": map[string]any{
+					SelectorName: map[string]any{"type": "Selector", "now": selNow, "all": []string{"自动选择", "JP-01", "HK-01"}},
+					"自动选择":       map[string]any{"type": "URLTest", "now": autoNow, "all": []string{"JP-01", "HK-01"}},
+					"GLOBAL":     map[string]any{"type": "Selector", "now": globalNow, "all": []string{SelectorName}},
+				},
+				"Delays": map[string]int{"JP-01": 40, "HK-01": 50},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/configs":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPatch && r.URL.Path == "/configs":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/proxies/"):
+			group := strings.TrimPrefix(r.URL.Path, "/proxies/")
+			var body struct{ Name string }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			selected[group] = body.Name
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/proxies/"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/connections/summary":
+			_ = json.NewEncoder(w).Encode(map[string]any{"uploadTotal": 0, "downloadTotal": 0, "activeConnections": 0})
+		case r.Method == http.MethodPost && r.URL.Path == "/cache/dns/flush":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/connections":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/connections/desktop":
+			_ = json.NewEncoder(w).Encode(map[string]any{"totalCount": 0, "uploadTotal": 0, "downloadTotal": 0, "connections": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }

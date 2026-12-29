@@ -123,8 +123,8 @@ export function formatActionErrorDetail(message: string): string | undefined {
   if (httpStatus && Number(httpStatus) >= 500) {
     return `订阅服务返回 HTTP ${httpStatus}，服务端暂时异常，请稍后重试`;
   }
-  if (trimmed.includes('已被占用') || /EADDRINUSE/i.test(trimmed)) {
-    return '本地监听端口与其他程序冲突，可在「设置 → 网络与高级」改用自动端口或更换端口号';
+  if (/端口.*已被占用|EADDRINUSE/i.test(trimmed)) {
+    return '本地监听端口与其他程序冲突，可在「设置 → 高级 → 监听端口」改用自动端口或更换端口号';
   }
   if (/(?:x509|certificate|tls handshake|tls:)/i.test(trimmed)) {
     return 'HTTPS 证书校验失败，请检查系统时间是否准确，或确认网络未被中间人拦截';
@@ -214,7 +214,6 @@ export function formatActionErrorMessage(message: string): string {
   if (message.includes('operation request id already active')) return '请求太频繁';
   if (message.includes('update relaunch window did not become ready')) return '新版本窗口未就绪';
   if (message.includes('update installer launch pending')) return '正在安装更新';
-  if (message.includes('当前用户用量尚未同步')) return '当前用户用量尚未同步，请稍后重试';
   if (message.includes('代理已停止，请重新启动后再选点')) return '代理已停止，请重新启动后再选点';
   if (/(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)/i.test(message)) return '连接中断';
   if (/(?:ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED)/i.test(message)) return '无法连接网络';
@@ -269,20 +268,10 @@ export function formatUpdateUserMessage(update: {
     if (/context canceled/i.test(message)) return '更新已取消';
     if (isUpdateNetworkFailure(message)) return '下载失败，请检查网络后重试';
     if (isNativeChineseUpdateCopy(message)) return message;
-    return formatLegacyUpdateFailure(message);
+    return message.includes('404') ? '未找到更新文件，请稍后重试' : '更新失败，请稍后重试';
   }
   if (update.status === 'downloaded' && message) return '安装未开始，请重试';
   return '';
-}
-
-export function formatLegacyUpdateFailure(message: string | undefined): string {
-  if (!message) return '失败：原因未知';
-  const channelFile = message.match(/(latest(?:-in|-no)?\.yml)/)?.[1];
-  if (message.includes('Cannot find') && channelFile) return `失败：GitHub Release 缺少 ${channelFile}`;
-  if (message.includes('404')) return '失败：GitHub Release 未发布或资源不存在';
-  if (isUpdateNetworkFailure(message)) return '失败：无法连接 GitHub';
-  if (message.includes('net::ERR_INTERNET_DISCONNECTED')) return '失败：网络未连接';
-  return '失败：请稍后重试';
 }
 
 function isUpdatePermissionFailure(message: string, failureKind?: string): boolean {

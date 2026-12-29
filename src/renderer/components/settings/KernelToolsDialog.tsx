@@ -31,9 +31,9 @@ const eventTime = new Intl.DateTimeFormat('zh-CN', {
 });
 const sourceLabels: Record<RuleMatchResult['source'], string> = {
   user: '自定义规则',
-  ruleset: '智能规则集',
+  ruleset: '智能规则',
   builtin: '内置规则',
-  subscription: '订阅规则',
+  subscription: '机场规则',
   mode: '代理模式'
 };
 

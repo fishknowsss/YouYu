@@ -24,3 +24,29 @@ static NSString *YYRequirement(NSString *identifier, NSString *hash) {
     return nil;
   return [NSString stringWithFormat:@"identifier \"%@\" and cdhash H\"%@\"", identifier, hash];
 }
+
+static NSString *YYHostIdentity(SecCodeRef code) {
+  CFDictionaryRef details = NULL;
+  if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &details) != errSecSuccess || !details)
+    return nil;
+  NSDictionary *info = CFBridgingRelease(details);
+  NSData *unique = info[(__bridge NSString *)kSecCodeInfoUnique];
+  if (unique.length != 20 || ![info[(__bridge NSString *)kSecCodeInfoIdentifier] isEqual:YYHost]) return nil;
+  NSMutableString *hash = [NSMutableString string];
+  const uint8_t *bytes = unique.bytes;
+  for (NSUInteger i = 0; i < unique.length; i++) [hash appendFormat:@"%02x", bytes[i]];
+  return hash;
+}
+
+// After a rollback the authenticated updater may be the first of two entries.
+static inline NSString *YYUpdatedHosts(pid_t peer, NSArray<NSString *> *hosts, NSString *hash) {
+  if (peer <= 0 || ![hash isKindOfClass:NSString.class] || !YYRequirement(YYHost, hash)) return nil;
+  NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(peer)};
+  SecCodeRef code = NULL;
+  if (SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, kSecCSDefaultFlags, &code)
+      != errSecSuccess) return nil;
+  NSString *current = YYHostIdentity(code);
+  CFRelease(code);
+  if (!current || ![hosts containsObject:current]) return nil;
+  return [NSString stringWithFormat:@"%@\n%@\n", current, hash];
+}

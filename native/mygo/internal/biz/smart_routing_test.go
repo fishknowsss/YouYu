@@ -3,7 +3,6 @@ package biz
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -323,68 +322,6 @@ func TestAdvancedNetworkOptionsAndExtendedUserRulesAndRuleMatcher(t *testing.T) 
 	}
 }
 
-func TestLocalSubscriptionSSRFBoundaryAndLocalYAMLImport(t *testing.T) {
-	// Default public validation still rejects LAN/HTTP URLs.
-	for _, blocked := range []string{"http://127.0.0.1:3001/sub", "http://192.168.1.5:25500/sub", "http://sub.example.com/sub"} {
-		if err := validateSubscriptionAddress(blocked, false); err == nil {
-			t.Fatalf("strict public validation unexpectedly accepted %q", blocked)
-		}
-		if err := validateLocalSubscriptionAddress(blocked); err != nil {
-			t.Fatalf("explicit local validation unexpectedly rejected %q: %v", blocked, err)
-		}
-	}
-	// Local validation still blocks dangerous schemes, userinfo, and HTTPS downgrade redirects.
-	for _, bad := range []string{"file:///etc/passwd", "gopher://127.0.0.1/1", "http://user:pass@127.0.0.1/sub", "http://127.0.0.1/sub\r\n"} {
-		if err := validateLocalSubscriptionAddress(bad); err == nil {
-			t.Fatalf("local validation accepted unsafe URL %q", bad)
-		}
-	}
-	downgradeReq, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1/next", nil)
-	origHTTPS, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1/start", nil)
-	if err := localSubscriptionRedirect(downgradeReq, []*http.Request{origHTTPS}); err == nil {
-		t.Fatal("localSubscriptionRedirect allowed HTTPS -> HTTP downgrade")
-	}
-
-	// Service saves explicit allowLocal URL and local YAML profile cleanly.
-	localSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "proxies:\n  - { name: \"日本 01\", type: direct }\n")
-	}))
-	defer localSrv.Close()
-
-	svc, err := NewService(Options{
-		Platform:     testPlatform(),
-		ResourcesDir: t.TempDir(),
-		DataDir:      t.TempDir(),
-		AppVersion:   "2.4.0",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-
-	// Save explicit allowLocal HTTP subscription profile.
-	snap := callSnapshot(t, svc, "saveSubscriptionProfile", `[{"name":"本机 Sub-Store","kind":"url","url":"`+localSrv.URL+`/sub","allowLocal":true,"activate":true}]`)
-	if len(snap.Subscriptions) != 1 || !snap.Subscriptions[0].AllowLocal {
-		t.Fatalf("allowLocal subscription profile not saved: %+v", snap.Subscriptions)
-	}
-
-	// Import local YAML file profile.
-	yamlBody := "proxies:\n  - { name: \"香港 01\", type: direct }\n  - { name: \"日本 01\", type: direct }\n"
-	payload, _ := json.Marshal([]any{map[string]any{
-		"name":        "本地配置",
-		"kind":        "yaml",
-		"yamlContent": yamlBody,
-		"activate":    true,
-	}})
-	snap = callSnapshot(t, svc, "saveSubscriptionProfile", string(payload))
-	if len(snap.Subscriptions) != 2 || snap.Subscriptions[1].Kind != "yaml" || snap.Subscriptions[1].NodeCount != 2 {
-		t.Fatalf("local YAML subscription profile not saved: %+v", snap.Subscriptions)
-	}
-	if snap.ActiveSubscriptionID != snap.Subscriptions[1].ID {
-		t.Fatalf("local YAML profile was not activated: active=%q want=%q", snap.ActiveSubscriptionID, snap.Subscriptions[1].ID)
-	}
-}
-
 func TestGeneratedRoutingReferences(t *testing.T) {
 	const nodes = `proxies: [{name: " 日本 01 ", type: direct}, {name: "日本 01", type: direct}]`
 	const providers = `proxy-providers:
@@ -482,5 +419,249 @@ rules: ["MATCH,主线路"]`, true, true},
 				t.Fatalf("no managed fallback preserves original identities for %+v", ai)
 			})
 		}
+	}
+}
+
+func TestRulesetOrderingAntiExit78AndDNS(t *testing.T) {
+	// 1. Ruleset ordering: custom -> LAN/RFC1918 -> msDirect -> policy groups -> fallback & MATCH.
+	cfgText, err := BuildMihomoConfig(MihomoConfigInput{
+		SubscriptionURL: "https://sub.example.com/main",
+		Secret:          "0123456789abcdef0123456789abcdef",
+		Mode:            "rule",
+		RuleProfile:     "ruleset",
+		AdBlockEnabled:  true,
+		DNSEnhanced:     true,
+		UserRules: []UserRule{
+			{Type: "DOMAIN-SUFFIX", Value: "openai.com", Action: "DIRECT"},
+			{Type: "DOMAIN", Value: "internal-override.example.com", Action: "PROXY"},
+		},
+		SubscriptionConfigText: `
+proxies:
+  - { name: "AI", type: direct }
+  - { name: "香港 电信联通中转 01", type: direct }
+  - { name: "US Preset 01", type: direct }
+  - { name: "剩余流量：100GB", type: direct }
+  - { name: "联通电信中转", type: direct }
+proxy-groups:
+  - { name: 广告拦截, type: select, proxies: [REJECT, DIRECT] }
+  - { name: 全球直连, type: select, proxies: [DIRECT, 主力出口] }
+  - { name: 链式中转, type: relay, proxies: ["香港 电信联通中转 01"] }
+  - { name: 公告组, type: select, proxies: ["剩余流量：100GB"] }
+  - { name: 官网直连, type: select, proxies: [DIRECT] }
+  - { name: ai, type: select, proxies: ["香港 电信联通中转 01"] }
+  - { name: 主力出口, type: select, proxies: ["AI", "香港 电信联通中转 01", "US Preset 01", "官网直连"] }
+rules:
+  - MATCH,主力出口
+`,
+		Ports: RuntimePorts{MixedPort: 17890, ControllerPort: 19090, DNSPort: 11053},
+	})
+	if err != nil {
+		t.Fatalf("BuildMihomoConfig failed: %v", err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(cfgText), &parsed); err != nil {
+		t.Fatal(err)
+	}
+
+	rules := stringSliceField(parsed["rules"])
+	idx := func(target string) int { return slices.Index(rules, target) }
+	iCustomDirect := idx("DOMAIN-SUFFIX,openai.com,DIRECT")
+	iLocal := idx("DOMAIN-SUFFIX,localhost,DIRECT")
+	iRFC1918 := idx("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
+	iMSDirect := idx("DOMAIN-SUFFIX,apps.microsoft.com,DIRECT")
+	iAppleDirect := idx("DOMAIN-SUFFIX,captive.apple.com,DIRECT")
+	iAdBlock := idx("RULE-SET,Advertising,REJECT")
+	iOpenAIRuleSet := idx("RULE-SET,OpenAI,AI")
+	iRelease := idx("DOMAIN,release-assets.githubusercontent.com," + releaseGroup)
+	iGitHubRuleSet := idx("RULE-SET,GitHub,主力出口")
+	iFallbackGitHub := idx("DOMAIN-SUFFIX,github.com,主力出口")
+	iChina := idx("RULE-SET,China,DIRECT")
+	iChinaIP := idx("RULE-SET,China-IP,DIRECT,no-resolve")
+	iProxy := idx("RULE-SET,Proxy,主力出口")
+	iMatch := idx("MATCH,主力出口")
+
+	if iCustomDirect < 0 || iLocal < 0 || iRFC1918 < 0 || iMSDirect < 0 || iAppleDirect < 0 || iAdBlock < 0 || iOpenAIRuleSet < 0 || iRelease < 0 || iGitHubRuleSet < 0 || iFallbackGitHub < 0 || iChina < 0 || iChinaIP < 0 || iProxy < 0 || iMatch < 0 {
+		t.Fatalf("missing expected rules: custom=%d local=%d rfc1918=%d ms=%d apple=%d ad=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d chinaIP=%d proxy=%d match=%d",
+			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackGitHub, iChina, iChinaIP, iProxy, iMatch)
+	}
+	if !(iCustomDirect < iLocal && iLocal < iRFC1918 && iRFC1918 < iMSDirect && iMSDirect < iAppleDirect && iAppleDirect < iAdBlock && iAdBlock < iOpenAIRuleSet && iOpenAIRuleSet < iRelease && iRelease < iGitHubRuleSet && iGitHubRuleSet < iFallbackGitHub && iFallbackGitHub < iChina && iChina < iChinaIP && iChinaIP < iProxy && iProxy < iMatch) {
+		t.Fatalf("unexpected ruleset precedence order: custom=%d local=%d rfc1918=%d ms=%d apple=%d ad=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d chinaIP=%d proxy=%d match=%d",
+			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackGitHub, iChina, iChinaIP, iProxy, iMatch)
+	}
+
+	// Verify proxies: notice node & pure carrier placeholder dropped, real carrier+transit & word-boundary nodes kept, colliding "AI" disambiguated.
+	proxyNames := map[string]bool{}
+	for _, item := range parsed["proxies"].([]any) {
+		proxyNames[item.(map[string]any)["name"].(string)] = true
+	}
+	if !proxyNames["AI (节点)"] || proxyNames["AI"] {
+		t.Fatalf("inline proxy colliding with AI policy group not disambiguated: %v", proxyNames)
+	}
+	if !proxyNames["香港 电信联通中转 01"] || !proxyNames["US Preset 01"] {
+		t.Fatalf("valid nodes falsely filtered: %v", proxyNames)
+	}
+	if proxyNames["剩余流量：100GB"] || proxyNames["联通电信中转"] {
+		t.Fatalf("notice nodes survived filtering: %v", proxyNames)
+	}
+
+	// Verify groups: exact case keeps both "ai" and "AI"; empty notice group gets DIRECT fallback; sub-group ref "官网直连" kept.
+	groupMap := map[string]map[string]any{}
+	for _, g := range parsed["proxy-groups"].([]any) {
+		m := g.(map[string]any)
+		groupMap[m["name"].(string)] = m
+	}
+	if groupMap["ai"] == nil || groupMap["AI"] == nil {
+		t.Fatalf("policy groups lost distinct names: has ai=%v has AI=%v", groupMap["ai"] != nil, groupMap["AI"] != nil)
+	}
+	if noticeProxies := stringSliceField(groupMap["公告组"]["proxies"]); !slices.Equal(noticeProxies, []string{"DIRECT"}) {
+		t.Fatalf("emptied notice group missing DIRECT fallback: %v", noticeProxies)
+	}
+	mainProxies := stringSliceField(groupMap["主力出口"]["proxies"])
+	if !slices.Contains(mainProxies, "官网直连") || !slices.Contains(mainProxies, "AI (节点)") {
+		t.Fatalf("main group lost sub-group ref or renamed proxy: %v", mainProxies)
+	}
+
+	// Verify DNS fake-ip-filter uses +. prefix for steamAccelDomains.
+	dns := parsed["dns"].(map[string]any)
+	fakeFilter := stringSliceField(dns["fake-ip-filter"])
+	if !slices.Contains(fakeFilter, "+.steampowered.com") || !slices.Contains(fakeFilter, "+.api.steampowered.com") || slices.Contains(fakeFilter, "*.steampowered.com") {
+		t.Fatalf("steamAccelDomains fake-ip-filter does not use +. prefix: %v", fakeFilter)
+	}
+
+	// 2. Full subscription mode preserves relative order of non-MATCH rules.
+	fullRules := buildSubscriptionRules("Proxy", nil, []any{
+		"DOMAIN,api.example.com,Proxy",
+		"DOMAIN-SUFFIX,example.com,DIRECT",
+		"DOMAIN,ads.example.com,REJECT",
+		"MATCH,Proxy",
+	}, nil)
+	iAPI := slices.Index(fullRules, "DOMAIN,api.example.com,Proxy")
+	iDomain := slices.Index(fullRules, "DOMAIN-SUFFIX,example.com,DIRECT")
+	iAds := slices.Index(fullRules, "DOMAIN,ads.example.com,REJECT")
+	iFullMatch := slices.Index(fullRules, "MATCH,Proxy")
+	if !(iAPI >= 0 && iAPI < iDomain && iDomain < iAds && iAds < iFullMatch) {
+		t.Fatalf("buildSubscriptionRules scrambled relative order: api=%d domain=%d ads=%d match=%d", iAPI, iDomain, iAds, iFullMatch)
+	}
+
+	// 3. Hardcoded airport/personal node names removed.
+	if IsBlockedSelectableNodeName("丛雨云 01") {
+		t.Fatal("hardcoded airport name still blocked")
+	}
+	if IsBlockedSelectableNodeName("JP Unofficial 02") || IsBlockedSelectableNodeName("Automobile 01") {
+		t.Fatal("word-boundary false positive in IsBlockedSelectableNodeName")
+	}
+}
+
+func TestInlineDialerReferences(t *testing.T) {
+	const nodes = `proxies:
+  - {name: JP, type: socks5, server: 127.0.0.1, port: 1, dialer-proxy: AI}
+  - {name: AI, type: socks5, server: 127.0.0.1, port: 2, dialer-proxy: 订阅入口}
+  - {name: 订阅入口, type: socks5, server: 127.0.0.1, port: 3, dialer-proxy: 官网}
+  - {name: 官网, type: direct}
+  - {name: 订阅到期, type: direct}
+`
+	for _, groups := range []string{"", "proxy-groups: [{name: 主线路, type: select, proxies: [JP, AI, 官网]}]"} {
+		body, err := BuildMihomoConfig(MihomoConfigInput{RuleProfile: "ruleset", SubscriptionConfigText: nodes + groups})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg map[string]any
+		if err := yaml.Unmarshal([]byte(body), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		via := map[string]string{}
+		for _, p := range cfg["proxies"].([]any) {
+			m := p.(map[string]any)
+			via[stringField(m["name"])] = stringField(m["dialer-proxy"])
+		}
+		first := via["JP"]
+		second := via[first]
+		last := via[second]
+		if end, ok := via[last]; !ok || end != "" || len(via) != 4 || first != "AI (节点)" || !IsBlockedSelectableNodeName(second) || !IsBlockedSelectableNodeName(last) {
+			t.Errorf("lost or redirected a dialer in %q: %v", groups, via)
+		}
+		for _, g := range cfg["proxy-groups"].([]any) {
+			group := g.(map[string]any)
+			for _, member := range stringSliceField(group["proxies"]) {
+				if member == second || member == last {
+					t.Errorf("dialer became selectable in %v", group)
+				}
+			}
+		}
+	}
+	if _, err := BuildMihomoConfig(MihomoConfigInput{SubscriptionConfigText: nodes + "  - {name: AI, type: direct}"}); err == nil {
+		t.Fatal("ambiguous dialer silently chose a node")
+	}
+}
+
+func TestRuleProvidersUseDisambiguatedTargetAndSubRulesSanitized(t *testing.T) {
+	// 1. In ruleset mode, if primary target collides with an injected built-in policy group,
+	//    rule-providers must reference the disambiguated target name.
+	yamlRuleset := `
+proxies:
+  - { name: "苹果服务", type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: p }
+rules:
+  - MATCH,苹果服务
+`
+	parsed := parseSubscription([]byte(yamlRuleset))
+	if parsed == nil {
+		t.Fatal("parseSubscription returned nil for yamlRuleset")
+	}
+	out := buildSubscriptionMap(MihomoConfigInput{
+		RuleProfile:     "ruleset",
+		SubscriptionURL: "https://sub.example.com/s",
+	}, parsed)
+	if out == nil {
+		t.Fatal("buildSubscriptionMap returned nil")
+	}
+	rps, _ := out["rule-providers"].(map[string]any)
+	china, _ := rps["China"].(map[string]any)
+	gotProxy, _ := china["proxy"].(string)
+	if gotProxy != "苹果服务 (节点)" {
+		t.Fatalf("rule-providers proxy used pre-disambiguation target %q, want %q", gotProxy, "苹果服务 (节点)")
+	}
+
+	// 2. In subscription mode, sub-rules referencing a stripped type:file rule-provider are cleaned.
+	yamlSub := `
+proxies:
+  - { name: "JP-01", type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: p }
+proxy-groups:
+  - { name: "节点选择", type: select, proxies: ["JP-01"] }
+rule-providers:
+  secret_file:
+    type: file
+    behavior: domain
+    path: /etc/passwd
+  ok_http:
+    type: http
+    behavior: domain
+    url: https://rules.example.com/list.yaml
+    path: ./list.yaml
+sub-rules:
+  nested:
+    - RULE-SET,secret_file,节点选择
+    - RULE-SET,ok_http,节点选择
+    - DOMAIN-SUFFIX,example.com,DIRECT
+rules:
+  - SUB-RULE,(NETWORK,TCP),nested
+  - MATCH,节点选择
+`
+	parsedSub := parseSubscription([]byte(yamlSub))
+	if parsedSub == nil {
+		t.Fatal("parseSubscription returned nil for yamlSub")
+	}
+	outSub := buildSubscriptionMap(MihomoConfigInput{
+		RuleProfile:     "subscription",
+		SubscriptionURL: "https://sub.example.com/s",
+	}, parsedSub)
+	subRules, _ := outSub["sub-rules"].(map[string]any)
+	nested, _ := subRules["nested"].([]any)
+	for _, item := range nested {
+		if s, _ := item.(string); strings.Contains(s, "secret_file") {
+			t.Fatalf("sub-rules retained dangling reference to stripped rule-provider: %v", nested)
+		}
+	}
+	if len(nested) != 2 {
+		t.Fatalf("expected 2 valid sub-rules retained, got %v", nested)
 	}
 }

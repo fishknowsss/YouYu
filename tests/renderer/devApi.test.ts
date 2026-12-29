@@ -2,6 +2,42 @@ import { describe, expect, it } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 
 describe('createDevYouYuApi', () => {
+  it('keeps domain shortcuts within registrable sites, including private suffixes', async () => {
+    const api = createDevYouYuApi();
+    expect(await api.getRuleDomain('www.example.co.jp')).toBe('example.co.jp');
+    expect(await api.getRuleDomain('cdn.a.example.co.uk')).toBe('example.co.uk');
+    expect(await api.getRuleDomain('docs.project.github.io')).toBe('project.github.io');
+    for (const host of ['co.jp', 'github.io', '1.1.1.1', 'bad host']) expect(await api.getRuleDomain(host)).toBe('');
+  });
+
+  it('requires the same subscription confirmation at the demo API boundary', async () => {
+    const api = createDevYouYuApi();
+    const input = { kind: 'url' as const, name: 'sample', url: 'http://127.0.0.1/sub' };
+    for (const url of [input.url, 'https://example.org/sub#x', 'https://example.org:0/sub']) {
+      await expect(api.saveSubscriptionProfile({ ...input, url })).rejects.toThrow();
+      await expect(api.saveSettings({ subscriptionUrl: url }, 'easy-start')).rejects.toThrow();
+    }
+    const result = await api.saveSubscriptionProfile({ ...input, allowLocal: true, activate: true });
+    expect(result.subscriptionUrl).toBe(input.url);
+  });
+
+  it('respects CIDR boundaries, host labels, and the selected rule source', async () => {
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const probe = (target: string) => api.testRuleMatch({ target });
+    await api.addUserRule({ type: 'IP-CIDR', value: '1.1.1.128/25', action: 'DIRECT' });
+    await api.addUserRule({ type: 'IP-CIDR', value: '2001:db8::/33', action: 'REJECT' });
+    expect(await probe('1.1.1.128:443')).toMatchObject({ source: 'user', policy: 'DIRECT' });
+    expect(await probe('[2001:db8:7fff::1]:443')).toMatchObject({ source: 'user', policy: 'REJECT' });
+    expect(await probe('https://[2001:db8::1]/')).toMatchObject({ source: 'user', policy: 'REJECT' });
+    for (const input of ['1.1.1.127', '2001:db8:8000::1', 'notopenai.com', 'notqq.com']) {
+      expect((await probe(input)).source).toBe('builtin');
+    }
+    expect((await probe('https://api.openai.com/path')).source).toBe('ruleset');
+    await api.saveSettings({ ruleProfile: 'subscription' }, 'advanced-save');
+    expect((await probe('api.openai.com')).source).not.toBe('ruleset');
+    expect((await probe('2001:db8::1')).source).toBe('user');
+  });
+
   it('previews the app flow in a browser without Electron preload', async () => {
     const api = createDevYouYuApi();
 

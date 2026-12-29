@@ -61,8 +61,8 @@ try {
   if (reuse) command('codesign', ['--verify', '--deep', '--strict', builtApp]);
   const runtime = stageRuntime(res);
   const built = join(builtApp, 'Contents/Resources');
-  if (reuse) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));
-  else buildPlatform(join(res, 'youyu-platform'), useCache);
+  if (reuse && !release) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));
+  else buildPlatform(join(res, 'youyu-platform'), useCache, release);
   // Identical signing policy on a developer Mac and a clean hosted runner.
   const identity = '-';
   const timestamp = '--timestamp=none';
@@ -159,6 +159,7 @@ try {
     ? hashPaths(
         {
           tool: spawnSync('clang', ['--version'], { encoding: 'utf8' }).stdout?.split('\n')[0] || '',
+          release,
           signedMihomoHash,
           mihomoCDHash,
           signedMihomoSize
@@ -174,6 +175,7 @@ try {
       '-fobjc-arc',
       '-O2',
       '-mmacosx-version-min=14',
+      ...(release ? ['-DYOUYU_RELEASE'] : []),
       '-DYY_MIHOMO_SHA256="' + signedMihomoHash + '"',
       '-DYY_MIHOMO_CDHASH="' + mihomoCDHash + '"',
       '-DYY_MIHOMO_SIZE=' + signedMihomoSize + 'ULL',

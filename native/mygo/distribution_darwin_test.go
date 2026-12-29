@@ -123,6 +123,12 @@ func TestMacDistribution(t *testing.T) {
 	if distribution {
 		helper := filepath.Join(app, "Contents/Library/LaunchServices", tunnelName)
 		run(helper, "--check-core")
+		platform := filepath.Join(app, "Contents/Resources/youyu-platform")
+		for bin, arg := range map[string]string{helper: "--check-config", platform: "verify-restore"} {
+			if cmd := exec.CommandContext(t.Context(), bin, arg); cmd.Run() == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+				t.Fatalf("release should reject %s", arg)
+			}
+		}
 		raw, e := os.ReadFile(helper)
 		if e != nil {
 			t.Fatal(e)

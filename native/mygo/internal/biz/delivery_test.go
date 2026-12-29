@@ -57,7 +57,7 @@ func localDelivery(t *testing.T) (*Service, *deliveryFixture) {
 		}
 	}))
 	t.Cleanup(f.server.Close)
-	s, _ := realCore(t, f.server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Mode, st.Strategy, st.SelectedNode = f.server.URL+"/good", "subscription", "global", "manual", "chosen"
 	if err := s.settings.save(st); err != nil {
@@ -211,5 +211,52 @@ func TestLiveTunnelStartupHandoff(t *testing.T) {
 	s.networkEvents(t.Context())(`{"uplink":"en9","route":"wired"}`)
 	if p.resolutions != before || p.claims.Load() != 0 {
 		t.Fatal("repeated handoff or modified system proxy")
+	}
+}
+
+func TestLiveDisableTunnelReloadFailure(t *testing.T) {
+	s, _ := localDelivery(t)
+	p := &handoffNetwork{privateNetwork: s.platform.(*privateNetwork), uplink: "en0"}
+	s.platform, s.mihomo.platform = p, p
+	var active, refuse atomic.Bool
+	s.opts.TunnelCall = func(_ context.Context, op string, _ TunnelTarget) error {
+		switch op {
+		case "stop":
+			active.Store(false)
+		case "start", "resume":
+			if refuse.Load() {
+				return fmt.Errorf("restore refused")
+			}
+			active.Store(true)
+		case "status":
+			if !active.Load() {
+				return fmt.Errorf("not running")
+			}
+		}
+		return nil
+	}
+	callSnapshot(t, s, "saveSettings", `[{"tunEnabled":true,"systemProxyEnabled":false}]`)
+	callSnapshot(t, s, "start", "[]")
+	ports := s.mihomo.Ports()
+	if err := os.Remove(s.mihomo.workDir() + "/config.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	disable := func() {
+		t.Helper()
+		if _, err := s.Dispatch(t.Context(), "saveSettings", []byte(`[{"tunEnabled":false}]`)); err == nil {
+			t.Fatal("accepted reload without rollback image")
+		}
+	}
+	disable()
+	if !s.isRunning() || !active.Load() || ports != s.mihomo.Ports() {
+		t.Fatal("rejected reload did not restore original tunnel")
+	}
+	if snap := callSnapshot(t, s, "getSnapshot", "[]"); !snap.Features.TUNEnabled || snap.CurrentNode != "chosen" {
+		t.Fatal("changed settings or node")
+	}
+	refuse.Store(true)
+	disable()
+	if s.isRunning() || active.Load() || s.mihomo.IsRunning() {
+		t.Fatal("unconfirmed tunnel left running")
 	}
 }

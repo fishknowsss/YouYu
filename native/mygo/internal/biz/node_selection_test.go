@@ -61,9 +61,11 @@ func TestLiveRepeatedNodeNames(t *testing.T) {
 	const sub = `proxies:
   - {name: HK, type: direct}
   - {name: HK, type: direct}
-  - {name: "HK (节点)", type: direct}
+  - {name: "HK (节点)", type: socks5, server: 127.0.0.1, port: 1, dialer-proxy: 官网}
+  - {name: 官网, type: direct}
 proxy-groups:
   - {name: 节点选择, type: select, proxies: [HK, HK, "HK (节点)"]}
+  - {name: 全部, type: select, include-all-proxies: true, exclude-filter: '^HK$'}
 rules: ["MATCH,节点选择"]`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/sub" {
@@ -73,7 +75,7 @@ rules: ["MATCH,节点选择"]`
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	s.mihomo.customDelayTargets = []string{server.URL + "/probe"}
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/sub", "subscription"
@@ -83,6 +85,10 @@ rules: ["MATCH,节点选择"]`
 	snap := callSnapshot(t, s, "start", "[]")
 	if len(snap.Nodes) != 3 {
 		t.Fatal("lost duplicate", snap.Nodes)
+	}
+	groups, err := s.mihomo.readGroups(t.Context())
+	if all := groups["全部"].All; err != nil || len(all) != 2 || !slices.Contains(all, "HK (节点)") || !slices.Contains(all, "HK (节点 2)") {
+		t.Fatal("unexpected selectable nodes", groups["全部"].All, err)
 	}
 	const alias = "HK (节点 2)"
 	selected := callSnapshot(t, s, "selectNode", `["HK (节点 2)"]`)
@@ -123,7 +129,7 @@ rules: ["MATCH,节点选择"]
 `, name, name, r.Host, name)
 	}))
 	t.Cleanup(server.Close)
-	svc, _ := realCore(t, server.URL)
+	svc, _ := realCore(t)
 	svc.mihomo.customDelayTargets = []string{server.URL + "/a", server.URL + "/b"}
 	m := svc.mihomo
 	meter := &countController{RoundTripper: m.httpClient.Transport}
@@ -276,7 +282,7 @@ rules: ["MATCH,节点选择"]
 `, r.Host)
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/list", "subscription"
 	st.Strategy, st.SelectedNode = "manual", "missing"
@@ -322,7 +328,7 @@ func TestLiveGlobalSelection(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	s, _ := realCore(t, server.URL)
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.Mode = server.URL+"/list", "subscription", "global"
 	st.Strategy, st.SelectedNode = "manual", "removed-node"

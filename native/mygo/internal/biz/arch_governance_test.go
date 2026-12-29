@@ -104,6 +104,7 @@ func TestPureLocalPreferencesDoNotBlockOnLifecycleLock(t *testing.T) {
 }
 
 func TestConcurrentPrefsAndLifecycleMutationsRaceAndPreserveUpdates(t *testing.T) {
+	persisted := make(chan struct{}, 1)
 	var login atomic.Bool
 	svc, err := NewService(Options{
 		Platform:       testPlatform(),
@@ -112,6 +113,14 @@ func TestConcurrentPrefsAndLifecycleMutationsRaceAndPreserveUpdates(t *testing.T
 		AppVersion:     "2.3.11",
 		GetOpenAtLogin: func() bool { return login.Load() },
 		SetOpenAtLogin: func(v bool) error { login.Store(v); return nil },
+		OnSettingsChanged: func(st AppSettings) {
+			if st.ThemePreference == "dark" && slices.Equal(st.FavoriteNodes, []string{"HK-01"}) {
+				select {
+				case persisted <- struct{}{}:
+				default:
+				}
+			}
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -162,17 +171,16 @@ func TestConcurrentPrefsAndLifecycleMutationsRaceAndPreserveUpdates(t *testing.T
 	prefWg.Go(func() {
 		_, themeErr = svc.Dispatch(context.Background(), "saveSettings", []byte(`[{"themePreference":"dark"}]`))
 	})
-	deadline := time.Now().Add(time.Second)
-	for {
-		cur, err := svc.CurrentSettings()
-		if err == nil && slices.Equal(cur.FavoriteNodes, []string{"HK-01"}) && cur.ThemePreference == "dark" {
-			break
-		}
-		if time.Now().After(deadline) {
-			close(releaseReload)
-			t.Fatalf("pure-local preferences did not persist while lifecycleMu was held: fav=%v theme=%q err=%v", cur.FavoriteNodes, cur.ThemePreference, err)
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-persisted:
+	case <-time.After(time.Second):
+		close(releaseReload)
+		t.Fatal("preferences did not commit while the controller was blocked")
+	}
+	current, err := svc.CurrentSettings()
+	if err != nil || !slices.Equal(current.FavoriteNodes, []string{"HK-01"}) || current.ThemePreference != "dark" {
+		close(releaseReload)
+		t.Fatal("preference notification preceded persistence", err)
 	}
 	close(releaseReload)
 
@@ -381,6 +389,10 @@ func TestAllocateRuntimePortsCustomMixedDistinct(t *testing.T) {
 
 func TestNoticeFilterNarrowedEnglishPatterns(t *testing.T) {
 	excludeRe := regexp.MustCompile(noticeExcludeFilter)
+	aiExclude := regexp.MustCompile(buildAIFallbackGroup(nil, []string{"external"})["exclude-filter"].(string))
+	if aiExclude.MatchString("JP Official BGP") || !aiExclude.MatchString("香港 01") {
+		t.Fatal("AI fallback misclassified real nodes")
+	}
 
 	allowed := []string{
 		"Singapore Official IPLC",
@@ -404,6 +416,7 @@ func TestNoticeFilterNarrowedEnglishPatterns(t *testing.T) {
 	}
 
 	blocked := []string{
+		"Telegram Channel",
 		"Official Website: example.com",
 		"Official Site - demo.org",
 		"Official URL: https://demo.org",
@@ -436,6 +449,9 @@ func TestNoticeFilterNarrowedEnglishPatterns(t *testing.T) {
 		}
 		if !excludeRe.MatchString(name) {
 			t.Errorf("noticeExcludeFilter failed to match notice %q", name)
+		}
+		if !aiExclude.MatchString(name) {
+			t.Errorf("AI fallback accepted notice %q", name)
 		}
 	}
 }

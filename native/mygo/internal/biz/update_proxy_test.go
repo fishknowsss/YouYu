@@ -15,7 +15,7 @@ import (
 
 func TestUpdateProxyBoundaries(t *testing.T) {
 	t.Parallel()
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	if s.CheckUpdateProxy() == nil {
 		t.Fatal("accepted stopped proxy")
 	}
@@ -139,7 +139,7 @@ rules: ["MATCH,REJECT"]
 `, host, port)
 	}))
 	t.Cleanup(sub.Close)
-	svc, _ := realCore(t, sub.URL)
+	svc, _ := realCore(t)
 	st := defaultSettings()
 	st.LocalSubscriptionURL = sub.URL + "/list"
 	st.RuleProfile, st.Strategy, st.SelectedNode = "subscription", "manual", "test"

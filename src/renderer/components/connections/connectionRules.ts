@@ -1,5 +1,8 @@
 import type { ActiveConnection, UserRuleAction, UserRuleInput, UserRuleType } from '../../../shared/ipc';
+import { isValidRuleDomain, normalizeIpCidr, validateUserRuleInput } from '../../../shared/ruleInput';
 import { isDirectConnection } from '../../utils/connection';
+
+export { validateUserRuleInput };
 
 export type ConnectionFilter = 'all' | 'proxy' | 'direct';
 export type ConnectionsSubTab = 'active' | 'rules';
@@ -30,55 +33,6 @@ export const filterOptions: ReadonlyArray<{ value: ConnectionFilter; label: stri
   { value: 'direct', label: '直连' }
 ];
 
-function isIpLiteral(value: string): boolean {
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return true;
-  return value.includes(':');
-}
-
-function isValidRuleDomain(host: string): boolean {
-  if (!host || host.length > 253 || host.startsWith('.') || host.endsWith('.') || isIpLiteral(host)) {
-    return false;
-  }
-  const labels = host.split('.');
-  for (const label of labels) {
-    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) return false;
-    if (!/^[a-z0-9_-]+$/.test(label)) return false;
-  }
-  return true;
-}
-
-function isValidIPv4(value: string): boolean {
-  const parts = value.split('.');
-  if (parts.length !== 4) return false;
-  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
-}
-
-function isValidIPv6(value: string): boolean {
-  if (!value.includes(':') || /[^0-9a-f:.]/i.test(value)) return false;
-  try {
-    new URL(`http://[${value}]/`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function normalizeIpCidr(value: string): string | null {
-  const slash = value.indexOf('/');
-  if (slash >= 0) {
-    const ip = value.slice(0, slash);
-    const maskText = value.slice(slash + 1);
-    if (!/^\d{1,3}$/.test(maskText)) return null;
-    const mask = Number(maskText);
-    if (isValidIPv4(ip) && mask >= 0 && mask <= 32) return `${ip}/${mask}`;
-    if (isValidIPv6(ip) && mask >= 0 && mask <= 128) return `${ip.toLowerCase()}/${mask}`;
-    return null;
-  }
-  if (isValidIPv4(value)) return `${value}/32`;
-  if (isValidIPv6(value)) return `${value.toLowerCase()}/128`;
-  return null;
-}
-
 export function formatUserRuleType(type: UserRuleType): string {
   switch (type) {
     case 'DOMAIN':
@@ -94,73 +48,6 @@ export function formatUserRuleType(type: UserRuleType): string {
     default:
       return '域名后缀';
   }
-}
-
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function validateUserRuleInput(
-  input: UserRuleInput
-): { ok: true; input: UserRuleInput } | { ok: false; error: string } {
-  const trimmed = input.value.trim();
-  if (!trimmed) {
-    if (input.type === 'PROCESS-NAME') return { ok: false, error: '请输入进程名' };
-    if (input.type === 'PROCESS-PATH') return { ok: false, error: '请输入进程路径' };
-    if (input.type === 'IP-CIDR') return { ok: false, error: '请输入 IP 或 CIDR 网段' };
-    if (input.type === 'DOMAIN-KEYWORD') return { ok: false, error: '请输入域名关键词' };
-    return { ok: false, error: '请输入域名' };
-  }
-  if (trimmed.length > 256 || hasControlChar(trimmed)) {
-    return { ok: false, error: '规则匹配内容无效' };
-  }
-  if (/[,;]/.test(trimmed)) {
-    return { ok: false, error: '规则匹配内容不能包含逗号或分号' };
-  }
-  if (input.type === 'PROCESS-NAME') {
-    if (/[/\\:]/.test(trimmed)) {
-      return { ok: false, error: '进程名不能包含路径分隔符' };
-    }
-    return { ok: true, input: { type: input.type, value: trimmed, action: input.action } };
-  }
-  if (input.type === 'PROCESS-PATH') {
-    if (!/[/\\]/.test(trimmed)) {
-      return { ok: false, error: '请输入包含路径分隔符的完整进程路径' };
-    }
-    return { ok: true, input: { type: input.type, value: trimmed, action: input.action } };
-  }
-  if (input.type === 'IP-CIDR') {
-    if (/\s/.test(trimmed)) {
-      return { ok: false, error: 'IP 网段不能包含空格' };
-    }
-    const normalized = normalizeIpCidr(trimmed);
-    if (!normalized) {
-      return { ok: false, error: '请输入有效的 IP 或 CIDR 网段' };
-    }
-    return { ok: true, input: { type: input.type, value: normalized, action: input.action } };
-  }
-  if (input.type === 'DOMAIN-KEYWORD') {
-    if (/\s/.test(trimmed)) {
-      return { ok: false, error: '域名关键词不能包含空格' };
-    }
-    return { ok: true, input: { type: input.type, value: trimmed.toLowerCase(), action: input.action } };
-  }
-  if (/\s/.test(trimmed)) {
-    return { ok: false, error: '域名不能包含空格' };
-  }
-  let normalized = trimmed.toLowerCase();
-  if (input.type === 'DOMAIN-SUFFIX') {
-    normalized = normalized.replace(/^\*\./, '').replace(/^\.+/, '');
-  }
-  normalized = normalized.replace(/\.+$/, '');
-  if (!isValidRuleDomain(normalized)) {
-    return { ok: false, error: isIpLiteral(normalized) ? '请输入有效的域名（不支持 IP 地址）' : '请输入有效的域名' };
-  }
-  return { ok: true, input: { type: input.type, value: normalized, action: input.action } };
 }
 
 export function deriveRuleInputForConnection(

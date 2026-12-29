@@ -59,7 +59,7 @@ func TestJournalRotationAndRedaction(t *testing.T) {
 	}
 }
 func TestDiagnosticSessionOwnership(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	defer s.Close()
 	ctx := context.Background()
 	if _, err := s.changeLogLevel(ctx, "debug"); err != nil {
@@ -114,7 +114,7 @@ func TestTransitionPreferences(t *testing.T) {
 	}
 }
 func TestConnectionDiagnosticExport(t *testing.T) {
-	s := cloudTestService(t, t.TempDir(), "")
+	s := isolatedService(t, t.TempDir())
 	defer s.Close()
 	line := `[mihomo] level=warning msg="[TCP] dial 东京 01 (match DomainSuffix/unit.example) 127.0.0.1:62101 --> files.unit.example:443 error: dial tcp 192.0.2.1:443 timeout token=test-credential"`
 	s.kernelLogs.Append(line)
@@ -150,7 +150,7 @@ func TestConnectionDiagnosticExport(t *testing.T) {
 
 func TestKernelIdentifiersStayOutOfJournalAndReports(t *testing.T) {
 	dir := t.TempDir()
-	s := cloudTestService(t, dir, "")
+	s := isolatedService(t, dir)
 	for _, line := range []string{
 		`[TCP] dial private-node 127.0.0.1:10123 --> private.unit.example:443 error: timeout`,
 		`[mihomo] level=debug msg="[DNS] resolve private.unit.example A from 127.0.0.1"`,
@@ -217,7 +217,7 @@ func (g *gatedLaunch) StartChildProcess(cmd *exec.Cmd) (func(), error) {
 	return g.PlatformAdapter.StartChildProcess(cmd)
 }
 func TestLogLeaseReleasedWhileStarting(t *testing.T) {
-	s, _ := realCore(t, "")
+	s, _ := realCore(t)
 	st := defaultSettings()
 	st.RuleProfile = "subscription"
 	if err := s.settings.save(st); err != nil {

@@ -3,6 +3,12 @@
     "file": "assets/youyu-icon-BcIhgbtb.png",
     "src": "../docs/assets/youyu-icon.png"
   },
+  "../node_modules/tldts/dist/es6/index.js": {
+    "file": "assets/domain-RKlNuiOQ.js",
+    "name": "domain",
+    "src": "../node_modules/tldts/dist/es6/index.js",
+    "isDynamicEntry": true
+  },
   "../src/renderer/assets/fonts/InterVariable.woff2": {
     "file": "assets/InterVariable-DiVDrmQJ.woff2",
     "src": "../src/renderer/assets/fonts/InterVariable.woff2"
@@ -49,7 +55,7 @@
     "name": "react"
   },
   "index.html": {
-    "file": "assets/demo-DvE6nX2z.js",
+    "file": "assets/demo-D6OScK_0.js",
     "name": "demo",
     "src": "index.html",
     "isEntry": true,
@@ -57,6 +63,9 @@
       "_react-CNc9mOjh.js",
       "_pet-sprite-CIvc6fQj.js",
       "_motion-wY1Qkopd.js"
+    ],
+    "dynamicImports": [
+      "../node_modules/tldts/dist/es6/index.js"
     ],
     "css": [
       "assets/demo-T1Nsy0ld.css"

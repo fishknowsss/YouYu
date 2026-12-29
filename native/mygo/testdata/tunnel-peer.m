@@ -124,6 +124,11 @@ int main(void) {
     NSString *real = [NSString stringWithUTF8String:raw];
     free((void *)raw);
     NSString *wrong = @"0000000000000000000000000000000000000000";
+    NSString *next = @"1111111111111111111111111111111111111111";
+    NSString *expected = [NSString stringWithFormat:@"%@\n%@\n", real, next];
+    if (![YYUpdatedHosts(getpid(), @[real, wrong], next) isEqual:expected] ||
+        ![YYUpdatedHosts(getpid(), @[wrong, real], next) isEqual:expected] ||
+        YYUpdatedHosts(getpid(), @[wrong], next) != nil) return 10;
     if (!probe(real, real, NO)) return 3;
     if (!probe(real, real, YES)) return 7;
     if (probe(real, wrong, NO) || probe(wrong, real, NO)) return 4;

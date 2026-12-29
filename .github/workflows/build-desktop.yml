@@ -82,7 +82,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
-          go-version: '1.27.5'
+          go-version-file: native/mygo/go.mod
           cache: false
       - name: Install dependencies
         shell: bash

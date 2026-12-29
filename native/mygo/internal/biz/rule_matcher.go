@@ -263,7 +263,7 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		query := ruleQuery{host: host, addr: addr, process: procName, path: procPath}
 		subscriptionStart := 0
 		if st.RuleProfile == "subscription" {
-			subscriptionStart = len(buildManagedRules(SelectorName, nil, st.UserRules...)) - 1
+			subscriptionStart = len(buildSubscriptionRules(SelectorName, st.UserRules, nil, nil)) - 1
 		}
 		// Category matches are used by the intersection and the following
 		// service rules. Decode each local provider only once per query.

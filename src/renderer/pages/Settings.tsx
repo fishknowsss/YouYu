@@ -37,7 +37,6 @@ export type SettingsProps = {
   onRestoreSubscription?: (id: string) => void;
   onSelectSubscriptionProfile?: (id: string) => void;
   onDeleteSubscriptionProfile?: (id: string) => void;
-  onRemoveUserRule?: (id: string) => void | Promise<boolean>;
 };
 
 const tabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
@@ -71,8 +70,7 @@ function SettingsView({
   onSaveSubscriptionProfile,
   onRestoreSubscription,
   onSelectSubscriptionProfile,
-  onDeleteSubscriptionProfile,
-  onRemoveUserRule: _onRemoveUserRule
+  onDeleteSubscriptionProfile
 }: SettingsProps) {
   const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTabKey>('general');
   const tabIdPrefix = useId();
@@ -206,7 +204,6 @@ function SettingsView({
             <AdvancedTab
               snapshot={snapshot}
               busy={busy && (!pending || pending.customMixedPort !== undefined)}
-              message={message}
               onSave={onSave}
             />
           )}
@@ -268,7 +265,6 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.onRestoreSubscription === next.onRestoreSubscription &&
     previous.onSelectSubscriptionProfile === next.onSelectSubscriptionProfile &&
     previous.onDeleteSubscriptionProfile === next.onDeleteSubscriptionProfile &&
-    previous.onRemoveUserRule === next.onRemoveUserRule &&
     getSettingsRenderKey(previous.snapshot) === getSettingsRenderKey(next.snapshot)
   );
 }

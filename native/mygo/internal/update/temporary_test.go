@@ -1,10 +1,60 @@
 package update
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
+
+func TestResumeInRedirectedTemp(t *testing.T) {
+	root := t.TempDir()
+	cache := resumeTestDirectory(t)
+	real, alias := filepath.Join(root, "real"), filepath.Join(root, "alias")
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "mklink", "/J", "alias", "real")
+		cmd.Dir = root
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create temporary junction: %v %s", err, output)
+		}
+	} else if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(key, alias)
+	}
+	const body = "cached installer bytes"
+	key, r := signedTestRelease(t, bundle.Windows, "2.4.7", body)
+	c := New(key, r.Target).ForInstallation("2.4.6", "", cache)
+	defer c.Close()
+	c.http.Transport = rejectTransport{t}
+	p := resumeTestOpen(t, cache, r, 0)
+	resumeTestWrite(t, p, body[:5])
+	if err := p.close(true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := c.Download(ctx, Offer{r}, func(_, _ int64) { cancel() }); err != context.Canceled {
+		t.Fatal("cancel during resume", err)
+	}
+	p = resumeTestOpen(t, cache, r, 5)
+	resumeTestWrite(t, p, body[5:])
+	if err := p.close(true); err != nil {
+		t.Fatal(err)
+	}
+	requireDownload(t, c, r, body)
+	if files, err := os.ReadDir(real); err != nil || len(files) != 0 || hasPartial(cache, r) {
+		t.Fatal("linked TEMP staging not retired", files, err)
+	}
+}
 
 func TestDownloadRemovalPreservesUnownedFiles(t *testing.T) {
 	tmp := t.TempDir()

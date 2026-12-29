@@ -3,7 +3,12 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { formatConnectionTarget, isDirectConnection, resolveConnectionExit } from '../../src/renderer/utils/connection';
+import {
+  formatConnectionTarget,
+  isAIAutoAvoidanceConnection,
+  isDirectConnection,
+  resolveConnectionExit
+} from '../../src/renderer/utils/connection';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { quickScopes } from '../../src/renderer/components/connections/connectionRules';
 import {
@@ -53,6 +58,12 @@ describe('Connections helpers', () => {
       exit: '香港 01',
       fullChain: '节点选择 → 香港 01'
     });
+    const chains = ['香港 01', 'YouYu AI 自动避坑', 'YouYu AI'];
+    expect(isAIAutoAvoidanceConnection({ chains })).toBe(true);
+    expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'YouYu AI'] })).toBe(false);
+    for (const group of ['YouYu 地区分流', 'YouYu GitHub 下载', 'YouYu AI']) {
+      expect(resolveConnectionExit([group, '香港 01'])).toEqual(resolveConnectionExit(['香港 01', group]));
+    }
   });
 
   it('validates and normalizes manual custom rule inputs across all supported types', () => {
