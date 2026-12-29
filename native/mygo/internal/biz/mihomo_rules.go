@@ -237,21 +237,6 @@ func fetchRulesetMRSWithClient(ctx context.Context, client *http.Client, rawURL 
 	return body, nil
 }
 
-func fetchRulesetMRS(ctx context.Context, rawURL string, timeout time.Duration, proxyURL string) ([]byte, error) {
-	var proxyFunc func(*http.Request) (*url.URL, error)
-	if proxyURL != "" {
-		u, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, err
-		}
-		proxyFunc = http.ProxyURL(u)
-	}
-	transport := newRulesetHTTPTransport(proxyFunc)
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
-	return fetchRulesetMRSWithClient(ctx, client, rawURL, timeout, proxyFunc != nil, "")
-}
-
 func (m *MihomoProcess) readRuleFile(def ruleSetDef) ([]byte, error) {
 	path := filepath.Join(m.workDir(), "rulesets", def.Name+".mrs")
 	data, err := regularFile(path, ruleProviderSizeLimitBytes)

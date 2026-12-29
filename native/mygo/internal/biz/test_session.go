@@ -23,6 +23,7 @@ type sessionTests struct {
 	active                map[string]*trackedTest
 	sites                 map[string]ConnectivityResult
 	bandwidth             map[string]NodeBandwidthResult
+	manualNode            string
 }
 
 func (t *sessionTests) cancel(id string) {
@@ -46,9 +47,23 @@ func (t *sessionTests) snapshot() (testEpoch, routeEpoch uint64, batchID string)
 	return t.testEpoch, t.routeEpoch, batchID
 }
 
+// The active manual node can differ from the saved preference after a refresh.
+func (t *sessionTests) setManualNode(name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.manualNode != name {
+		t.manualNode = name
+		t.resetLocked(false)
+	}
+}
+
 func (t *sessionTests) reset(all bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.resetLocked(all)
+}
+
+func (t *sessionTests) resetLocked(all bool) {
 	for id, task := range t.active {
 		if all || task.kind == "sites" || task.kind == "bandwidth" && task.Target == "" {
 			task.cancel()
@@ -59,6 +74,7 @@ func (t *sessionTests) reset(all bool) {
 	t.routeEpoch++
 	if all {
 		t.testEpoch++
+		t.manualNode = ""
 		t.bandwidth = nil
 	} else {
 		delete(t.bandwidth, "")
@@ -137,7 +153,7 @@ func (t *sessionTests) save(ctx context.Context, req *OperationRequest, result a
 		}
 		if task.Target == "" {
 			t.bandwidth[""] = r
-		} else if current := t.bandwidth[""]; current.NodeName == r.NodeName || current.NodeName == "" && current.Error != "" {
+		} else if r.NodeName != "" && (t.bandwidth[""].NodeName == r.NodeName || t.manualNode == r.NodeName) {
 			delete(t.bandwidth, "")
 		}
 		if r.NodeName != "" && r.NodeName != "DIRECT" && (task.Target != "" || r.Error == "") {

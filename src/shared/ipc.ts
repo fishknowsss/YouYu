@@ -621,6 +621,7 @@ export type RuntimeEvent = {
 };
 
 export type BackupPreview = {
+  unchanged?: boolean;
   token?: string;
   createdAt?: string;
   profiles: number;

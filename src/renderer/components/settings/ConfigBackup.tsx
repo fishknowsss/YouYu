@@ -51,7 +51,8 @@ export function ConfigBackup({ busy, stopped, updating }: { busy: boolean; stopp
         const result = await api.previewBackup(password, mode === 'undo');
         if (id === request.current && !result.canceled) {
           setPassword('');
-          setPreview(result);
+          if (result.unchanged) setMessage('与当前配置相同，回退点未变');
+          else setPreview(result);
         }
       } else {
         const ok = await api.exportBackup(password);

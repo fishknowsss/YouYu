@@ -165,25 +165,52 @@ func (b portableSettings) settings() (AppSettings, error) {
 // Different installations both use "default" for the first URL. Never
 // attach a foreign source to this device's traffic, probes or local versions.
 func isolateImportedProfiles(previous AppSettings, next *AppSettings, sources map[string][]byte) {
+	type source struct {
+		kind, url, links, hash string
+		local                  bool
+	}
+	key := func(p SubscriptionProfile) source {
+		return source{p.Kind, p.URL, p.NodeLinks, p.ContentHash, p.AllowLocal}
+	}
 	saved := make(map[string]SubscriptionProfile, len(previous.Subscriptions))
-	reserved := make(map[string]bool, len(previous.Subscriptions)+len(next.Subscriptions))
 	for _, p := range previous.Subscriptions {
 		saved[p.ID] = p
-		reserved[p.ID] = true
 	}
+	// Match exact IDs first. Only pair remaining sources one to one.
+	reserved := make(map[string]bool, len(next.Subscriptions))
+	needed := make(map[source]int)
 	for _, p := range next.Subscriptions {
 		reserved[p.ID] = true
+		if key(saved[p.ID]) != key(p) {
+			needed[key(p)]++
+		}
+	}
+	available := make(map[source][]string)
+	for _, p := range previous.Subscriptions {
+		if !reserved[p.ID] {
+			available[key(p)] = append(available[key(p)], p.ID)
+		}
 	}
 	for i, p := range next.Subscriptions {
-		old, exists := saved[p.ID]
-		if !exists || sameBackupSource(old, p) {
+		k, id := key(p), p.ID
+		if ids := available[k]; key(saved[id]) != k && needed[k] == 1 && len(ids) == 1 {
+			id = ids[0]
+		}
+		if old, exists := saved[id]; exists {
+			if key(old) == k {
+				next.Subscriptions[i].Userinfo = old.Userinfo
+				next.Subscriptions[i].NodeCount = old.NodeCount
+				next.Subscriptions[i].UpdatedAt = old.UpdatedAt
+			} else {
+				for reserved[id] || saved[id].ID != "" {
+					id = "sub-" + randomHex(6)
+				}
+				reserved[id] = true
+			}
+		}
+		if id == p.ID {
 			continue
 		}
-		id := "sub-" + randomHex(6)
-		for reserved[id] {
-			id = "sub-" + randomHex(6)
-		}
-		reserved[id] = true
 		next.Subscriptions[i].ID = id
 		if next.ActiveSubscriptionID == p.ID {
 			next.ActiveSubscriptionID = id
@@ -197,21 +224,6 @@ func isolateImportedProfiles(previous AppSettings, next *AppSettings, sources ma
 			delete(sources, p.ID)
 		}
 	}
-}
-
-func sameBackupSource(a, b SubscriptionProfile) bool {
-	if a.Kind != b.Kind {
-		return false
-	}
-	switch a.Kind {
-	case "url":
-		return a.URL == b.URL && a.AllowLocal == b.AllowLocal && a.ContentHash == b.ContentHash
-	case "manual":
-		return a.NodeLinks == b.NodeLinks
-	case "yaml":
-		return a.ContentHash == b.ContentHash
-	}
-	return false
 }
 
 type backupPlan struct {
@@ -337,6 +349,10 @@ func (s *Service) PreviewBackup(ctx context.Context, password, path string) (Bac
 		return preview, ctx.Err()
 	}
 	isolateImportedProfiles(before, &next, data.Sources)
+	next.ControllerSecret, next.PetWindow = before.ControllerSecret, before.PetWindow
+	if settingsEqual(before, next) {
+		return BackupPreview{Unchanged: true}, nil
+	}
 	count := len(next.FavoriteNodes)
 	for _, p := range next.SubscriptionPreferences {
 		count += len(p.FavoriteNodes)
@@ -395,11 +411,6 @@ func (s *Service) restoreBackup(ctx context.Context, token string) (AppSnapshot,
 			}
 		}
 		next := plan.next
-		next.ControllerSecret = current.ControllerSecret
-		next.PetWindow = current.PetWindow
-		if settingsEqual(current, next) {
-			return next, nil
-		}
 		info, e := os.Lstat(s.backupPath())
 		if e != nil && !errors.Is(e, os.ErrNotExist) || e == nil && !info.Mode().IsRegular() {
 			return current, errors.New("无法保存恢复前的配置")
@@ -411,9 +422,7 @@ func (s *Service) restoreBackup(ctx context.Context, token string) (AppSnapshot,
 		pending = staged
 		return next, ctx.Err()
 	}, func(_, next AppSettings) {
-		if pending != "" {
-			s.recoverBackupPoint(next)
-		}
+		s.recoverBackupPoint(next)
 	})
 	if err != nil {
 		if pending != "" {

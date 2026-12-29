@@ -215,7 +215,10 @@ func (q ruleQuery) providerMatches(ctx context.Context, dir string, p offlineRul
 					return true, true
 				}
 			} else if strings.Contains(line, "*") {
-				if domainMatchesWildcard(q.host, line) {
+				labels, pattern := strings.Split(q.host, "."), strings.Split(line, ".")
+				if q.host != "" && slices.EqualFunc(labels, pattern, func(name, part string) bool {
+					return part == "*" || strings.EqualFold(name, part)
+				}) {
 					return true, true
 				}
 			} else if strings.EqualFold(q.host, line) {

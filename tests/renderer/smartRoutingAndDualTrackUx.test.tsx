@@ -296,6 +296,15 @@ describe('2A AI routing & dual-track UX refinements', () => {
     });
     expect(testRuleMatch).toHaveBeenCalledWith({ target: 'chatgpt.com' });
     expect(toolsDialog.textContent).toContain('AI → AI 自动避坑 → 美国 01');
+    await act(async () => {
+      const inputs = form.querySelectorAll('input');
+      for (const [i, value] of ['', 'Steam.exe'].entries()) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(inputs[i], value);
+        inputs[i].dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await act(async () => form.requestSubmit());
+    expect(testRuleMatch).toHaveBeenLastCalledWith({ target: '', process: 'Steam.exe' });
   });
 
   it('restores the active local draft only after confirmation and resets confirmation when the version changes', async () => {

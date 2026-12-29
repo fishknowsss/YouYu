@@ -691,10 +691,13 @@ export function createDevYouYuApi(
           .toLowerCase()
           .replace(/^https?:\/\//, '')
           .split(/[/:]/)[0] || input.target.trim();
+      const target = raw || input.processPath || input.process || '';
+      const process = input.process || input.processPath?.split(/[/\\]/).pop();
+      const inferred = !raw || undefined;
       const mainNode = snapshot.currentNode || '日本 01';
       if (snapshot.mode === 'direct') {
         return {
-          target: raw,
+          target,
           mode: snapshot.mode,
           ruleProfile: snapshot.ruleProfile,
           matched: true,
@@ -708,7 +711,7 @@ export function createDevYouYuApi(
       }
       if (snapshot.mode === 'global') {
         return {
-          target: raw,
+          target,
           mode: snapshot.mode,
           ruleProfile: snapshot.ruleProfile,
           matched: true,
@@ -726,12 +729,12 @@ export function createDevYouYuApi(
           (rule.type === 'DOMAIN-SUFFIX' &&
             (raw === rule.value.toLowerCase() || raw.endsWith('.' + rule.value.toLowerCase()))) ||
           (rule.type === 'DOMAIN-KEYWORD' && raw.includes(rule.value.toLowerCase())) ||
-          (rule.type === 'PROCESS-NAME' && input.process?.toLowerCase() === rule.value.toLowerCase()) ||
+          (rule.type === 'PROCESS-NAME' && process?.toLowerCase() === rule.value.toLowerCase()) ||
           (rule.type === 'PROCESS-PATH' && input.processPath?.toLowerCase() === rule.value.toLowerCase());
         if (hit) {
           const policy = rule.action === 'PROXY' ? '节点选择' : rule.action;
           return {
-            target: raw,
+            target,
             mode: snapshot.mode,
             ruleProfile: snapshot.ruleProfile,
             matched: true,
@@ -740,6 +743,7 @@ export function createDevYouYuApi(
             policy,
             resolvedNode: rule.action === 'PROXY' ? mainNode : rule.action,
             chain: rule.action === 'PROXY' ? ['节点选择', mainNode] : [rule.action],
+            inferred,
             source: 'user'
           };
         }
@@ -747,7 +751,7 @@ export function createDevYouYuApi(
       if (/(?:openai\.com|chatgpt\.com|claude\.ai|anthropic\.com|gemini\.google\.com)$/.test(raw)) {
         const ai = demoAI(mainNode);
         return {
-          target: raw,
+          target,
           mode: snapshot.mode,
           ruleProfile: snapshot.ruleProfile,
           matched: true,
@@ -767,7 +771,7 @@ export function createDevYouYuApi(
       }
       if (/(?:\.cn|baidu\.com|qq\.com|bilibili\.com|taobao\.com)$/.test(raw)) {
         return {
-          target: raw,
+          target,
           mode: snapshot.mode,
           ruleProfile: snapshot.ruleProfile,
           matched: true,
@@ -780,7 +784,7 @@ export function createDevYouYuApi(
         };
       }
       return {
-        target: raw,
+        target,
         mode: snapshot.mode,
         ruleProfile: snapshot.ruleProfile,
         matched: true,
@@ -788,6 +792,7 @@ export function createDevYouYuApi(
         policy: '节点选择',
         resolvedNode: mainNode,
         chain: ['节点选择', mainNode],
+        inferred,
         source: 'builtin'
       };
     },

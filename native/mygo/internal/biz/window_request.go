@@ -338,12 +338,13 @@ func validUserRuleInput(raw json.RawMessage) bool {
 }
 
 func validRuleMatchInput(raw json.RawMessage) bool {
-	var hasTarget bool
+	var hasTarget, nonempty bool
 	count := checkFields(raw, func(k string, v json.RawMessage) bool {
+		nonempty = nonempty || strings.TrimSpace(stringArg(v)) != ""
 		switch k {
 		case "target":
-			hasTarget = boundedText(v, 2048, true)
-			return hasTarget
+			hasTarget = true
+			return boundedText(v, 2048, false)
 		case "process":
 			return boundedText(v, 256, false)
 		case "processPath":
@@ -351,7 +352,7 @@ func validRuleMatchInput(raw json.RawMessage) bool {
 		}
 		return false
 	})
-	return count >= 1 && hasTarget
+	return count >= 1 && hasTarget && nonempty
 }
 
 func validJSONNonNegativeUint64(v json.RawMessage) bool {

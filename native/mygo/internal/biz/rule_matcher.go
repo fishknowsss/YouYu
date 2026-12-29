@@ -108,32 +108,16 @@ func domainMatchesSuffix(host, suffix string) bool {
 	return host == suffix || strings.HasSuffix(host, "."+suffix)
 }
 
+// DOMAIN-WILDCARD spans dots. Domain providers match one label per star.
 func domainMatchesWildcard(host, pattern string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
 	if host == "" || pattern == "" {
 		return false
 	}
-	var b strings.Builder
-	b.WriteByte('^')
-	for i := 0; i < len(pattern); i++ {
-		switch pattern[i] {
-		case '*':
-			b.WriteString(`[^.]*`)
-		case '+':
-			b.WriteString(`.+`)
-		case '?':
-			b.WriteString(`[^.]`)
-		default:
-			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
-		}
-	}
-	b.WriteByte('$')
-	re, err := regexp.Compile(b.String())
-	if err != nil {
-		return false
-	}
-	return re.MatchString(host)
+	expr := regexp.QuoteMeta(strings.ToLower(pattern))
+	expr = strings.ReplaceAll(expr, `\*`, ".*")
+	expr = strings.ReplaceAll(expr, `\?`, ".")
+	matched, _ := regexp.MatchString("^"+expr+"$", host)
+	return matched
 }
 
 func matchOfflineRuleSet(setName, host string, addr netip.Addr, isIP bool) bool {
@@ -273,6 +257,9 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 	if st.Mode == "global" {
 		result.Matched, result.RuleType, result.Source, result.Policy = true, "MODE", "mode", "GLOBAL"
 	} else {
+		if host == "" {
+			uncertain = "未提供目标地址，实际连接还可能命中域名或 IP 规则"
+		}
 		query := ruleQuery{host: host, addr: addr, process: procName, path: procPath}
 		subscriptionStart := 0
 		if st.RuleProfile == "subscription" {

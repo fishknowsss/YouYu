@@ -43,6 +43,52 @@ func TestSwitchExcludesIndependentAndUnchangedRoutes(t *testing.T) {
 	}
 }
 
+func TestCloseSwitchIDsUsesOnlyOriginalSessions(t *testing.T) {
+	ids := []string{"old-a", "old-b"}
+	for _, status := range []int{200, 204, 400, 404, 405, 500} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []string
+			ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, r.Method+" "+r.RequestURI)
+				if r.URL.Path == "/connections/group" {
+					var got []string
+					if json.NewDecoder(r.Body).Decode(&got) != nil || !slices.Equal(got, ids) {
+						t.Error("wrong switch inventory", got)
+					}
+					w.WriteHeader(status)
+					if status == http.StatusOK {
+						fmt.Fprint(w, `{"closed":2}`)
+					}
+				} else {
+					w.WriteHeader(http.StatusNoContent)
+				}
+				return true
+			})
+			s := cloudTestService(t, t.TempDir(), "")
+			attachMockRunningCore(t, s, ctrl, "https://sub.invalid")
+			err := s.mihomo.closeSwitchIDs(t.Context(), ids)
+			want := []string{"DELETE /connections/group?ids=1"}
+			if status == http.StatusInternalServerError {
+				if !errors.Is(err, controllerStatus(status)) {
+					t.Fatal("lost controller error", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else if status != http.StatusOK {
+				want = append(want, "DELETE /connections/old-a", "DELETE /connections/old-b")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(calls, want) {
+				t.Fatal(calls)
+			}
+		})
+	}
+}
+
 func TestLiveImmediateSwitchFreezesOldConnections(t *testing.T) {
 	t.Parallel()
 	wait := make(chan struct{})

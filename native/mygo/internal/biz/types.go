@@ -644,6 +644,7 @@ type RuntimeEvent struct {
 }
 
 type BackupPreview struct {
+	Unchanged bool   `json:"unchanged,omitempty"`
 	Token     string `json:"token,omitempty"`
 	CreatedAt string `json:"createdAt,omitempty"`
 	Profiles  int    `json:"profiles"`

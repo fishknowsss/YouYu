@@ -3,9 +3,7 @@ package biz
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -363,114 +361,6 @@ func (p *recordingProxyPlatform) EnableSystemProxy(context.Context, string, int)
 func (p *recordingProxyPlatform) RestoreSystemProxy(context.Context, string) error {
 	p.onEvent("proxy:restore")
 	return nil
-}
-
-func TestCloseGroupConnectionsPrefersSingleDeleteEndpointAndFallbacks(t *testing.T) {
-	t.Run("default single DELETE /connections/group", func(t *testing.T) {
-		var mu sync.Mutex
-		var groupReqs [][]string
-		var legacyDesktopReads, legacyDeleteByID int
-
-		ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
-			switch {
-			case r.Method == http.MethodDelete && r.URL.Path == "/connections/group":
-				mu.Lock()
-				groupReqs = append(groupReqs, slices.Clone(r.URL.Query()["group"]))
-				mu.Unlock()
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"closed":2}`))
-				return true
-			case r.Method == http.MethodGet && r.URL.Path == "/connections/desktop":
-				mu.Lock()
-				legacyDesktopReads++
-				mu.Unlock()
-				return false
-			case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/connections/"):
-				mu.Lock()
-				legacyDeleteByID++
-				mu.Unlock()
-				return false
-			}
-			return false
-		})
-		svc := cloudTestService(t, t.TempDir(), "")
-		attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
-
-		if err := svc.mihomo.CloseGroupConnections(context.Background(), SelectorName, "JP 01", "DIRECT", "JP 01"); err != nil {
-			t.Fatalf("CloseGroupConnections: %v", err)
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if len(groupReqs) != 1 || !slices.Equal(groupReqs[0], []string{SelectorName, "JP 01"}) {
-			t.Fatalf("groupReqs = %v, want single request with [%q, \"JP 01\"]", groupReqs, SelectorName)
-		}
-		if legacyDesktopReads != 0 || legacyDeleteByID != 0 {
-			t.Fatalf("unexpected legacy fallback calls: desktop=%d deleteByID=%d", legacyDesktopReads, legacyDeleteByID)
-		}
-	})
-
-	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNoContent} {
-		t.Run("fallback on status "+http.StatusText(status), func(t *testing.T) {
-			var mu sync.Mutex
-			var closedIDs []string
-			ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
-				switch {
-				case r.Method == http.MethodDelete && r.URL.Path == "/connections/group":
-					w.WriteHeader(status)
-					return true
-				case r.Method == http.MethodGet && r.URL.Path == "/connections/desktop":
-					_ = json.NewEncoder(w).Encode(ConnectionsSnapshot{
-						TotalCount: 2,
-						Connections: []ActiveConnection{
-							{ID: "c-proxy", Chains: []string{"JP 01", SelectorName}},
-							{ID: "c-direct", Chains: []string{"DIRECT", SelectorName}},
-						},
-					})
-					return true
-				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/connections/"):
-					id, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/connections/"))
-					mu.Lock()
-					closedIDs = append(closedIDs, id)
-					mu.Unlock()
-					w.WriteHeader(http.StatusNoContent)
-					return true
-				}
-				return false
-			})
-			svc := cloudTestService(t, t.TempDir(), "")
-			attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
-
-			if err := svc.mihomo.CloseGroupConnections(context.Background(), SelectorName); err != nil {
-				t.Fatalf("fallback CloseGroupConnections failed: %v", err)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if !slices.Equal(closedIDs, []string{"c-proxy"}) {
-				t.Fatalf("fallback closed %v, want [c-proxy]", closedIDs)
-			}
-		})
-	}
-
-	t.Run("propagates 500 without fallback", func(t *testing.T) {
-		var legacyCalls atomic.Int32
-		ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
-			if r.Method == http.MethodDelete && r.URL.Path == "/connections/group" {
-				w.WriteHeader(http.StatusInternalServerError)
-				return true
-			}
-			if r.URL.Path == "/connections/desktop" {
-				legacyCalls.Add(1)
-			}
-			return false
-		})
-		svc := cloudTestService(t, t.TempDir(), "")
-		attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
-
-		err := svc.mihomo.CloseGroupConnections(context.Background(), SelectorName)
-		if !errors.Is(err, controllerStatus(http.StatusInternalServerError)) || legacyCalls.Load() != 0 {
-			t.Fatalf("expected 500 error without fallback: err=%v legacy=%d", err, legacyCalls.Load())
-		}
-	})
 }
 
 func TestAllocateRuntimePortsCustomMixedDistinct(t *testing.T) {

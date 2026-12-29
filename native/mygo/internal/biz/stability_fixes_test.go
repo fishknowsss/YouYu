@@ -1213,7 +1213,10 @@ func TestFakeIPAndDNSPoisoningFallbackToProxyAndDowngradeShortCircuit(t *testing
 	m := &MihomoProcess{userDataDir: t.TempDir()}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := fetchRulesetMRS(ctx, ruleEdgeBaseURL+"/China.mrs", time.Second, "")
+	transport := newRulesetHTTPTransport(nil)
+	defer transport.CloseIdleConnections()
+	direct := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
+	_, err := fetchRulesetMRSWithClient(ctx, direct, ruleEdgeBaseURL+"/China.mrs", time.Second, false, "domain")
 	if !errors.Is(err, errResolvedNonPublicAddress) {
 		t.Fatalf("expected errResolvedNonPublicAddress on direct Fake-IP ruleset fetch, got %v", err)
 	}

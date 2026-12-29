@@ -154,6 +154,13 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			return AppSnapshot{}, errCatalogChanged
 		}
 		changed := !nodeListUnavailable && s.observeRouteLocked(order, currentNode, direct)
+		if !nodeListUnavailable && order == s.routeOrder {
+			manual := ""
+			if !direct && activeStrategy == "manual" {
+				manual = currentNode
+			}
+			s.tests.setManualNode(manual)
+		}
 		if !direct {
 			network = s.lastNetwork
 			network.Exits = exits

@@ -29,13 +29,15 @@ rule-providers:
   members:
     type: inline
     behavior: domain
-    payload: ["+.unit.org"]
+    payload: ["+.unit.org", "*.provider.unit"]
   ranges:
     type: http
     behavior: ipcidr
     format: mrs
     url: https://example.org/rules
 rules:
+  - DOMAIN-WILDCARD,*.glob.unit,REJECT
+  - DOMAIN-WILDCARD,+.literal.unit,REJECT
   - DOMAIN-SUFFIX,policy.unit,Dev
   - RULE-SET,members,REJECT
   - RULE-SET,ranges,REJECT,no-resolve
@@ -55,6 +57,11 @@ rules:
 	path := filepath.Join(s.mihomo.workDir(), cfg.Providers["ranges"].Path)
 	if err := writeFileAtomic(path, ipMRS); err != nil {
 		t.Fatal(err)
+	}
+	for host, want := range map[string]string{"a.b.glob.unit": "REJECT", "a.literal.unit": "DIRECT", "a.provider.unit": "REJECT", "a.b.provider.unit": "DIRECT"} {
+		if got := checkRule(t, s, host); got.Policy != want {
+			t.Errorf("%s: got %s, want %s", host, got.Policy, want)
+		}
 	}
 	if got := checkRule(t, s, "https://a.policy.unit/"); got.Source != "subscription" || got.Policy != "Dev" || !got.Inferred || !slices.Equal(got.Chain, []string{"Dev", "JP"}) {
 		t.Fatal(got)
@@ -112,5 +119,26 @@ func TestOfflineSmartMRSAdToggleAndAIFallback(t *testing.T) {
 	}
 	if got := checkRule(t, s, "api.example.org"); slices.Contains(got.Chain, aiFallbackGroupName) || got.ResolvedNode != "香港节点" {
 		t.Fatal("invented fallback", got)
+	}
+}
+
+func TestProcessOnlyRuleMatch(t *testing.T) {
+	s := cloudTestService(t, t.TempDir(), "")
+	callSnapshot(t, s, "addUserRule", `[{"type":"PROCESS-NAME","value":"Steam.exe","action":"DIRECT"}]`)
+	callSnapshot(t, s, "addUserRule", `[{"type":"DOMAIN-KEYWORD","value":"steam","action":"REJECT"}]`)
+	args, err := ParseWindowRequest("testRuleMatch", []byte(`[{"target":"","process":"Steam.exe"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Execute(t.Context(), "testRuleMatch", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.(RuleMatchResult)
+	if got.Target != "Steam.exe" || got.RuleType != "PROCESS-NAME" || got.Policy != "DIRECT" || !got.Inferred {
+		t.Fatal(got)
+	}
+	if got := checkRule(t, s, "store.steam.example"); got.Policy != "REJECT" || got.Inferred {
+		t.Fatal(got)
 	}
 }

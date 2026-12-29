@@ -351,7 +351,7 @@ func TestParseSubscriptionUserinfoAndPersistence(t *testing.T) {
 	}
 }
 
-func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
+func TestReadConnectionsAndSwitchPolicy(t *testing.T) {
 	var mu sync.Mutex
 	var closedIDs []string
 	var flushedDNS int
@@ -451,18 +451,6 @@ func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
 		t.Fatalf("IP fallback host mismatch: %+v", conns.Connections[3])
 	}
 
-	// CloseGroupConnections targets only non-DIRECT connections matching target group/node.
-	if err := svc.mihomo.CloseGroupConnections(context.Background(), SelectorName, "JP 01"); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	gotClosed := slices.Clone(closedIDs)
-	closedIDs = nil
-	mu.Unlock()
-	if !slices.Equal(gotClosed, []string{"conn-ai-ws"}) {
-		t.Fatalf("CloseGroupConnections closed %v, want only [conn-ai-ws]", gotClosed)
-	}
-
 	// closeConnection RPC closes single connection by ID and rejects invalid IDs.
 	okRaw, err := svc.Dispatch(context.Background(), "closeConnection", []byte(`["conn-other-group"]`))
 	if err != nil || string(okRaw) != "true" {
@@ -488,7 +476,7 @@ func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
 	// Re-enabling closeConnectionsOnNodeSwitch closes proxied connections on strategy switch.
 	callSnapshot(t, svc, "saveSettings", `[{"closeConnectionsOnNodeSwitch":true,"strategy":"auto"},"advanced-save"]`)
 	mu.Lock()
-	gotClosed = slices.Clone(closedIDs)
+	gotClosed := slices.Clone(closedIDs)
 	gotFlushed := flushedDNS
 	mu.Unlock()
 	if !slices.Equal(gotClosed, []string{"conn-ai-ws"}) || gotFlushed != 1 {

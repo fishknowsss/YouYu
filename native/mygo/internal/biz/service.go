@@ -829,12 +829,6 @@ func (s *Service) recordBackgroundLog(task string, err error) {
 	s.logs.Append(formatBackgroundNetworkError(task, err))
 }
 
-func (s *Service) clearLastError() {
-	s.stateMu.Lock()
-	s.lastError = ""
-	s.stateMu.Unlock()
-}
-
 func (s *Service) isRunning() bool {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()

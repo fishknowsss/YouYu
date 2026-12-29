@@ -77,6 +77,19 @@ func TestPortableBackup(t *testing.T) {
 	if _, err = other.restoreBackup(ctx, preview.Token); err == nil {
 		t.Fatal("replayed token")
 	}
+	same := filepath.Join(t.TempDir(), "same.youyu")
+	const otherPass = "different-test-password"
+	if err = other.ExportBackup(ctx, otherPass, same); err != nil {
+		t.Fatal(err)
+	}
+	other.saveAcceptedProfile("second", &subscriptionAcceptedMeta{
+		sourceKey: st.Subscriptions[1].URL, fetched: true, at: time.Now(), nodeCount: 2,
+		userinfo: &SubscriptionUserinfo{Total: new(int64(900))},
+	})
+	unchanged, err := other.PreviewBackup(ctx, otherPass, same)
+	if err != nil || !unchanged.Unchanged || unchanged.Token != "" {
+		t.Errorf("unchanged backup offered a restore with a new password: %v", err)
+	}
 	point, err := other.PreviewBackup(ctx, pass, "")
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +225,12 @@ func TestBackupRemapsForeignSourceIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.Subscriptions = append(next.Subscriptions, SubscriptionProfile{ID: "manual", Kind: "manual", Name: "new", NodeLinks: "socks5://127.0.0.1:8888#new"})
+	second := *p
+	second.ID, second.Name = "sub-2", "other route"
+	next.Subscriptions = append(next.Subscriptions, second)
+	if err := saveSubscriptionYAML(origin, second, raw); err != nil {
+		t.Fatal(err)
+	}
 	next.SubscriptionPreferences = map[string]SubscriptionPreference{"manual": {Strategy: "manual", SelectedNode: "new"}}
 	portable, err := makePortable(origin, next)
 	if err != nil {
@@ -252,10 +271,21 @@ func TestBackupRemapsForeignSourceIDs(t *testing.T) {
 	if id := after.Subscriptions[1].ID; id == "manual" || after.SubscriptionPreferences[id].SelectedNode != "new" {
 		t.Fatal("rekeying lost inactive preferences")
 	}
-	same := cloneSettings(after)
-	isolateImportedProfiles(after, &same, nil)
-	if !settingsEqual(after, same) {
-		t.Fatal("same-source reimport changed identity")
+	s.recordTraffic(7, 8, "from B", 500, time.Now())
+	callSnapshot(t, s, "toggleFavoriteNode", `["origin"]`)
+	again, err := s.PreviewBackup(t.Context(), pass, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reimport, err := s.restoreBackup(t.Context(), again.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reimport.Subscriptions[1].ID != after.Subscriptions[1].ID || reimport.Subscriptions[2].ID != second.ID {
+		t.Fatal("lost inactive identities on reimport")
+	}
+	if reimport.ActiveSubscriptionID != snap.ActiveSubscriptionID || reimport.SubscriptionTraffic.TotalUpload != 7 || reimport.Traffic.TotalUpload != 29 || len(reimport.FavoriteNodes) != 0 {
+		t.Fatalf("reimport of same backup changed usage: id %s -> %s, scoped %d, total %d", snap.ActiveSubscriptionID, reimport.ActiveSubscriptionID, reimport.SubscriptionTraffic.TotalUpload, reimport.Traffic.TotalUpload)
 	}
 }
 

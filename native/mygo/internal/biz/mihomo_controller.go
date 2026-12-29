@@ -20,10 +20,7 @@ type controllerStatus int
 
 func (s controllerStatus) Error() string { return fmt.Sprintf("mihomo api failed: %d", s) }
 
-var (
-	controllerBuffers        = sync.Pool{New: func() any { return new(bytes.Buffer) }}
-	errGroupCloseUnsupported = errors.New("controller does not support group connection close")
-)
+var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, body any, out any) error {
 	return m.controller(ctx, m.httpClient, method, path, body, out)
@@ -265,98 +262,6 @@ func isDirectOrBuiltInChain(chains []string) bool {
 		}
 	}
 	return false
-}
-
-func normalizeCloseTargets(targets []string) []string {
-	seen := make(map[string]bool, len(targets))
-	out := make([]string, 0, len(targets))
-	for _, t := range targets {
-		trimmed := strings.TrimSpace(t)
-		if trimmed == "" || strings.EqualFold(trimmed, "DIRECT") || seen[trimmed] {
-			continue
-		}
-		seen[trimmed] = true
-		out = append(out, trimmed)
-	}
-	return out
-}
-
-func (m *MihomoProcess) CloseGroupConnections(ctx context.Context, targets ...string) error {
-	if !m.IsRunning() {
-		return nil
-	}
-	cleanTargets := normalizeCloseTargets(targets)
-	if len(cleanTargets) == 0 {
-		return m.closeGroupConnectionsLegacy(ctx, nil)
-	}
-	var qs strings.Builder
-	for i, target := range cleanTargets {
-		if i > 0 {
-			qs.WriteByte('&')
-		}
-		qs.WriteString("group=")
-		qs.WriteString(url.QueryEscape(target))
-	}
-	var resp struct {
-		Closed *int `json:"closed"`
-	}
-	decode := func(data []byte, _ http.Header) error {
-		if len(bytes.TrimSpace(data)) == 0 {
-			return errGroupCloseUnsupported
-		}
-		if err := json.Unmarshal(data, &resp); err != nil {
-			return err
-		}
-		if resp.Closed == nil {
-			return errGroupCloseUnsupported
-		}
-		return nil
-	}
-	err := m.ctrlRequest(ctx, http.MethodDelete, "/connections/group?"+qs.String(), nil, decode)
-	if err == nil {
-		return nil
-	}
-	// Fall back to legacy per-ID deletion on unpatched cores (204 from /{id}
-	// or 404/405 from older test stubs).
-	if errors.Is(err, controllerStatus(http.StatusNotFound)) ||
-		errors.Is(err, controllerStatus(http.StatusMethodNotAllowed)) ||
-		errors.Is(err, errGroupCloseUnsupported) {
-		return m.closeGroupConnectionsLegacy(ctx, cleanTargets)
-	}
-	return err
-}
-
-func (m *MihomoProcess) closeGroupConnectionsLegacy(ctx context.Context, targets []string) error {
-	snap, err := m.ReadConnections(ctx)
-	if err != nil {
-		return err
-	}
-	targetSet := make(map[string]bool, len(targets))
-	for _, t := range targets {
-		targetSet[t] = true
-	}
-	var closeErr error
-	for _, conn := range snap.Connections {
-		if conn.ID == "" || isDirectOrBuiltInChain(conn.Chains) {
-			continue
-		}
-		matched := len(targetSet) == 0
-		if !matched {
-			for _, item := range conn.Chains {
-				if targetSet[item] {
-					matched = true
-					break
-				}
-			}
-		}
-		if !matched {
-			continue
-		}
-		if err := m.CloseConnection(ctx, conn.ID); err != nil && !errors.Is(err, controllerStatus(http.StatusNotFound)) {
-			closeErr = errors.Join(closeErr, err)
-		}
-	}
-	return closeErr
 }
 
 func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {

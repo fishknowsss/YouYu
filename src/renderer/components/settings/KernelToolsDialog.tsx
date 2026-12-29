@@ -226,7 +226,7 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
     const cleanedTarget = target.trim();
     const cleanedProcess = processInput.trim();
     if (!cleanedTarget && !cleanedProcess) {
-      setRuleError('请输入域名、URL 或 IP 地址');
+      setRuleError('请输入目标地址或进程');
       return;
     }
     const tester = window.youyu?.testRuleMatch;
@@ -239,7 +239,7 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
     try {
       const isPath = /[/\\]/.test(cleanedProcess);
       const res = await tester({
-        target: cleanedTarget || cleanedProcess,
+        target: cleanedTarget,
         ...(cleanedProcess && !isPath ? { process: cleanedProcess } : {}),
         ...(cleanedProcess && isPath ? { processPath: cleanedProcess } : {})
       });

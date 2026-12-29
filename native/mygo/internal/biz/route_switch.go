@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -85,7 +86,13 @@ func (change *routeSwitch) affectedIDs(after map[string]mihomoProxyItem) []strin
 func (m *MihomoProcess) closeSwitchIDs(ctx context.Context, ids []string) error {
 	if len(ids) > 1 {
 		var reply struct{ Closed *int }
-		err := m.ctrlRequest(ctx, http.MethodDelete, "/connections/group?ids=1", ids, &reply)
+		decode := func(data []byte, _ http.Header) error {
+			if len(data) == 0 {
+				return nil
+			}
+			return json.Unmarshal(data, &reply)
+		}
+		err := m.ctrlRequest(ctx, http.MethodDelete, "/connections/group?ids=1", ids, decode)
 		if err == nil && reply.Closed != nil {
 			return nil
 		}

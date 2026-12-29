@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -216,5 +217,60 @@ func TestBandwidthRouteAndRate(t *testing.T) {
 				t.Fatal("setup or buffered bytes affected rate", result)
 			}
 		}
+	}
+}
+
+func TestBandwidthSessionAfterTestingAnotherNode(t *testing.T) {
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "POST" {
+			return false
+		}
+		switch r.URL.Path {
+		case "/proxies/JP-01/bandwidth", "/proxies/HK-01/bandwidth":
+			fmt.Fprintf(w, `{"nodeName":%q,"bytes":5000000,"sampleBytes":4700000,"durationMs":800}`, strings.Split(r.URL.Path, "/")[2])
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return true
+	})
+	start := func(strategy string) *Service {
+		t.Helper()
+		s := cloudTestService(t, t.TempDir(), "")
+		callSnapshot(t, s, "saveSettings", `[{"strategy":"`+strategy+`","selectedNode":"removed"},"advanced-save"]`)
+		attachMockRunningCore(t, s, ctrl, "https://sub.invalid")
+		if snap := callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "JP-01" || snap.Strategy != strategy {
+			t.Fatal(snap.CurrentNode, snap.Strategy)
+		}
+		return s
+	}
+	s := start("manual")
+	probe := func(args string) map[string]NodeBandwidthResult {
+		t.Helper()
+		if _, err := s.Dispatch(t.Context(), "testNodeBandwidth", []byte(args)); err != nil {
+			t.Fatal(err)
+		}
+		return s.testSession("bandwidth").Bandwidth
+	}
+	if v := probe(`["JP-01"]`); v["JP-01"].Mbps != 47 {
+		t.Fatal(v)
+	}
+	if v := probe(`[null]`); v[""].Error == "" {
+		t.Fatal(v)
+	}
+	if v := probe(`["HK-01"]`); v[""].Error == "" || v["HK-01"].Mbps != 47 {
+		t.Fatal("other node erased route failure", v)
+	}
+	if v := probe(`["JP-01"]`); v[""].Error != "" || v["JP-01"].Mbps != 47 {
+		t.Error("current node measurement did not replace route failure", v)
+	}
+	s = start("auto")
+	if v := probe(`[null]`); v[""].Error == "" {
+		t.Fatal(v)
+	}
+	if snap := callSnapshot(t, s, "selectNode", `["JP-01"]`); snap.CurrentNode != "JP-01" || snap.Strategy != "manual" {
+		t.Fatal(snap.CurrentNode, snap.Strategy)
+	}
+	if v := s.testSession("bandwidth").Bandwidth; v[""].Error != "" {
+		t.Fatal("pinning the current node kept auto failure", v)
 	}
 }
