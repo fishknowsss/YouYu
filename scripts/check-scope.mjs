@@ -45,7 +45,7 @@ export function changedPlan(files, cwd) {
   for (const path of files) {
     // Deleted inputs and renamed paths can affect users outside the new path.
     if (!existsSync(join(cwd, path))) return full();
-    if (/^tests\/(renderer|tooling|shared)\/[-\w]+\.test\.[mt]sx?$/.test(path)) {
+    if (/^tests\/(renderer|tooling|shared)\/[-\w]+\.test\.(?:[cm]?[jt]s|[jt]sx)$/.test(path)) {
       filters.push(path);
       add('lint', 'typecheck', 'format:check');
     } else if (path.startsWith('tests/') && !path.endsWith('.md')) {

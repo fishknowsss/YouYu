@@ -73,6 +73,9 @@ it('keeps IPC and rule contracts in mixed plans and expands a focused test on sh
   const worker = put('cloudflare/youyu-site/index.mjs');
   const plan = (...paths) => changedPlan(paths, cwd);
   expect(plan(test).filters).toEqual([test]);
+  const moduleTest = put('tests/tooling/localChecks.test.mjs');
+  expect(plan(moduleTest).filters).toEqual([moduleTest]);
+  expect(plan(test, moduleTest).filters).toEqual([test, moduleTest]);
   expect(plan(test, go).filters).toEqual([test, ...contractTests]);
   expect(plan(go, worker).tasks).toEqual(
     expect.arrayContaining([
