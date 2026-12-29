@@ -42,6 +42,8 @@ jobs:
           "YOUYU_MIHOMO_DIR=$dest" >> $env:GITHUB_ENV
       - name: Add the old timing control to the same core and delay the local response by 2150 ms
         shell: python
+        env:
+          PYTHONUTF8: '1'
         run: |
           from pathlib import Path
           import json
