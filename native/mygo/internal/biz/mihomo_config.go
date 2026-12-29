@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -117,6 +119,7 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 
 	var cfg map[string]any
 	managed := true
+	sanitizeExternalProxyProviders(parsed)
 	dialers := indexDialerTargets(parsed)
 	if parsed != nil {
 		cfg = buildSubscriptionMap(in, parsed)
@@ -333,7 +336,6 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 		delete(merged, "rule-providers")
 		delete(merged, "sub-rules")
 	}
-	sanitizeExternalProxyProviders(merged)
 	var removedRuleProviders map[string]bool
 	if in.RuleProfile == "subscription" {
 		removedRuleProviders = scopeRuleProviders(merged, in.SubscriptionURL)
@@ -611,17 +613,34 @@ func (used nodeNames) claim(name string, reserved bool) string {
 // in place, and a dialer may precede its target or itself depend on another.
 type dialerTargets map[string][]map[string]any
 
+func providerDialer(raw any) map[string]any {
+	provider, _ := raw.(map[string]any)
+	override, _ := provider["override"].(map[string]any)
+	// Mihomo applies override last, including an explicit empty string.
+	if override["dialer-proxy"] != nil {
+		return override
+	}
+	return provider
+}
+
 func indexDialerTargets(parsed map[string]any) dialerTargets {
 	proxies, _ := parsed["proxies"].([]any)
 	var targets dialerTargets
-	for _, raw := range proxies {
-		proxy, _ := raw.(map[string]any)
+	record := func(proxy map[string]any) {
 		if via := stringField(proxy["dialer-proxy"]); via != "" {
 			if targets == nil {
 				targets = make(dialerTargets)
 			}
 			targets[via] = nil
 		}
+	}
+	for _, raw := range proxies {
+		proxy, _ := raw.(map[string]any)
+		record(proxy)
+	}
+	providers, _ := parsed["proxy-providers"].(map[string]any)
+	for _, raw := range providers {
+		record(providerDialer(raw))
 	}
 	if targets == nil {
 		return nil
@@ -654,12 +673,11 @@ func (targets dialerTargets) bind(cfg map[string]any) error {
 	}
 	visible := len(proxies)
 	id := 0
-	for i := 0; i < len(proxies); i++ {
-		proxy, _ := proxies[i].(map[string]any)
+	bind := func(proxy map[string]any) error {
 		via := stringField(proxy["dialer-proxy"])
 		matches := targets[via]
 		if len(matches) == 0 {
-			continue
+			return nil
 		}
 		if len(matches) != 1 {
 			return errors.New("中转节点重名，请在订阅中为它们设置不同的名称")
@@ -678,6 +696,19 @@ func (targets dialerTargets) bind(cfg map[string]any) error {
 			proxies = append(proxies, target)
 		}
 		proxy["dialer-proxy"] = target["name"]
+		return nil
+	}
+	providers, _ := cfg["proxy-providers"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(providers)) {
+		if err := bind(providerDialer(providers[name])); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < len(proxies); i++ {
+		proxy, _ := proxies[i].(map[string]any)
+		if err := bind(proxy); err != nil {
+			return err
+		}
 	}
 	if len(proxies) > visible {
 		cfg["proxies"] = proxies

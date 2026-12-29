@@ -254,9 +254,12 @@ describe('Settings tabs and controls', () => {
       (btn) => btn.textContent === '应用'
     );
 
-    await act(async () => setInputValue(portInput, '80'));
-    await act(async () => applyBtn?.click());
-    expect(container.textContent).toContain('1024–65535');
+    for (const invalid of ['0', '80']) {
+      await act(async () => setInputValue(portInput, invalid));
+      await act(async () => applyBtn?.click());
+      expect(container.textContent).toContain('1024–65535');
+      expect(onSave).not.toHaveBeenCalledWith({ customMixedPort: Number(invalid) });
+    }
 
     await act(async () => setInputValue(portInput, '8899'));
     await act(async () => applyBtn?.click());

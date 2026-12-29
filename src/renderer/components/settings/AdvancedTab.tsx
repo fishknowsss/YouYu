@@ -41,7 +41,7 @@ export function AdvancedTab({ snapshot, busy, onSave }: AdvancedTabProps) {
   const portMode: PortMode =
     pendingPort === 0 || (!savedPort && draft === undefined && !pendingPort) ? 'auto' : 'custom';
   const portDraft = draft ?? String(pendingPort || savedPort || 17890);
-  const portDirty = portDraft.trim() !== String(savedPort);
+  const portDirty = savedPort === 0 || portDraft.trim() !== String(savedPort);
 
   useEffect(() => {
     if (savedPort && draft === String(savedPort)) setDraft(undefined);

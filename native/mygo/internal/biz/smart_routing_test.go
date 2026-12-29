@@ -594,6 +594,52 @@ func TestInlineDialerReferences(t *testing.T) {
 	}
 }
 
+func TestProviderDialerReferences(t *testing.T) {
+	const source = `proxies:
+  - {name: AI, type: direct}
+  - {name: 官网, type: socks5, server: 127.0.0.1, port: 1, dialer-proxy: 订阅入口}
+  - {name: 订阅入口, type: direct}
+  - {name: HK, type: direct}
+  - {name: HK, type: direct}
+proxy-groups: [{name: 主线路, type: select, use: [base, custom, cleared, removed]}]
+proxy-providers:
+  base: {type: http, url: https://example.org/a, dialer-proxy: AI}
+  custom: {type: http, url: https://example.org/b, dialer-proxy: HK, override: {dialer-proxy: 官网}}
+  cleared: {type: http, url: https://example.org/c, dialer-proxy: HK, override: {dialer-proxy: ""}}
+  removed: {type: file, path: ./unused.yaml, dialer-proxy: HK}
+`
+	body, err := BuildMihomoConfig(MihomoConfigInput{SubscriptionConfigText: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Providers map[string]map[string]any `yaml:"proxy-providers"`
+		Proxies   []map[string]any          `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal([]byte(body), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Providers["base"]["dialer-proxy"] != "AI (节点)" {
+		t.Errorf("provider still targets the AI group: %v", cfg.Providers["base"])
+	}
+	if cfg.Providers["removed"] != nil || cfg.Providers["cleared"]["override"].(map[string]any)["dialer-proxy"] != "" {
+		t.Errorf("discarded or cleared provider dialer restored: %v", cfg.Providers)
+	}
+	via := map[string]string{}
+	for _, p := range cfg.Proxies {
+		via[stringField(p["name"])] = stringField(p["dialer-proxy"])
+	}
+	first := stringField(cfg.Providers["custom"]["override"].(map[string]any)["dialer-proxy"])
+	second := via[first]
+	if end, ok := via[second]; !ok || end != "" || !IsBlockedSelectableNodeName(first) || !IsBlockedSelectableNodeName(second) {
+		t.Errorf("lost hidden provider dialers: %q -> %v", first, via)
+	}
+	ambiguous := strings.Replace(source, "dialer-proxy: AI", "dialer-proxy: HK", 1)
+	if _, err := BuildMihomoConfig(MihomoConfigInput{SubscriptionConfigText: ambiguous}); err == nil {
+		t.Error("accepted ambiguous provider dialer")
+	}
+}
+
 func TestRuleProvidersUseDisambiguatedTargetAndSubRulesSanitized(t *testing.T) {
 	// 1. In ruleset mode, if primary target collides with an injected built-in policy group,
 	//    rule-providers must reference the disambiguated target name.

@@ -21,6 +21,37 @@ describe('createDevYouYuApi', () => {
     expect(result.subscriptionUrl).toBe(input.url);
   });
 
+  it.each([
+    ['192.0.2.129/24', '192.0.2.0/24'],
+    ['2001:0DB8:ffff:abcd::42/33', '2001:db8:8000::/33'],
+    ['::ffff:192.0.2.129', '192.0.2.129/32']
+  ])('updates one canonical IP rule for %s', async (value, canonical) => {
+    const api = createDevYouYuApi();
+    const created = await api.addUserRule({ type: 'IP-CIDR', value, action: 'DIRECT' });
+    const updated = await api.addUserRule({ type: 'IP-CIDR', value: canonical, action: 'REJECT' });
+    expect(created.userRules[0].value).toBe(canonical);
+    expect(updated.userRules).toEqual([{ ...created.userRules[0], action: 'REJECT' }]);
+  });
+
+  it('rejects explicit IPv4-mapped IPv6 prefixes', async () => {
+    const api = createDevYouYuApi();
+    await expect(
+      api.addUserRule({ type: 'IP-CIDR', value: '::ffff:c000:281/120', action: 'DIRECT' })
+    ).rejects.toThrow();
+  });
+
+  it('keeps IP targets out of domain matching and unmapped for network rules', async () => {
+    const api = createDevYouYuApi();
+    await api.addUserRule({ type: 'IP-CIDR', value: '192.0.2.0/24', action: 'DIRECT' });
+    await api.addUserRule({ type: 'DOMAIN-SUFFIX', value: '1', action: 'REJECT' });
+    expect((await api.testRuleMatch({ target: '1.1.1.1' })).source).toBe('builtin');
+    expect(await api.testRuleMatch({ target: '[::ffff:192.0.2.1]:443' })).toMatchObject({
+      target: '192.0.2.1',
+      ruleType: 'IP-CIDR',
+      policy: 'DIRECT'
+    });
+  });
+
   it('respects CIDR boundaries, host labels, and the selected rule source', async () => {
     const api = createDevYouYuApi({ preset: 'readme' });
     const probe = (target: string) => api.testRuleMatch({ target });

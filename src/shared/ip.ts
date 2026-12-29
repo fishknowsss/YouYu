@@ -15,8 +15,17 @@ export function ipBytes(value: string): number[] | undefined {
   if (/[^0-9a-f:.]/i.test(value)) return;
   try {
     const host = new URL(`http://[${value}]/`).hostname;
-    return ipv6Words(host).flatMap((word) => [word >> 8, word & 255]);
+    const words = ipv6Words(host);
+    const mapped = words[5] === 0xffff && words.slice(0, 5).every((word) => word === 0);
+    return (mapped ? words.slice(6) : words).flatMap((word) => [word >> 8, word & 255]);
   } catch {
     return;
   }
+}
+
+export function formatIp(bytes: number[]): string {
+  if (bytes.length === 4) return bytes.join('.');
+  const words = [];
+  for (let i = 0; i < bytes.length; i += 2) words.push(((bytes[i] << 8) | bytes[i + 1]).toString(16));
+  return new URL(`http://[${words.join(':')}]/`).hostname.slice(1, -1);
 }

@@ -22,7 +22,7 @@ import type {
 } from '../src/shared/ipc';
 import { measurementScope, nodeScope, routeScope } from '../src/renderer/nodeMeasurements';
 import { connectivityServices } from '../src/shared/connectivity';
-import { ipBytes } from '../src/shared/ip';
+import { formatIp, ipBytes } from '../src/shared/ip';
 import { matchRegion, type RegionGroupKey } from '../src/shared/regionCatalog';
 import { isValidRuleDomain, validateUserRuleInput } from '../src/shared/ruleInput';
 import { validLocalSubscriptionURL, validSubscriptionURL } from '../src/shared/subscription';
@@ -716,7 +716,8 @@ export function createDevYouYuApi(
     async testRuleMatch(input: RuleMatchInput): Promise<RuleMatchResult> {
       const raw = demoHost(input.target);
       const ip = ipBytes(raw);
-      const target = raw || input.processPath || input.process || '';
+      const domain = ip ? '' : raw;
+      const target = ip ? formatIp(ip) : raw || input.processPath || input.process || '';
       const process = input.process || input.processPath?.split(/[/\\]/).pop();
       const inferred = !raw || undefined;
       const mainNode = snapshot.currentNode || '日本 01';
@@ -750,10 +751,10 @@ export function createDevYouYuApi(
       }
       for (const rule of snapshot.userRules) {
         const hit =
-          (rule.type === 'DOMAIN' && raw === rule.value.toLowerCase()) ||
+          (rule.type === 'DOMAIN' && domain === rule.value.toLowerCase()) ||
           (rule.type === 'DOMAIN-SUFFIX' &&
-            (raw === rule.value.toLowerCase() || raw.endsWith('.' + rule.value.toLowerCase()))) ||
-          (rule.type === 'DOMAIN-KEYWORD' && !ip && raw.includes(rule.value.toLowerCase())) ||
+            (domain === rule.value.toLowerCase() || domain.endsWith('.' + rule.value.toLowerCase()))) ||
+          (rule.type === 'DOMAIN-KEYWORD' && domain.includes(rule.value.toLowerCase())) ||
           (rule.type === 'IP-CIDR' && ip && matchesSubnet(ip, rule.value)) ||
           (rule.type === 'PROCESS-NAME' && process?.toLowerCase() === rule.value.toLowerCase()) ||
           (rule.type === 'PROCESS-PATH' && input.processPath?.toLowerCase() === rule.value.toLowerCase());

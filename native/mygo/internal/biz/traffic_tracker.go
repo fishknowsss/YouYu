@@ -49,7 +49,7 @@ func (t *TrafficTracker) Start() {
 	sampleCtx, sampleCancel := context.WithCancel(context.Background())
 	t.stopCh = stopCh
 	t.stateMu.Lock()
-	t.invalidateObservationsLocked()
+	t.settleLocked(0)
 	t.sampleCtx = sampleCtx
 	t.sampleCancel = sampleCancel
 	t.stateMu.Unlock()
@@ -91,7 +91,7 @@ func (t *TrafficTracker) Stop() {
 		t.sampleCancel = nil
 	}
 	t.sampleCtx = nil
-	t.invalidateObservationsLocked()
+	t.settleLocked(0)
 	t.observedNode = ""
 	t.unknownBoundary = time.Time{}
 	t.observed = RuntimeStats{}
@@ -107,10 +107,16 @@ func (t *TrafficTracker) Stop() {
 
 // Consecutive requests and a reset can share a Windows clock tick.
 // Order them at dispatch, independently of the timestamps used for rates.
-func (t *TrafficTracker) invalidateObservationsLocked() {
-	t.appliedOrder = t.mihomo.usageSequence.Add(1)
-	t.observedOrder = t.appliedOrder
-	t.observedAt = time.Time{}
+func (t *TrafficTracker) settleLocked(order uint64) {
+	// Only a session or routing boundary invalidates every outstanding read.
+	if order == 0 {
+		order = t.mihomo.usageSequence.Add(1)
+	}
+	t.appliedOrder = order
+	if t.observedOrder <= order {
+		t.observedOrder = order
+		t.observedAt = time.Time{}
+	}
 }
 
 func (t *TrafficTracker) observeUsage(order uint64, stats RuntimeStats, node string) {
@@ -145,7 +151,7 @@ func (t *TrafficTracker) finalSample() error {
 			if t.onDials != nil {
 				t.onDials(stats)
 			}
-			t.addSample(stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), at)
+			t.addSample(0, stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), at)
 			return nil
 		}
 	}
@@ -153,7 +159,7 @@ func (t *TrafficTracker) finalSample() error {
 	at, stats, node := t.observedAt, t.observed, t.observedNode
 	t.stateMu.Unlock()
 	if !at.IsZero() && stats.UploadTotal >= t.lastUpload && stats.DownloadTotal >= t.lastDownload {
-		t.addSample(stats, node, at)
+		t.addSample(0, stats, node, at)
 	}
 	return err
 }
@@ -176,10 +182,13 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	if t.stopCh == nil || order <= t.appliedOrder || ctx.Err() != nil {
 		return nil
 	}
+	if stats.SampledAt > 0 && stats.SampledAt < t.lastSampleAt.UnixMilli() && (stats.UploadTotal < t.lastUpload || stats.DownloadTotal < t.lastDownload) {
+		return nil
+	}
 	stats.routeOrder = order
 	route := t.mihomo.sampledRoute(stats.Selected)
 	now := time.Now()
-	t.addSample(stats.RuntimeStats, usageLeaf(route), now)
+	t.addSample(order, stats.RuntimeStats, usageLeaf(route), now)
 	stats.UploadPerSecond = t.uploadRate
 	stats.DownloadPerSecond = t.downloadRate
 	if t.onDials != nil {
@@ -203,7 +212,7 @@ func (t *TrafficTracker) beforeModeChange(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
 		defer cancel()
 		if stats, err := t.mihomo.readSummary(ctx, "?sample=final"); err == nil {
-			t.addSample(stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), time.Now())
+			t.addSample(0, stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), time.Now())
 			if t.onBoundaryFlush != nil {
 				t.onBoundaryFlush()
 			}
@@ -238,7 +247,7 @@ func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
 		t.flushMu.Lock()
 		defer t.flushMu.Unlock()
 		if t.stopCh != nil && order > t.appliedOrder {
-			t.addSample(*stats, current, time.Now())
+			t.addSample(0, *stats, current, time.Now())
 			if t.onBoundaryFlush != nil {
 				t.onBoundaryFlush()
 			}
@@ -246,7 +255,7 @@ func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
 	}
 }
 
-func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Time) {
+func (t *TrafficTracker) addSample(order uint64, stats RuntimeStats, node string, now time.Time) {
 	// Map the controller clock onto this process's monotonic clock. Keep
 	// the request ordering guard separate so a late reply cannot rewind it.
 	if stats.SampledAt > 0 {
@@ -256,7 +265,7 @@ func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Tim
 		}
 	}
 	t.stateMu.Lock()
-	t.invalidateObservationsLocked()
+	t.settleLocked(order)
 	if t.lastSampleAt.Before(t.unknownBoundary) {
 		node = ""
 	}

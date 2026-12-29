@@ -148,7 +148,7 @@ describe('2A AI routing & dual-track UX refinements', () => {
         process: 'git',
         rule: 'MATCH',
         rulePayload: '',
-        chains: ['香港 01', '节点选择'],
+        chains: ['YouYu AI 自动避坑', '主线路'],
         upload: 100,
         download: 1_000,
         start: new Date(Date.now() - 5_000).toISOString()
@@ -170,6 +170,10 @@ describe('2A AI routing & dual-track UX refinements', () => {
 
     // AI auto-avoidance badge renders on AI fallback connection
     expect(container.querySelector('.conn-exit-pill.is-ai-auto .conn-ai-badge')?.textContent).toBe('AI避坑');
+    const manual = container.querySelector('[data-connection-id="c-gh"] .conn-exit-pill')!;
+    expect(manual.querySelector('.conn-ai-badge')).toBeNull();
+    expect(manual.textContent).toContain('YouYu AI 自动避坑');
+    expect(manual.getAttribute('title')).toBe('主线路 → YouYu AI 自动避坑');
 
     // Click target header to sort ascending / descending
     const targetSortBtn = container.querySelector<HTMLButtonElement>('th.col-target .conn-sort-btn')!;

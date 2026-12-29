@@ -1,5 +1,5 @@
 import type { UserRuleInput } from './ipc';
-import { ipBytes } from './ip';
+import { formatIp, ipBytes } from './ip';
 
 function isIpLiteral(value: string): boolean {
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return true;
@@ -22,9 +22,15 @@ export function normalizeIpCidr(value: string): string | null {
   const [ip, prefix, ...extra] = value.split('/');
   const bytes = ipBytes(ip);
   if (!bytes || extra.length) return null;
-  const bits = bytes.length * 8;
-  if (prefix !== undefined && (!/^(?:0|[1-9]\d{0,2})$/.test(prefix) || Number(prefix) > bits)) return null;
-  return `${ip.toLowerCase()}/${prefix ?? bits}`;
+  // Only bare IPv4-mapped IPv6 addresses can be converted to IPv4.
+  if (prefix !== undefined && ip.includes(':') && bytes.length === 4) return null;
+  const bits = Number(prefix ?? bytes.length * 8);
+  if (prefix !== undefined && (!/^(?:0|[1-9]\d{0,2})$/.test(prefix) || bits > bytes.length * 8)) return null;
+  for (let i = 0; i < bytes.length; i++) {
+    const keep = Math.min(8, Math.max(0, bits - i * 8));
+    bytes[i] &= 0xff << (8 - keep);
+  }
+  return `${formatIp(bytes)}/${bits}`;
 }
 
 function hasControlChar(value: string): boolean {

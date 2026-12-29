@@ -209,13 +209,14 @@ describe('renderer accessibility styles', () => {
         const selector = rule.selector;
         const decls = new Map<string, string>();
         rule.walkDecls((decl) => {
-          decls.set(decl.prop.toLowerCase(), decl.value.trim());
+          const prop = decl.prop.toLowerCase().replace(/^(border-(?:left|right|top|bottom))-width$/, '$1');
+          decls.set(prop, decl.value.trim());
         });
 
         const hasRadius = hasNonZeroBorderRadius(decls.get('border-radius'));
         if (hasRadius) {
           for (const side of ['border-left', 'border-right', 'border-top', 'border-bottom']) {
-            const val = decls.get(side + '-width') ?? decls.get(side);
+            const val = decls.get(side);
             if (val && parseLeadingPx(val) >= 2) {
               violations.push(`${filePath}: ${selector} has rounded single-side thick ${side}: ${val}`);
             }

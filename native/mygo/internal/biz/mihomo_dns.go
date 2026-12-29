@@ -26,7 +26,7 @@ var (
 	}
 	codexDNSDomains = []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"}
 
-	windowsIfaceRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#-]{0,126}$`)
+	windowsIfaceRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#&+\[\]-]{0,126}$`)
 	validIfaceRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,12}\d+$`)
 	tunnelIfaceRe  = regexp.MustCompile(`(?i)^(?:(?:utun|lo|tun|tap)\d*$|loopback|wintun|youyu|mihomo|wireguard)`)
 )

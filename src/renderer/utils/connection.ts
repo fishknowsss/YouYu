@@ -1,5 +1,6 @@
 import type { ActiveConnection } from '../../shared/ipc';
 
+const aiSelectors = new Set(['AI', 'YouYu AI']);
 const aiFallbackGroups = new Set(['AI 自动避坑', 'YouYu AI 自动避坑']);
 const groupLikeNames = new Set([
   '自动节点',
@@ -7,9 +8,7 @@ const groupLikeNames = new Set([
   '节点选择',
   '故障转移',
   '负载均衡',
-  'AI',
-  ...aiFallbackGroups,
-  'YouYu AI',
+  ...aiSelectors,
   'YouYu 地区分流',
   'YouYu 备用地区',
   'YouYu 收藏节点',
@@ -26,7 +25,13 @@ const groupLikeNames = new Set([
 ]);
 
 export function isAIAutoAvoidanceConnection(conn: Pick<ActiveConnection, 'chains'>): boolean {
-  return Boolean(conn.chains?.some((item) => aiFallbackGroups.has(item.trim())));
+  // The fallback is an intermediate hop. A leaf may have the same name.
+  const chain = conn.chains ?? [];
+  for (let i = 1; i < chain.length - 1; i++) {
+    if (!aiFallbackGroups.has(chain[i].trim())) continue;
+    if (aiSelectors.has(chain[i - 1].trim()) || aiSelectors.has(chain[i + 1].trim())) return true;
+  }
+  return false;
 }
 
 export function isDirectConnection(conn: Pick<ActiveConnection, 'chains' | 'rule'>): boolean {

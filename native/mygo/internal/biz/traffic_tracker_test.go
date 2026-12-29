@@ -74,7 +74,7 @@ func TestTrafficLastReadingOnStop(t *testing.T) {
 			case "outdated":
 				// A later successful sample may include an independent counter reset.
 				svc.tracker.flushMu.Lock()
-				svc.tracker.addSample(RuntimeStats{UploadTotal: 9, DownloadTotal: 15}, "next", time.Now())
+				svc.tracker.addSample(0, RuntimeStats{UploadTotal: 9, DownloadTotal: 15}, "next", time.Now())
 				svc.tracker.flushMu.Unlock()
 				wantUp, wantDown = 9, 15
 			}
@@ -245,7 +245,7 @@ func TestTrafficObservationOrderAcrossResetAndRestart(t *testing.T) {
 	}
 	stale := core.usageSequence.Add(1)
 	tracker.flushMu.Lock()
-	tracker.addSample(RuntimeStats{UploadTotal: 2}, "", tracker.lastSampleAt)
+	tracker.addSample(0, RuntimeStats{UploadTotal: 2}, "", tracker.lastSampleAt)
 	tracker.flushMu.Unlock()
 	tracker.observeUsage(stale, RuntimeStats{UploadTotal: 25}, "")
 	tracker.finalSample()
@@ -386,5 +386,50 @@ func TestTrafficTrackerStopCancelsInFlightSample(t *testing.T) {
 	case <-aborted:
 	case <-time.After(time.Second):
 		t.Fatal("in-flight sample HTTP request was not canceled by Stop")
+	}
+}
+
+func TestTrafficOverlappingFlushesRetainLaterReading(t *testing.T) {
+	t.Parallel()
+	started := make(chan int, 2)
+	replies := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := int(calls.Add(1)) - 1
+		started <- i
+		select {
+		case <-r.Context().Done():
+			return
+		case <-replies[i]:
+		}
+		fmt.Fprintf(w, `{"uploadTotal":%d,"downloadTotal":0}`, 10+5*i)
+	}))
+	defer server.Close()
+	s := isolatedService(t, t.TempDir())
+	attachMockRunningCore(t, s, server, "https://sub.invalid")
+	s.tracker.Start()
+	defer s.tracker.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 2)
+	for i := range replies {
+		go func() { done <- s.tracker.Flush(ctx) }()
+		select {
+		case id := <-started:
+			if id != i {
+				t.Fatal("unexpected sample", id)
+			}
+		case <-ctx.Done():
+			t.Fatal("overlapping read blocked", ctx.Err())
+		}
+	}
+	for _, reply := range replies {
+		close(reply)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if total, _, _ := s.UsageBySubscription(); total.TotalUpload != 15 {
+		t.Fatal("newer sample was discarded", total.TotalUpload)
 	}
 }

@@ -60,6 +60,9 @@ describe('Connections helpers', () => {
     });
     const chains = ['香港 01', 'YouYu AI 自动避坑', 'YouYu AI'];
     expect(isAIAutoAvoidanceConnection({ chains })).toBe(true);
+    expect(isAIAutoAvoidanceConnection({ chains: chains.toReversed() })).toBe(true);
+    expect(resolveConnectionExit(chains.toReversed())).toEqual(resolveConnectionExit(chains));
+    expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'AI 自动避坑', '主线路'] })).toBe(false);
     expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'YouYu AI'] })).toBe(false);
     for (const group of ['YouYu 地区分流', 'YouYu GitHub 下载', 'YouYu AI']) {
       expect(resolveConnectionExit([group, '香港 01'])).toEqual(resolveConnectionExit(['香港 01', group]));
