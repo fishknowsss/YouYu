@@ -107,6 +107,7 @@ export function App({
               onTestAll={controller.testAllNodes}
               onCancelTestAll={controller.cancelNodeTests}
               onRefresh={controller.updateSubscription}
+              onCancelStart={controller.operationKind === 'start' ? controller.stop : undefined}
               onCancelRefresh={controller.cancelRefresh}
             />
           )}

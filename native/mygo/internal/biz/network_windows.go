@@ -93,11 +93,12 @@ func (*windowsPlatformAdapter) WatchNetwork(ctx context.Context, emit func(strin
 	}
 	defer windows.CancelMibChangeNotify2(interfaces)
 	sample := func() {
-		_, signature, err := defaultUplink()
+		name, signature, err := defaultUplink()
 		if err != nil {
-			signature = "[]"
+			emit("[]")
+			return
 		}
-		emit(signature)
+		emit(fmt.Sprintf(`{"uplink":%q,"route":%q}`, name, signature))
 	}
 	sample()
 	var timer *time.Timer

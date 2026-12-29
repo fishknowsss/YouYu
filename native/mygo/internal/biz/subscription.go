@@ -1160,6 +1160,7 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 	c.config = config
 	c.hasProviders = input.ProviderFile != "" || len(providers) > 0
 	c.managed = parsed["proxy-groups"] == nil && parsed["rules"] == nil
+	c.checked.hasProviders, c.checked.managed = c.hasProviders, c.managed
 	if input.RuleProfile == "ruleset" && (!c.managed || c.hasProviders) && bytes.Contains(config, []byte(aiFallbackGroupName)) {
 		c.retryInput = &input
 	}
@@ -1174,7 +1175,6 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 		return err
 	}
 	c.checked.rendered = sha256.Sum256(config)
-	c.checked.hasProviders, c.checked.managed = c.hasProviders, c.managed
 	if input.ProviderFile == "" {
 		c.checked.policyEnd = policyEnd
 	}

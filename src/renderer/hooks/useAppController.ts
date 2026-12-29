@@ -266,12 +266,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     testAllNodes: proxyActions.testAllNodes,
     cancelNodeTests: proxyActions.cancelNodeTests,
     updateSubscription: settingsActions.updateSubscription,
-    cancelRefresh:
-      operationKind === 'start'
-        ? proxyActions.stop
-        : operationKind === 'update-subscription'
-          ? settingsActions.cancelSubscription
-          : undefined,
+    cancelRefresh: operationKind === 'update-subscription' ? settingsActions.cancelSubscription : undefined,
     cancelSave: operationKind === 'save-subscription' ? settingsActions.cancelSubscription : undefined,
     saveSettings: preferences.saveSettings,
     resetSettings: settingsActions.resetSettings,

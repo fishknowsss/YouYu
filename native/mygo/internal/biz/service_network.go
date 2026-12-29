@@ -88,18 +88,19 @@ func listLANIPv4Addresses() []string {
 	return out
 }
 
-func isDisconnectedNetworkEvent(line string) bool {
+func parseNetworkEvent(line string) (uplink string, disconnected bool) {
 	if line == "[]" {
-		return true
+		return "", true
 	}
 	var obj struct {
 		Services []string `json:"services"`
 		Uplink   string   `json:"uplink"`
 	}
 	if json.Unmarshal([]byte(line), &obj) == nil && (obj.Services != nil || obj.Uplink != "") {
-		return len(obj.Services) == 0 && strings.TrimSpace(obj.Uplink) == ""
+		uplink = strings.TrimSpace(obj.Uplink)
+		return uplink, len(obj.Services) == 0 && uplink == ""
 	}
-	return false
+	return "", false
 }
 
 const tunnelHealthCheckInterval = 5 * time.Second
@@ -182,13 +183,21 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		if line == "" || ctx.Err() != nil || line == applied && !pending {
 			return
 		}
-		if isDisconnectedNetworkEvent(line) {
+		uplink, disconnected := parseNetworkEvent(line)
+		if disconnected {
 			pending = true
 			return
 		}
 		if applied == "" && !pending {
-			applied = line
-			return
+			// The uplink may have changed while waiting for tunnel authorization.
+			var bound string
+			if s.isRunning() {
+				bound = s.mihomo.LoadedInterface()
+			}
+			if bound == "" || uplink == "" || bound == uplink {
+				applied = line
+				return
+			}
 		}
 		s.lifecycleMu.Lock()
 		defer s.lifecycleMu.Unlock()

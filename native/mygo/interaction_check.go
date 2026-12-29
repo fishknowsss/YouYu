@@ -212,6 +212,16 @@ func verifySubscriptionControls(check func(string, string) error, until func(str
 	if err := until(stopped); err != nil {
 		return err
 	}
+	revision, err := nativeEval(desktop.main, `return (await window.youyu.getSnapshot()).subscriptionRevision`)
+	if err != nil {
+		return err
+	}
+	desktop.emitShortcut("refresh")
+	if err := until(button + fmt.Sprintf(`const s=await window.youyu.getSnapshot();
+		return s.subscriptionRevision > %v && s.status==="stopped" && b?.textContent==="启动并更新";`, revision)); err != nil {
+		return fmt.Errorf("offline refresh shortcut did not finish while disconnected: %w", err)
+	}
+	fmt.Println("Native refresh updated the subscription while disconnected")
 	if err := check("start with fresh nodes", button+`b.click();return true;`); err != nil {
 		return err
 	}

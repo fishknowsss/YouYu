@@ -169,3 +169,47 @@ func TestLiveRunningSourceRollbackAndSameBody(t *testing.T) {
 	}
 	f.forward(t, s)
 }
+
+type handoffNetwork struct {
+	*privateNetwork
+	uplink      string
+	resolutions int
+}
+
+func (p *handoffNetwork) ResolvePhysicalUplink(context.Context) (string, error) {
+	p.resolutions++
+	return p.uplink, nil
+}
+
+func TestLiveTunnelStartupHandoff(t *testing.T) {
+	s, _ := localDelivery(t)
+	p := &handoffNetwork{privateNetwork: s.platform.(*privateNetwork), uplink: "en0"}
+	s.platform, s.mihomo.platform = p, p
+	s.opts.TunnelCall = func(_ context.Context, op string, _ TunnelTarget) error {
+		if op == "start" {
+			p.uplink = "en9"
+		}
+		return nil
+	}
+	callSnapshot(t, s, "saveSettings", `[{"tunEnabled":true,"systemProxyEnabled":false}]`)
+	callSnapshot(t, s, "start", "[]")
+	ports := s.mihomo.Ports()
+	emit := s.networkEvents(t.Context())
+	emit(`{"services":["ethernet"],"uplink":"en9"}`)
+	snap := callSnapshot(t, s, "getSnapshot", "[]")
+	if got := s.mihomo.LoadedInterface(); got != p.uplink || s.mihomo.Ports() != ports || snap.CurrentNode != "chosen" {
+		t.Fatalf("first notification left interface %q, node %q, error %q", got, snap.CurrentNode, snap.Diagnostics.LastError)
+	}
+	var cfg struct {
+		Interface string `json:"interface-name"`
+	}
+	if err := s.mihomo.ctrlRequest(t.Context(), http.MethodGet, "/configs", nil, &cfg); err != nil || cfg.Interface != p.uplink {
+		t.Fatal("core still bound to", cfg.Interface, err)
+	}
+	before := p.resolutions
+	emit(`{"services":["ethernet"],"uplink":"en9"}`)
+	s.networkEvents(t.Context())(`{"uplink":"en9","route":"wired"}`)
+	if p.resolutions != before || p.claims.Load() != 0 {
+		t.Fatal("repeated handoff or modified system proxy")
+	}
+}

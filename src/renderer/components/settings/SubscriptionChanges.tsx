@@ -39,7 +39,7 @@ export function SubscriptionChanges({
             <div ref={scrollViewport} className="settings-modal-list">
               {diff.pending ? (
                 <div className="settings-modal-row settings-confirm-body">
-                  本地修改尚未通过验证，离线列表仍显示上次验证成功的节点。
+                  连接后将核对新节点，离线列表仍显示上次验证成功的节点。
                 </div>
               ) : (
                 <>

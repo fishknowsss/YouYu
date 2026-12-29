@@ -346,6 +346,9 @@ describe('unified keyboard and native shortcuts', () => {
     // Editable input blocks Cmd+R and Cmd+1 but allows Cmd+,
     const searchInput = container.querySelector<HTMLInputElement>('.connections-search')!;
     await act(async () => {
+      searchInput.focus();
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'refresh' }));
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'page:1' }));
       searchInput.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'r', metaKey: true, bubbles: true, cancelable: true })
       );
@@ -380,6 +383,41 @@ describe('unified keyboard and native shortcuts', () => {
       window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'refresh' }));
     });
     expect(updateSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes without connecting unless the user clicks start and update', async () => {
+    const api = createDevYouYuApi();
+    await api.saveSettings({ subscriptionUrl: 'https://example.com/sub' }, 'advanced-save');
+    window.history.replaceState({}, '', '/?mode=advanced&page=nodes');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    const dialog = document.createElement('dialog');
+    document.body.append(dialog);
+    dialog.open = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('youyu:settings'));
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'refresh' }));
+    });
+    expect((await api.getSnapshot()).subscriptionRevision).toBe(0);
+    dialog.remove();
+
+    document.documentElement.dataset.platform = 'windows';
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true }));
+    });
+    expect(await api.getSnapshot()).toMatchObject({ status: 'stopped', subscriptionRevision: 1 });
+    document.documentElement.dataset.platform = 'darwin';
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'refresh' }));
+    });
+    expect(await api.getSnapshot()).toMatchObject({ status: 'stopped', subscriptionRevision: 2 });
+    const start = [...container.querySelectorAll('button')].find((button) => button.textContent === '启动并更新');
+    await act(async () => start!.click());
+    expect(await api.getSnapshot()).toMatchObject({ status: 'running', subscriptionRevision: 3 });
   });
 
   it('triggers hideMain on Cmd/Ctrl+W even when focused inside an input', async () => {

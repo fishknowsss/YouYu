@@ -61,12 +61,13 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
         navigateToPage('settings');
         return;
       }
-      if (action === 'refresh') {
-        triggerRefresh();
-        return;
-      }
       if (action === 'hide') {
         triggerHide();
+        return;
+      }
+      if (isEditableShortcutTarget(document.activeElement)) return;
+      if (action === 'refresh') {
+        triggerRefresh();
         return;
       }
       const match = /^page:([1-6])$/.exec(action);
@@ -76,12 +77,15 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
       }
     }
 
+    function shortcutsBlocked() {
+      return optionsRef.current.disabled || !!document.querySelector('dialog[open]');
+    }
+
     function handleKeyDown(event: KeyboardEvent) {
-      if (optionsRef.current.disabled) {
+      if (shortcutsBlocked()) {
         sequenceIndex = 0;
         return;
       }
-      if (document.querySelector('dialog[open]')) return;
 
       if (isPrimaryShortcutModifier(event)) {
         const key = event.key.toLowerCase();
@@ -128,12 +132,12 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
     }
 
     function handleNativeSettings() {
-      if (optionsRef.current.disabled) return;
+      if (shortcutsBlocked()) return;
       navigateToPage('settings');
     }
 
     function handleNativeShortcut(event: Event) {
-      if (optionsRef.current.disabled) return;
+      if (shortcutsBlocked()) return;
       const detail = (event as CustomEvent<unknown>).detail;
       if (typeof detail === 'string') handleShortcutAction(detail);
     }

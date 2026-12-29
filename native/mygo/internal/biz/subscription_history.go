@@ -24,6 +24,7 @@ type subscriptionHistory struct {
 	Scope    string              `json:"scope"`
 	Current  subscriptionVersion `json:"current"`
 	Previous subscriptionVersion `json:"previous"`
+	Pending  bool                `json:"pending,omitempty"`
 	Diff     *SubscriptionDiff   `json:"diff,omitempty"`
 }
 type historyStore struct {
@@ -74,6 +75,8 @@ func (h *subscriptionHistory) pendingSource(p SubscriptionProfile) bool {
 		return false
 	}
 	switch p.Kind {
+	case "url":
+		return h.Pending
 	case "yaml":
 		return p.ContentHash != h.Current.Hash
 	case "manual":
@@ -135,17 +138,29 @@ func (s *Service) rememberSubscription(st AppSettings, meta *subscriptionAccepte
 	if p == nil || len(meta.body) == 0 || st.EffectiveSourceKey() != meta.sourceKey {
 		return nil
 	}
+	running := s.isRunning()
 	s.history.mu.Lock()
 	h := s.historyLocked(*p)
-	unchanged := h.Current.Hash == meta.hash && len(h.Current.Nodes) > 0
 	if h.Version == 0 {
 		s.history.mu.Unlock()
 		return errors.New("订阅历史版本无法读取")
 	}
+	unchanged := h.Current.Hash == meta.hash && len(h.Current.Nodes) > 0
+	// The offline validator cannot enumerate providers. Keep the last complete
+	// catalog until the core can compare both versions, including after restart.
+	knownPrevious := h.Previous.Hash == meta.hash && len(h.Previous.Nodes) > 0
+	pending := !running && meta.hasProviders && !unchanged && !knownPrevious && len(h.Current.Nodes) > 0
+	if p.Kind == "url" && (pending || unchanged) && h.Pending != pending {
+		updated := *h
+		updated.Pending = pending
+		if err := writeJSONAtomic(historyPath(s.opts.DataDir, p.ID), &updated); err != nil {
+			s.history.mu.Unlock()
+			return err
+		}
+		h.Pending = pending
+	}
 	s.history.mu.Unlock()
-	running := s.isRunning()
-	// Stopped validation sees inline names only. It cannot replace a live provider catalog.
-	if unchanged && (!running || !meta.hasProviders) {
+	if pending || unchanged && (!running || !meta.hasProviders) {
 		return nil
 	}
 	next := subscriptionVersion{Hash: meta.hash}
@@ -165,12 +180,9 @@ func (s *Service) rememberSubscription(st AppSettings, meta *subscriptionAccepte
 		for _, n := range view.nodes {
 			next.Nodes = append(next.Nodes, ProxyNode{Name: n.Name})
 		}
-	} else {
+	} else if !knownPrevious {
 		for _, name := range extractInlineProxyNames(parseSubscription(meta.body)) {
 			next.Nodes = append(next.Nodes, ProxyNode{Name: name})
-			if name == st.SelectedNode {
-				next.Selected = name
-			}
 		}
 	}
 	if unchanged {
@@ -189,10 +201,12 @@ func (s *Service) rememberSubscription(st AppSettings, meta *subscriptionAccepte
 	defer s.history.mu.Unlock()
 	h = s.historyLocked(*p)
 	result := *h
-	if h.Previous.Hash == next.Hash && h.Previous.Provider == next.Provider && h.Current.Hash != next.Hash && len(h.Previous.Nodes) > 0 {
-		// Restoring a previously verified version restores its dated tests as well.
-		next.Nodes = h.Previous.Nodes
-		next.Quality = h.Previous.Quality
+	result.Pending = false
+	if knownPrevious && h.Current.Hash != next.Hash && (!running || h.Previous.Provider == next.Provider) {
+		next.Provider, next.Nodes, next.Quality = h.Previous.Provider, h.Previous.Nodes, h.Previous.Quality
+	}
+	if !running && slices.ContainsFunc(next.Nodes, func(n ProxyNode) bool { return n.Name == st.SelectedNode }) {
+		next.Selected = st.SelectedNode
 	}
 	if h.Current.Hash != "" && (h.Current.Hash != next.Hash || len(h.Current.Nodes) > 0) {
 		prev := h.Current

@@ -28,7 +28,8 @@ type NodeSelectProps = {
   onTestNode: (name: string) => void;
   onTestAll: (targets?: string[]) => void;
   onCancelTestAll: () => void;
-  onRefresh: () => void;
+  onRefresh: (intent?: 'start') => void;
+  onCancelStart?: () => void;
   onCancelRefresh?: () => void;
   onToggleFavorite?: (name: string) => void;
 };
@@ -48,6 +49,7 @@ function NodeSelectView({
   onTestAll,
   onCancelTestAll,
   onRefresh,
+  onCancelStart,
   onCancelRefresh,
   onToggleFavorite
 }: NodeSelectProps) {
@@ -109,11 +111,9 @@ function NodeSelectView({
     </span>
   );
   const hasSource = hasActiveSubscriptionSource(snapshot);
-  const subscriptionEmptyText = hasSource
-    ? snapshot.status === 'running'
-      ? '先更新订阅'
-      : '启动后显示节点'
-    : '先保存订阅';
+  const cancel = onCancelStart ?? onCancelRefresh;
+  const running = snapshot.status === 'running';
+  const subscriptionEmptyText = hasSource ? (running ? '先更新订阅' : '启动后显示节点') : '先保存订阅';
   const emptyText = snapshot.nodeListUnavailable
     ? '暂时无法读取节点'
     : filtering && snapshot.nodes.length
@@ -198,16 +198,10 @@ function NodeSelectView({
             <button
               className="secondary-button"
               data-waiting={busy && snapshot.status !== 'failed' ? '' : undefined}
-              disabled={snapshot.status === 'failed' || (busy && !onCancelRefresh)}
-              onClick={onCancelRefresh ?? onRefresh}
+              disabled={snapshot.status === 'failed' || (busy && !cancel)}
+              onClick={cancel ?? (() => onRefresh(running ? undefined : 'start'))}
             >
-              {onCancelRefresh
-                ? snapshot.status === 'running'
-                  ? '取消更新'
-                  : '取消连接'
-                : snapshot.status === 'running'
-                  ? '更新订阅'
-                  : '启动并更新'}
+              {onCancelStart ? '取消连接' : onCancelRefresh ? '取消更新' : running ? '更新订阅' : '启动并更新'}
             </button>
           </>
         }
@@ -379,6 +373,7 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
     previous.onRefresh === next.onRefresh &&
+    previous.onCancelStart === next.onCancelStart &&
     previous.onCancelRefresh === next.onCancelRefresh &&
     previous.onToggleFavorite === next.onToggleFavorite &&
     sameNodeView(previous.snapshot, next.snapshot)

@@ -133,11 +133,17 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		currentNode = rememberedCurrentNode(settings)
 	}
 	activeStrategy := settings.Strategy
-	for _, st := range strategies {
-		if st.Active {
-			activeStrategy = st.Key
-			break
+	for i, st := range strategies {
+		if !st.Active {
+			continue
 		}
+		// A manual pin can sit inside an automatic group.
+		if settings.Strategy == "manual" && settings.SelectedNode != "" && settings.SelectedNode == currentNode {
+			strategies[i].Active = false
+		} else {
+			activeStrategy = st.Key
+		}
+		break
 	}
 	var network NetworkOverview
 	if running {

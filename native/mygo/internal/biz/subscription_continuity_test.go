@@ -225,6 +225,12 @@ rules: ["MATCH,节点选择"]`, "socks5://127.0.0.1:1#first\nsocks5://127.0.0.1:
 			if snap.Subscriptions[0].NodeCount != 2 {
 				t.Fatal("draft node count persisted")
 			}
+			restore := fmt.Sprintf("[%q]", in.ID)
+			old := callSnapshot(t, s, "restoreSubscription", restore)
+			if old.Status != "stopped" || len(old.Nodes) != 1 || old.Nodes[0].Name != "old" {
+				t.Fatalf("offline rollback lost the first catalog: %s %+v", old.Status, old.Nodes)
+			}
+			check(callSnapshot(t, s, "restoreSubscription", restore), false)
 			snap = callSnapshot(t, s, "updateSubscription", `[{"requestId":"op-12345678"},"start"]`)
 			if snap.Status != "running" || snap.CurrentNode != "choice" {
 				t.Fatal("restored wrong version or lost offline selection", snap.Status, snap.CurrentNode)
@@ -328,5 +334,47 @@ func TestSubscriptionLedgerReplaysDeltaOncePerScope(t *testing.T) {
 	_, b := store.profileSnapshot(now, "B")
 	if a.TotalUpload != 7 || b.TotalUpload != 3 || a.NodeUsage.LongestUsed.DurationMs != 7000 || b.NodeUsage.LongestUsed.DurationMs != 500 {
 		t.Fatal("mixed or double-applied subscription usage")
+	}
+}
+
+func TestLiveOfflineLinkRefresh(t *testing.T) {
+	var newer atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "socks5://127.0.0.1:1#A")
+		if newer.Load() {
+			fmt.Fprintln(w, "socks5://127.0.0.1:3#C")
+		} else {
+			fmt.Fprintln(w, "socks5://127.0.0.1:2#B")
+		}
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL, "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	initial := callSnapshot(t, s, "start", "[]")
+	callSnapshot(t, s, "stop", "[]")
+	newer.Store(true)
+	checkPending := func(offline AppSnapshot) {
+		t.Helper()
+		d := offline.SubscriptionDiff
+		if offline.Status != "stopped" || len(offline.Nodes) != 2 || offline.Nodes[1].Name != "B" || d == nil || !d.Pending || !d.CanRestore || len(d.Removed) != 0 {
+			t.Fatalf("offline provider refresh: %s, nodes %v, diff %+v", offline.Status, offline.Nodes, d)
+		}
+	}
+	checkPending(callSnapshot(t, s, "updateSubscription", "[]"))
+	checkPending(callSnapshot(t, s, "updateSubscription", "[]"))
+	s = reopenDelivery(t, s)
+	checkPending(callSnapshot(t, s, "getSnapshot", "[]"))
+	restored := callSnapshot(t, s, "restoreSubscription", fmt.Sprintf("[%q]", initial.ActiveSubscriptionID))
+	if restored.SubscriptionDiff != nil || len(restored.Nodes) != 2 || restored.Nodes[1].Name != "B" {
+		t.Fatal("could not discard pending provider revision", restored.Nodes, restored.SubscriptionDiff)
+	}
+	callSnapshot(t, s, "updateSubscription", "[]")
+	live := callSnapshot(t, s, "start", "[]")
+	if d := live.SubscriptionDiff; d == nil || d.Pending || !d.CanRestore || !slices.Equal(d.Added, []string{"C"}) || !slices.Equal(d.Removed, []string{"B"}) {
+		t.Fatalf("provider diff after connecting: %+v, nodes %+v", d, live.Nodes)
 	}
 }

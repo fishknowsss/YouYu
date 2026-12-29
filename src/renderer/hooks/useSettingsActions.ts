@@ -76,32 +76,36 @@ export function useSettingsActions({
     [operationRunner, setSettingsMessage]
   );
 
-  const updateSubscription = useCallback(() => {
-    const current = snapshotStore.getSnapshot();
-    if (!hasActiveSubscriptionSource(current)) return openSubscription();
-    const connect = current.status !== 'running';
-    void runAction(
-      (api, request) => (connect ? api.updateSubscription(request, 'start') : api.updateSubscription(request)),
-      (next) => {
-        const diff = next.subscriptionDiff;
-        if (!diff || diff.updatedAt === current.subscriptionDiff?.updatedAt) return '已更新';
-        return (
-          '新增 ' +
-          diff.added.length +
-          ' 个，移除 ' +
-          diff.removed.length +
-          ' 个' +
-          (diff.previousNode !== diff.currentNode ? '，当前节点已变更' : '')
-        );
-      },
-      {
-        kind: connect ? 'start' : 'update-subscription',
-        workingMessage: connect ? '启动中' : '更新中',
-        timeoutLabel: '更新',
-        cancellable: true
-      }
-    );
-  }, [openSubscription, runAction, snapshotStore]);
+  const updateSubscription = useCallback(
+    (intent?: 'start') => {
+      const current = snapshotStore.getSnapshot();
+      if (!hasActiveSubscriptionSource(current)) return openSubscription();
+      const connect = intent === 'start' && current.status !== 'running';
+      void runAction(
+        (api, request) => (connect ? api.updateSubscription(request, 'start') : api.updateSubscription(request)),
+        (next) => {
+          const diff = next.subscriptionDiff;
+          if (diff?.pending) return '已更新，连接后核对节点';
+          if (!diff || diff.updatedAt === current.subscriptionDiff?.updatedAt) return '已更新';
+          return (
+            '新增 ' +
+            diff.added.length +
+            ' 个，移除 ' +
+            diff.removed.length +
+            ' 个' +
+            (diff.previousNode !== diff.currentNode ? '，当前节点已变更' : '')
+          );
+        },
+        {
+          kind: connect ? 'start' : 'update-subscription',
+          workingMessage: connect ? '启动中' : '更新中',
+          timeoutLabel: '更新',
+          cancellable: true
+        }
+      );
+    },
+    [openSubscription, runAction, snapshotStore]
+  );
 
   const cancelSubscription = useCallback(() => {
     if (operationRunner.cancelCurrent(operationKind)) {

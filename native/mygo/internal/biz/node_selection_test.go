@@ -263,13 +263,19 @@ rules: ["MATCH,节点选择"]
 	s, _ := realCore(t, server.URL)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/list", "subscription"
+	st.Strategy, st.SelectedNode = "manual", "missing"
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
-	callSnapshot(t, s, "start", "[]")
+	if snap := callSnapshot(t, s, "start", "[]"); snap.Strategy != "auto" {
+		t.Fatal("missing choice hid the live fallback", snap.Strategy)
+	}
 	m := s.mihomo
-	if err := m.setGroup(t.Context(), "自动选择", "local-b"); err != nil {
-		t.Fatal(err)
+	pinned := callSnapshot(t, s, "selectNode", `["local-b"]`)
+	for _, snap := range []AppSnapshot{pinned, callSnapshot(t, s, "getSnapshot", "[]")} {
+		if snap.Strategy != "manual" || snap.CurrentNode != "local-b" || slices.ContainsFunc(snap.Strategies, func(g StrategyGroup) bool { return g.Active }) {
+			t.Fatalf("manual choice reported as %s on %s: %+v", snap.Strategy, snap.CurrentNode, snap.Strategies)
+		}
 	}
 	failure := errors.New("settings not writable")
 	if _, _, err := m.selectNode(t.Context(), "local-a", nil, func() error { return failure }); !errors.Is(err, failure) {

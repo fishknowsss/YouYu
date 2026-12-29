@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.4.12 及以后）。[2.4.11](docs/archive/LOG-2.4.11.md) 已归档。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 未发布，订阅刷新、选点与启动换网
+
+- 断开时，刷新快捷键曾与「启动并更新」共用启动请求。现仅后者会连接。Mac 实窗从原生菜单事件刷新，确认订阅版本递增且仍断开，再从节点页启动成功。编辑中或对话框打开时，原生刷新和切页遵循页面快捷键的限制。
+- 回环订阅从 A、B 更新到 A、C，离线验证曾误报全部移除。需要内核加载才能列全节点时，保留上次完整列表，连接后再计算增减。验证了重复刷新、重开、撤回、连接后只增 C 减 B，以及离线来回恢复粘贴节点时保留测速时间和预选。
+- 手选经自动子组生效时，主窗和托盘使用手动策略。节点缺失时仍显示实际回退。模拟 TUN 启动期间从 en0 换到 en9，首个通知后从打包内核回读 en9，端口与手选节点不变。未操作真实网卡或系统代理。
+- 2.5.0 首次 Windows 规则重载时主题未及时更新，本机原用例开竞态检测重复 50 轮未复现，原因仍未确定。
+
 # 2026-12-29，2.5.0 正式发布
 
 - v2.5.0 对应 `c54a6b907364016d2a0d3e05de98d20af28b945e`。本机实窗、迁移、休眠、明暗外观、竞态、载荷、官网和十项检查通过。主干 Validate 52380824252 十二项、托管 Mac TUN 52382107093、Build Desktop 52382897088 第二次完整构建和 Publish GitHub Release 52386723090 通过。回下载的七项公开文件与封存产物逐字节一致，GitHub 与加速源验证通过。

@@ -396,11 +396,15 @@ func TestConnectivityAITraceAndGoogleAIH2EndToEnd(t *testing.T) {
 }
 
 func TestCrossNICAndNetworkEventParsing(t *testing.T) {
-	if !isDisconnectedNetworkEvent("[]") || !isDisconnectedNetworkEvent(`{"services":[],"uplink":""}`) {
-		t.Fatal("disconnected network events were not recognized")
+	for _, line := range []string{"[]", `{"services":[],"uplink":""}`} {
+		if _, offline := parseNetworkEvent(line); !offline {
+			t.Fatal("disconnected network event was not recognized", line)
+		}
 	}
-	if isDisconnectedNetworkEvent(`{"services":["ethernet"],"uplink":"en9"}`) {
-		t.Fatal("active cross-NIC event misclassified as disconnected")
+	for line, name := range map[string]string{`{"services":["ethernet"],"uplink":"en9"}`: "en9", `{"uplink":"以太网 2","route":"a"}`: "以太网 2"} {
+		if got, offline := parseNetworkEvent(line); offline || got != name {
+			t.Fatal("wrong physical uplink", got, offline)
+		}
 	}
 	for _, valid := range []string{"en0", "en9", "en12"} {
 		if _, err := ValidatePhysicalInterface(valid); err != nil {
