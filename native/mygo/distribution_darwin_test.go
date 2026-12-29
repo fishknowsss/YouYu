@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,14 +70,37 @@ func TestMacDistribution(t *testing.T) {
 		}
 	}
 	mount := filepath.Join(root, "volume")
-	attach := []string{"attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg}
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", attach...).CombinedOutput(); err != nil {
-		if string(bytes.TrimSpace(out)) != "hdiutil: attach failed - Resource temporarily unavailable" {
-			t.Fatalf("attach: %v %.500s", err, out)
+	attach := func(image string) ([]byte, error) {
+		// With -verbose, diskimages-helper keeps stderr open until detach. A pipe would deadlock Wait.
+		log, err := os.CreateTemp(root, "attach-")
+		if err != nil {
+			t.Fatal(err)
 		}
-		t.Logf("temporary mount contention: %s", out)
-		time.Sleep(time.Second)
-		run("/usr/bin/hdiutil", attach...)
+		defer log.Close()
+		cmd := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-verbose", "-readonly",
+			"-nobrowse", "-noautoopen", "-mountpoint", mount, image)
+		cmd.Stdout, cmd.Stderr = log, log
+		if err := cmd.Run(); err != nil {
+			out, readErr := os.ReadFile(log.Name())
+			if readErr != nil {
+				t.Fatal(err, readErr)
+			}
+			return out, err
+		}
+		return nil, nil
+	}
+	if out, err := attach(dmg); err != nil {
+		// DiskImages locks the image file. Retrying the same inode can hit the same writer.
+		if !imageLockConflict(out) {
+			t.Fatalf("attach: %v %s", err, out[max(0, len(out)-500):])
+		}
+		t.Log("disk image locked (EAGAIN), mounting a byte-checked private copy")
+		copyPath := filepath.Join(root, "isolated.dmg")
+		run("/bin/cp", dmg, copyPath)
+		run("/usr/bin/cmp", dmg, copyPath)
+		if out, err := attach(copyPath); err != nil {
+			t.Fatalf("attach private copy: %v %s", err, out[max(0, len(out)-500):])
+		}
 	}
 	defer run("/usr/bin/hdiutil", "detach", mount)
 	fromImage := filepath.Join(mount, "YouYu.app")
@@ -178,6 +203,17 @@ func TestMacDistribution(t *testing.T) {
 	checkApp()
 	run("/usr/bin/cmp", filepath.Join(fromImage, bundle.EntryPoint(bundle.Mac)), entry)
 	t.Logf("macOS %s image launch, failed launch rollback and archive replacement passed (distribution=%t)", version, distribution)
+}
+
+func imageLockConflict(out []byte) bool {
+	status := fmt.Sprintf("DIHLDiskImageAttach() returned %d", syscall.EAGAIN)
+	for line := range bytes.Lines(out) {
+		switch string(bytes.TrimSpace(line)) {
+		case status, "hdiutil: attach failed - Resource temporarily unavailable":
+			return true
+		}
+	}
+	return false
 }
 
 func checkAdHoc(t *testing.T, path string) {
