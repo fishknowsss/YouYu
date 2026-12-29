@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -294,7 +295,7 @@ func TestLiveRouteRecovery(t *testing.T) {
 	}))
 	t.Cleanup(gateway.Close)
 	offline, _ := url.Parse(gateway.URL)
-	finish := make(chan struct{})
+	checkpoint, finish := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sub":
@@ -312,6 +313,13 @@ rules: ["MATCH,节点选择"]
 		case "/stream":
 			fmt.Fprint(w, "before")
 			w.(http.Flusher).Flush()
+			select {
+			case <-checkpoint:
+				fmt.Fprint(w, "during")
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+				return
+			}
 			select {
 			case <-finish:
 				fmt.Fprint(w, "after")
@@ -391,7 +399,18 @@ rules: ["MATCH,节点选择"]
 	if err := m.setGroup(t.Context(), SelectorName, "Healthy"); err != nil {
 		t.Fatal(err)
 	}
-	stream, err := client.Get(server.URL + "/stream")
+	// Client.Timeout includes time the server deliberately holds the body.
+	// Verify the same stream across two independently bounded phases.
+	streamCtx, cancelStream := context.WithCancel(t.Context())
+	defer cancelStream()
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, server.URL+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := time.Now()
+	streamLimit := time.AfterFunc(client.Timeout, cancelStream)
+	defer streamLimit.Stop()
+	stream, err := client.Transport.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +456,13 @@ rules: ["MATCH,节点选择"]
 		t.Fatal("no final failure timestamp")
 	}
 	since := time.UnixMilli(failed.FailedAt)
-	for deadline := since.Add(3 * time.Second); ; {
+	deadline := since.Add(3 * time.Second)
+	close(checkpoint)
+	if _, err := io.ReadFull(stream.Body, buf); err != nil || string(buf) != "during" || !streamLimit.Stop() {
+		t.Fatalf("held stream before recovery: %q after %s: %v", buf, time.Since(opened), err)
+	}
+	streamLimit.Reset(time.Until(deadline))
+	for {
 		m.cacheMu.Lock()
 		expiry := m.failover.avoidUntil["Stuck"]
 		m.cacheMu.Unlock()
@@ -459,14 +484,14 @@ rules: ["MATCH,节点选择"]
 		t.Fatal("new streams not using replacement", err)
 	}
 	elapsed := time.Since(since)
-	t.Logf("third completed TCP failure to first new successful HTTP response: %s, health probes=%d", elapsed, health.Load())
+	t.Logf("held before third failure=%s, third failure to new response=%s, health probes=%d", since.Sub(opened), elapsed, health.Load())
 	if elapsed > 3*time.Second {
 		t.Errorf("delivery took %s", elapsed)
 	}
 	close(finish)
 	tail, err := io.ReadAll(stream.Body)
-	if err != nil || string(tail) != "after" {
-		t.Fatal("background switch interrupted an existing stream", err)
+	if err != nil || string(tail) != "after" || time.Now().After(deadline) {
+		t.Fatalf("held stream after recovery: %q after %s: %v", tail, time.Since(since), err)
 	}
 	snap := callSnapshot(t, s, "getSnapshot", "[]")
 	if snap.CurrentNode != "Healthy" || snap.Strategy != "auto" || health.Load() == 0 {

@@ -1,0 +1,92 @@
+name: Windows route comparison
+
+on:
+  push:
+    branches: [fix/subscription-continuity]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52550815252
+          artifact-ids: 18157886113
+          path: native/mygo/.cache/runtime
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify Windows core from acf6867 and use isolated loopback fixtures
+        shell: pwsh
+        run: |
+          node --input-type=module -e "import {verifiedRuntime} from './native/mygo/product/runtime.mjs';console.log(verifiedRuntime(false).binarySha256)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dest = New-Item -ItemType Directory "$env:RUNNER_TEMP/route-core"
+          Copy-Item native/mygo/.cache/runtime/mihomo-lean.exe "$dest/mihomo.exe"
+          "YOUYU_MIHOMO_DIR=$dest" >> $env:GITHUB_ENV
+      - name: Add the old timing control to the same core and delay the local response by 2150 ms
+        shell: python
+        run: |
+          from pathlib import Path
+          import json
+          test = Path("native/mygo/internal/biz/route_recovery_test.go").resolve()
+          d = Path(".cache/review").resolve()
+          d.mkdir(parents=True, exist_ok=True)
+          src = test.read_text()
+          i = src.index("func TestLiveRouteRecovery(")
+          j = src.index("func TestRouteRecoveryPolicy", i)
+          case = src[i:j].replace("TestLiveRouteRecovery(", "TestPairedRecovery(")
+          case = case.replace('case "/stream":', '''case "/legacy":
+                      fmt.Fprint(w, "before")
+                      w.(http.Flusher).Flush()
+                      select {
+                      case <-finish:
+                          fmt.Fprint(w, "after")
+                      case <-r.Context().Done():
+                      }
+                  case "/stream":''')
+          case = case.replace('fmt.Fprint(w, "ok")', '''time.Sleep(2150 * time.Millisecond)
+                      fmt.Fprint(w, "ok")''')
+          case = case.replace("opened := time.Now()", '''legacyStart := time.Now()
+              legacy, err := client.Get(server.URL + "/legacy")
+              if err != nil {t.Fatal(err)}
+              defer legacy.Body.Close()
+              head := make([]byte,6)
+              if _, err := io.ReadFull(legacy.Body,head); err != nil || string(head) != "before" {t.Fatal("old stream did not open",err)}
+              opened := time.Now()''')
+          case = case.replace('close(finish)', '''oldAge := time.Since(legacyStart)
+              close(finish)''')
+          case = case.replace('snap := callSnapshot(t, s, "getSnapshot", "[]")', '''oldTail, oldErr := io.ReadAll(legacy.Body)
+              timeout := errors.Is(oldErr, context.DeadlineExceeded)
+              t.Logf("PAIRED oldAge=%s oldDeadline=%t oldTail=%q oldErr=%v phasedTail=%q", oldAge, timeout, oldTail, oldErr, tail)
+              if !timeout && (oldErr != nil || string(oldTail) != "after") {t.Fatal("unexpected old error",oldErr)}
+              snap := callSnapshot(t, s, "getSnapshot", "[]")''')
+          assert case.count("2150 * time.Millisecond") == case.count("PAIRED") == case.count("legacyStart :=") == 1
+          overlay = d / "compare.go"
+          overlay.write_text(src.replace('import (', 'import (\n\t"errors"',1) + '\n' + case)
+          (d / 'compare.json').write_text(json.dumps({'Replace': {str(test):str(overlay)}}))
+      - name: Compare held streams and repeat normal recovery
+        shell: pwsh
+        run: |
+          $overlay = (Resolve-Path .cache/review/compare.json).Path
+          go -C native/mygo test -race "-overlay=$overlay" -timeout=6m -v -count=5 -run '^Test(LiveRouteRecovery|PairedRecovery)$' ./internal/biz | Tee-Object -FilePath "$env:RUNNER_TEMP/paired.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = Get-Content "$env:RUNNER_TEMP/paired.log"
+          if (($log -match '--- PASS: TestLiveRouteRecovery').Count -ne 5 -or ($log -match '--- PASS: TestPairedRecovery').Count -ne 5) { throw 'Missing route trial' }
+          if (-not ($log -match 'oldDeadline=true.*phasedTail="after"')) { throw 'No matched timeout observed' }
