@@ -23,9 +23,9 @@ const here = resolve(import.meta.dirname, '..');
 const root = resolve(here, '../..');
 const win = process.platform === 'win32';
 const recipe = join(import.meta.dirname, 'build-mihomo-lean.mjs');
-const bin = join(here, '.cache/runtime', win ? 'mihomo-lean.exe' : 'mihomo-lean');
-const sourceBundle = join(here, '.cache/runtime/mihomo-source.tar.gz');
-const meta = join(here, '.cache/runtime/mihomo-lean.json');
+const runtime = join(here, '.cache/runtime');
+export const runtimeFiles = [win ? 'mihomo-lean.exe' : 'mihomo-lean', 'mihomo-source.tar.gz', 'mihomo-lean.json'];
+const [bin, sourceBundle, meta] = runtimeFiles.map((name) => join(runtime, name));
 const manifest = JSON.parse(readFileSync(join(root, 'resources/mihomo/manifest.json'), 'utf8'));
 export function sha256(path) {
   const hash = createHash('sha256');
@@ -47,6 +47,11 @@ export function verifiedRuntime(buildIfMissing = true) {
     if (!buildIfMissing || process.env.GITHUB_WORKFLOW === 'Validate') throw new Error('内核缓存不完整');
     execFileSync(process.execPath, [recipe], { cwd: root, stdio: 'inherit', windowsHide: true });
   }
+  return inspectRuntime(runtime);
+}
+
+export function inspectRuntime(directory) {
+  const [bin, sourceBundle, meta] = runtimeFiles.map((name) => join(directory, name));
   const m = JSON.parse(readFileSync(meta, 'utf8'));
   const expected = win ? 'windows-x64-client-gvisor' : 'mac-arm64-client-gvisor';
   if (

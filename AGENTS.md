@@ -36,7 +36,7 @@
 - **跨层改动顺序**：凡涉及前后端新增配置或 RPC，先同步 `src/shared/ipc.ts`、`native/mygo/internal/biz/types.go`、`window_request.go`、`settings.go` 与 `site/demo-api.ts`，先过 `tests/tooling/ipcContract.test.ts` 再改页面或业务细节。
 - **实窗预检**：改动前端、设置或迁移逻辑后，先运行 `npm run test:window:ci`。本机从当前源码构建，跑设置与迁移用例，并与 Validate 共用 `YOUYU_VERIFY_DELIVERY=1`、`YOUYU_VERIFY_HIBERNATE=1`、`YOUYU_VERIFY_EXPANDED=1`，会聚焦验收窗口。两端检查全屏、最大化及顶栏双击已禁用，不进入全屏空间。Windows 另验手动调整大小，仅在一次性托管 Windows 中用系统快捷键验证左右贴靠和恢复。依赖和内核已就绪时目标 30 秒内完成。此入口不替代双端竞态、产品、外观或分发门禁。
 - **提交前必跑门禁**：
-  - 快速并行门禁：`npm run check:fast`（并行执行类型、lint、格式、vet、Vitest、Go 测试、Worker 检查与 Windows amd64 交叉编译测试/vet；带 `--full` 或 `npm run check:local` 另含 `site:build` 与 `validate:repo`）。
+  - 快速并行门禁：`npm run check:fast`（并行执行类型、lint、格式、vet、Vitest、Go 测试、Worker 检查与 Windows amd64 交叉编译测试/vet；带 `--full` 或 `npm run check:local` 另含隔离重建并比对演示的 `site:verify` 与 `validate:repo` 等价检查）。`check:changed` 和 `--only` 仅用于开发反馈。提交后可运行 `npm run check:merge` 核对本机快进候选和两个 Worker 干构建，仍需按改动范围完成下列验证。
   - 基础必检（完整无缓存等价入口）：`npm run typecheck && npm run lint && npm run format:check && npm run vet && npm test && npm run test:worker` + Windows amd64 交叉编译测试与 vet（`cd native/mygo && GOOS=windows GOARCH=amd64 go test -c ./internal/biz && GOOS=windows GOARCH=amd64 go test -c . && rm -f biz.test.exe mygo.test.exe && GOOS=windows GOARCH=amd64 go vet ./...`）。
   - 涉及 `src/renderer/**`、`src/shared/**` 或 `site/**`：必须跑 `npm run site:build`（有视觉变化再跑 `npm run site:screenshots`）与 `npm run validate:repo`，确保 `docs/demo/` 与生成页和提交一致。
   - 涉及原生窗口、代理或生命周期：补跑 `npm run test:race`、`npm run test:payload`、`YOUYU_VERIFY_APPEARANCE=1 YOUYU_USE_BUILT=1 npm run test:window`、`YOUYU_USE_BUILT=1 npm run test:hibernate`。

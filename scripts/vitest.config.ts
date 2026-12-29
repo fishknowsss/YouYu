@@ -12,7 +12,17 @@ export default defineConfig({
   test: {
     hookTimeout: 15_000,
     testTimeout: 15_000,
-    exclude: [...configDefaults.exclude, 'cloudflare/**/test/**', 'docs/archive/**'],
+    exclude: [
+      ...configDefaults.exclude,
+      'cloudflare/**/test/**',
+      'docs/archive/**',
+      '**/.cache/**',
+      '**/out/**',
+      'output/**',
+      'release/**',
+      'release-archive/**',
+      'coverage/**'
+    ],
     coverage: {
       provider: 'v8',
       enabled: process.env.YOUYU_TEST_COVERAGE === '1',

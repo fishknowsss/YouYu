@@ -1,34 +1,66 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
+import { contractTests, mergeCandidate, workerBuilds } from './check-scope.mjs';
+import { localPlan } from './check-options.mjs';
 import { runPool } from './check-pool.mjs';
 import { desktopFiles } from './desktop-release.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const native = join(root, 'native/mygo');
 const cacheDir = join(root, 'node_modules/.cache/youyu-check');
-const full = process.argv.includes('--full');
 const ciChecks = process.argv.includes('--ci-checks');
 const ciRuntime = process.argv.includes('--ci-runtime');
 const corePreflight = process.argv.includes('--core-preflight');
 const ciCore = process.argv.includes('--ci-core');
 const ciDist = process.argv.includes('--ci-dist');
 const ci = ciChecks || ciRuntime || corePreflight || ciCore || ciDist;
-const noCache = ci || process.argv.includes('--no-cache');
+if (ci && process.argv.length !== 3) throw new Error('CI 检查不能与其他范围组合');
+const plan = ci ? undefined : localPlan(process.argv.slice(2), root);
+const noCache = ci || plan.noCache;
+if (plan) {
+  if (plan.files) console.log('Changed:', plan.files.length, plan.files.join(', '));
+  console.log('Local', plan.mode, noCache ? '(no tool caches)' : '(incremental)', plan.tasks.join(', '));
+  if (plan.filters.length) console.log('Vitest:', plan.filters.join(', '));
+  if (['changed', 'only'].includes(plan.mode)) console.log('局部反馈，提交前仍须执行完整检查');
+  if (plan.plan) process.exit(0);
+}
+const candidate = plan?.mode === 'merge' ? mergeCandidate(root) : undefined;
 const win = process.platform === 'win32';
 
 if (!noCache) mkdirSync(cacheDir, { recursive: true });
 
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
+if (candidate) {
+  // Disable user test selection (including persistent go env -w values) only for the merge gate.
+  env.GOFLAGS = '-count=1';
+}
 for (const name of win ? ['go', 'mingw64'] : ['go']) {
   const binary = name === 'go' ? 'go' : 'gcc';
   const local = join(root, '.cache', name, 'bin');
   if (existsSync(join(local, binary + (win ? '.exe' : '')))) env.PATH = (env.PATH || '') + delimiter + local;
 }
 
-const bin = (name) => join(root, 'node_modules/.bin', win ? name + '.cmd' : name);
+const cli = {
+  tsc: 'typescript/bin/tsc',
+  eslint: 'eslint/bin/eslint.js',
+  prettier: 'prettier/bin/prettier.cjs',
+  vitest: 'vitest/vitest.mjs',
+  wrangler: 'wrangler/bin/wrangler.js'
+};
+const tool = (name, program, args) =>
+  runTask(name, process.execPath, [join(root, 'node_modules', cli[program]), ...args]);
 
 function runTask(name, program, args, options = {}) {
   const started = performance.now();
@@ -38,14 +70,14 @@ function runTask(name, program, args, options = {}) {
       env: options.env ? { ...env, ...options.env } : env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-      shell: win && program.endsWith('.cmd')
+      shell: false
     });
     let output = '';
-    child.stdout.on('data', (chunk) => {
-      output += chunk.toString('utf8');
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      output += chunk;
     });
-    child.stderr.on('data', (chunk) => {
-      output += chunk.toString('utf8');
+    child.stderr.setEncoding('utf8').on('data', (chunk) => {
+      output += chunk;
     });
     child.once('error', (error) => {
       resolveTask({
@@ -55,7 +87,8 @@ function runTask(name, program, args, options = {}) {
         output: output + '\n' + (error.stack || error.message)
       });
     });
-    child.once('close', (code) => {
+    child.once('close', (code, signal) => {
+      if (code !== 0) output += '\n' + (signal || 'exit ' + code);
       resolveTask({ name, ok: code === 0, ms: performance.now() - started, output });
     });
   });
@@ -67,16 +100,13 @@ async function runWindowsCrossCheck() {
   const crossEnv = { GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' };
   try {
     const steps = await Promise.all([
-      runTask('win:test-c:biz', 'go', ['test', '-c', '-o', join(dir, 'biz.test.exe'), './internal/biz'], {
-        cwd: native,
-        env: crossEnv
-      }),
-      runTask('win:test-c:root', 'go', ['test', '-c', '-o', join(dir, 'mygo.test.exe'), '.'], {
-        cwd: native,
-        env: crossEnv
-      }),
-      runTask('win:vet', 'go', ['vet', './...'], { cwd: native, env: crossEnv })
+      runTask('win:test-c', 'go', ['test', '-c', '-o', dir, './internal/biz', '.'], { cwd: native, env: crossEnv }),
+      runTask('win:vet', 'go', ['vet', './...'], { cwd: native, env: crossEnv }),
+      runTask('win:vet:tagged', 'go', ['vet', '-tags', 'youyucheck', './...'], { cwd: native, env: crossEnv })
     ]);
+    for (const binary of ['biz.test.exe', 'mygo.test.exe']) {
+      if (!existsSync(join(dir, binary))) steps.push({ name: 'win:test-c', ok: false, output: '未生成 ' + binary });
+    }
     const failed = steps.filter((s) => !s.ok);
     return {
       name: 'win:cross',
@@ -89,21 +119,34 @@ async function runWindowsCrossCheck() {
   }
 }
 
-const tscArgs = ['--noEmit'];
-if (!noCache) tscArgs.push('--incremental', '--tsBuildInfoFile', join(cacheDir, 'tsconfig.tsbuildinfo'));
+const tscArgs = (worker) => {
+  const args = worker ? ['-p', 'cloudflare/tsconfig.json'] : ['--noEmit'];
+  if (!noCache)
+    args.push(
+      '--incremental',
+      '--tsBuildInfoFile',
+      join(cacheDir, worker ? 'worker.tsbuildinfo' : 'tsconfig.tsbuildinfo')
+    );
+  return args;
+};
 
 const eslintArgs = ['--config', 'scripts/eslint.config.js', '.', '--max-warnings', '0'];
-if (!noCache) eslintArgs.push('--cache', '--cache-location', join(cacheDir, 'eslintcache'));
+if (!noCache)
+  eslintArgs.push('--cache', '--cache-strategy', 'content', '--cache-location', join(cacheDir, 'eslintcache'));
 
 const prettierArgs = ['--check', '.'];
-if (!noCache) prettierArgs.push('--cache', '--cache-location', join(cacheDir, 'prettiercache'));
+if (!noCache)
+  prettierArgs.push('--cache', '--cache-strategy', 'content', '--cache-location', join(cacheDir, 'prettiercache'));
 
-const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/test'].flatMap((dir) =>
-  readdirSync(join(root, dir))
-    .filter((name) => name.endsWith('.test.mjs'))
-    .sort()
-    .map((name) => `${dir}/${name}`)
-);
+function workerTests() {
+  return ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/test'].flatMap((dir) => {
+    const tests = readdirSync(join(root, dir))
+      .filter((name) => name.endsWith('.test.mjs'))
+      .sort();
+    if (!tests.length) throw new Error('缺少 Worker 测试 ' + dir);
+    return tests.map((name) => dir + '/' + name);
+  });
+}
 
 const startedAll = performance.now();
 
@@ -173,71 +216,119 @@ if (ciRuntime) {
   // The installer mutex is session-wide, including for disposable destinations.
   if (win) taskFactories.push(desktop('uninstall'));
 } else {
-  taskFactories.push(
-    () =>
-      runTask('vitest', bin('vitest'), [
-        'run',
-        '--config',
-        'scripts/vitest.config.ts',
-        ...(ciChecks ? ['--maxWorkers=2'] : [])
-      ]),
-    () => runTask('lint', bin('eslint'), eslintArgs),
-    () => runTask('typecheck', bin('tsc'), tscArgs),
-    () => runTask('format:check', bin('prettier'), prettierArgs),
-    () => runTask('test:worker', process.execPath, ['--import', 'tsx', '--test', ...workerTests]),
-    () => runTask('typecheck:worker', bin('tsc'), ['-p', 'cloudflare/tsconfig.json'])
-  );
-
-  if (ciChecks) {
-    for (const name of ['download', 'site'])
-      taskFactories.push(() =>
-        runTask('build:worker:' + name, bin('wrangler'), [
+  const vitest = ['run', '--config', 'scripts/vitest.config.ts'];
+  if (ciChecks) vitest.push('--maxWorkers=2');
+  else if (plan.jobs) vitest.push('--maxWorkers=' + Math.min(plan.jobs, availableParallelism()));
+  const node = (name, ...args) => runTask(name, process.execPath, args);
+  const tasks = {
+    doctor: () => node('doctor', 'scripts/dev-env.mjs'),
+    'test:go': () => node('test:go', 'scripts/desktop.mjs', 'test', '--parallel'),
+    vitest: () => tool('vitest', 'vitest', [...vitest, ...(plan?.filters ?? [])]),
+    contracts: () => tool('contracts', 'vitest', [...vitest, ...contractTests]),
+    lint: () => tool('lint', 'eslint', eslintArgs),
+    typecheck: () => tool('typecheck', 'tsc', tscArgs(false)),
+    'format:check': () => tool('format:check', 'prettier', prettierArgs),
+    'test:worker': () => node('test:worker', '--import', 'tsx', '--test', ...workerTests()),
+    'typecheck:worker': () => tool('typecheck:worker', 'tsc', tscArgs(true)),
+    vet: () => node('vet', 'scripts/desktop.mjs', 'vet'),
+    'win:cross': runWindowsCrossCheck,
+    'site:verify': () => node('site:verify', 'scripts/build-site.mjs', '--check'),
+    repo: () => node('repo', 'scripts/validate-repository-hygiene.mjs'),
+    'site:check': async () => {
+      const sync = await node('site:check', 'scripts/sync-site-release.mjs', '--check');
+      if (!sync.ok) return sync;
+      const phase = await node('site:check', 'scripts/release-phase.mjs', 'check');
+      return { ...phase, ms: sync.ms + phase.ms, output: sync.output + phase.output };
+    }
+  };
+  for (const name of workerBuilds) {
+    const target = name.split(':').at(-1);
+    tasks[name] = async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'youyu-worker-'));
+      try {
+        const result = await tool(name, 'wrangler', [
           'deploy',
           '--config',
-          'cloudflare/youyu-' + name + '/wrangler.toml',
+          'cloudflare/youyu-' + target + '/wrangler.toml',
           '--dry-run',
           '--outdir',
-          'out/worker-' + name
-        ])
-      );
-  } else {
-    taskFactories.push(
-      () => runTask('test:go', process.execPath, [join(root, 'scripts/desktop.mjs'), 'test']),
-      () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
-      () => runWindowsCrossCheck()
-    );
+          dir
+        ]);
+        if (result.ok && !readdirSync(dir).some((file) => file.endsWith('.js'))) {
+          result.ok = false;
+          result.output += '\n缺少 Worker 干构建产物';
+        }
+        return result;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
   }
+  const selected = ciChecks
+    ? ['vitest', 'lint', 'typecheck', 'format:check', 'test:worker', 'typecheck:worker', ...workerBuilds]
+    : plan.tasks;
+  for (const name of selected) {
+    if (!Object.hasOwn(tasks, name)) throw new Error('缺少检查 ' + name);
+    taskFactories.push(async () => {
+      const started = performance.now();
+      let result;
+      try {
+        result = await tasks[name]();
+      } catch (error) {
+        result = { name, ok: false, ms: performance.now() - started, output: error.stack || error.message };
+      }
+      if (!ci) printResult(result);
+      return result;
+    });
+  }
+}
 
-  if (full) {
-    taskFactories.push(() =>
-      runTask('site:build+repo', process.execPath, [
-        '-e',
-        `import { execFileSync } from 'node:child_process';
-      execFileSync(process.execPath, ['scripts/build-site.mjs'], { stdio: 'inherit' });
-      execFileSync(process.execPath, ['scripts/validate-repository-hygiene.mjs'], { stdio: 'inherit' });
-      execFileSync(process.execPath, ['scripts/sync-site-release.mjs', '--check'], { stdio: 'inherit' });
-      execFileSync(process.execPath, ['scripts/release-phase.mjs','check'], { stdio: 'inherit' });`
-      ])
-    );
+function printResult(item) {
+  if (item.ok && (plan?.verbose || ciCore || ciDist || ciRuntime || corePreflight)) console.log(item.output.trim());
+  const icon = item.ok ? 'PASS' : 'FAIL';
+  console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
+  if (!item.ok) console.error(`\n--- ${item.name} ---\n${item.output.trim()}`);
+  if (item.ok && !plan?.verbose && item.name === 'test:go') {
+    for (const line of item.output.match(/^(?:Mihomo|Go cases): .+$/gm) ?? []) console.log(line);
   }
 }
 
 // Keep delta downloads and replay out of the fresh WebView2 installation handshake.
-const results = await runPool(taskFactories, ci, ciDist && win ? 1 : undefined);
+const results = await runPool(taskFactories, ci, ciDist && win ? 1 : plan?.jobs);
 const totalMs = performance.now() - startedAll;
 
-for (const item of results.sort((a, b) => b.ms - a.ms)) {
-  if (item.ok && (ciCore || ciDist || ciRuntime || corePreflight)) console.log(item.output.trim());
-  const icon = item.ok ? 'PASS' : 'FAIL';
-  console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
+results.sort((a, b) => b.ms - a.ms);
+if (ci) {
+  for (const item of results) printResult(item);
+} else {
+  if (candidate) {
+    const current = mergeCandidate(root);
+    if (current.head !== candidate.head || current.main !== candidate.main) throw new Error('验证期间提交或主干已变化');
+  }
+  const report = {
+    mode: plan.mode,
+    incremental: !noCache,
+    candidate,
+    files: plan.files,
+    filters: plan.filters,
+    startedAt: new Date(Date.now() - totalMs).toISOString(),
+    totalMs,
+    checks: results.map(({ name, ok, ms }) => ({ name, ok, ms }))
+  };
+  const dir = join(root, '.cache', 'checks');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, plan.mode + '.json');
+  const tmp = file + '.' + process.pid;
+  writeFileSync(tmp, JSON.stringify(report, null, 2) + '\n');
+  renameSync(tmp, file);
+  console.log('Slowest:', results[0].name, '| .cache/checks/' + plan.mode + '.json');
 }
 
 const failed = results.filter((item) => !item.ok);
 if (failed.length > 0) {
-  for (const item of failed) {
-    console.error(`\n--- ${item.name} ---\n${item.output.trim()}`);
-  }
+  if (!ci) console.error('修复后局部复测  npm run check:fast -- --only ' + failed.map(({ name }) => name).join(','));
   process.exitCode = 1;
 } else {
+  if (candidate) console.log('Verified local candidate', candidate.head, 'on main', candidate.main);
   console.log(`\nAll ${results.length} checks passed in ${(totalMs / 1000).toFixed(2)}s`);
 }

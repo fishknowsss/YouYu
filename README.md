@@ -186,6 +186,26 @@ npm run build
 | `npm run test:worker`、`npm run typecheck:worker` | 边缘下载代理与官网 Worker 本地测试 |
 | `npm run site:build`、`npm run validate:repo` | 生成官网与演示，核对已发布版本、接口清单及仓库 |
 
+### 日常迭代
+
+新工作树先运行 `npm run dev:setup`。它并行准备 Go 依赖和缺失的 npm 安装，保留已有的 `node_modules`。如果主工作树有匹配的 Mihomo，就复制内核、源码包和构建记录并按当前源码校验。缓存缺失或过期时，仍按上面的步骤构建和验证。用 `npm run dev:doctor` 查看模块实际使用的 Go 版本、平台工具、直接依赖和内核状态。
+
+| 需要做什么 | 命令 |
+| --- | --- |
+| 用演示数据热更新界面，只监听本机回环地址 | `npm run dev:demo`，网址可加 `?mode=easy&theme=dark` |
+| 保存即复测，或持续检查类型 | `npm run test:watch -- appBehavior`、`npm run typecheck:watch` |
+| 精确运行 Go 测试，缺失或跳过时失败 | `npm run test:case -- ./internal/biz TestReleaseSamples/sustained`、`npm run test:case -- . TestNativeDeadline --tagged` |
+| 只核对 IPC 和规则集契约 | `npm run check:fast -- --only contracts` |
+| 查看本分支的检查范围 | `npm run check:changed -- --plan`，去掉 `--plan` 即执行 |
+| 提交前检查 | `npm run check:fast`，或用 `npm run check:local` 加验官网和仓库 |
+| 核对已提交的本地合入候选 | `npm run check:merge` |
+
+`check:changed` 默认从与本地 main 的共同祖先算起，包括分支提交、暂存、未暂存及未跟踪文件。加 `--base HEAD` 可只看未提交的改动。删除文件、范围不明或没有改动时回到完整检查。局部复测使用 `npm run check:fast -- --only lint,vitest`，多个任务用逗号分隔。局部结果只用于开发反馈。
+
+本机检查可加 `--jobs 3` 控制顶层并发，`--verbose` 查看通过项的输出，`--no-cache` 关闭 TypeScript、ESLint 和 Prettier 的增量缓存。每种范围的最近耗时和结果写入 `.cache/checks/`。Go 用例每轮实际执行，缺少打包内核时部分回环用例会跳过。
+
+`check:local` 在临时目录重建演示并与 `docs/demo/` 逐文件比较，单独运行用 `npm run site:verify`。生成文件有变化时，运行 `npm run site:build` 后核对差异。`check:merge` 在干净提交上执行无增量缓存的完整检查、环境核对和两个 Worker 干构建，验证前后检查本地 main 与候选提交可快进且没有变化。它不执行合并、推送或部署。涉及客户端的改动仍需对应实窗、竞态和双端验证。
+
 原生应用和构建脚本位于 [native/mygo](native/mygo)，业务代码位于 [internal/biz](native/mygo/internal/biz)，共享前端位于 [src](src)。[site](site) 只包含官网模板和无真实用户数据的演示。Cloudflare Workers 独立维护在 [cloudflare/](cloudflare)：[cloudflare/youyu-download](cloudflare/youyu-download) 为安装包、更新描述与规则集边缘下载代理（`dl.fishknowsss.com`），[cloudflare/youyu-site](cloudflare/youyu-site) 为主官网静态资源部署配置（`youyu.fishknowsss.com`）。
 
 发布分两步进行。先在官网、下载加速源和 GitHub Pages 部署并核验增量补丁，保留旧版下载入口。正式版公开后再切换官网版本和签名更新描述，同时保留上一版补丁供中途断开的下载续传。

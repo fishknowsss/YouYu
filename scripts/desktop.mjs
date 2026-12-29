@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { goTest, testBinary } from './go-test.mjs';
+import { runLocalTests, runNamedTest } from './local-go.mjs';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -324,6 +325,20 @@ switch (action) {
         if (process.env.YOUYU_SKIP_TEMP_MAC_DIST !== '1') tests.push('TestMacDistribution');
         await testMacInstallation(...tests);
       }
+      break;
+    }
+    if (action === 'test' && process.argv[3] === '--case') {
+      await runNamedTest(process.argv.slice(4));
+      break;
+    }
+    if (
+      action === 'test' &&
+      process.argv.includes('--parallel') &&
+      !process.env.GITHUB_ACTIONS &&
+      process.env.YOUYU_TEST_COVERAGE !== '1' &&
+      (!process.env.GOFLAGS || process.env.GOFLAGS === '-count=1')
+    ) {
+      await runLocalTests(findYouyuCheckPackages());
       break;
     }
     if (action === 'ci-race') {
