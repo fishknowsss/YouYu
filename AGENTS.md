@@ -31,6 +31,11 @@
 - 仅在隔离临时目录与回环服务中运行测试，严禁读取私有订阅或真实用户数据。
 - 文档维护：根级 `LOG.md` 仅保留最近 2–3 版（`<= 150` 行），早期记录归档至 `docs/archive/`；`CHANGELOG.md` 面向真实用户用直白语言书写，禁放代码符号与技术黑话。
 
+## GitHub Actions 失败判断
+- macOS、Windows 和 Linux 采用同一标准。先看首个错误，区分等待超时和操作完成后的结果错误。优先对照同一提交或标签、相同关键输入下的已有记录，必要时按[项目 CI 流程](docs/release-packaging.md#ci-与环境)复测，保留原时限、断言和覆盖范围。
+- GitHub 服务中断、多个无关步骤同步变慢，或独立对照指向冷启动、调度、资源争用等短时波动时，原检查通过即可按环境问题结案。简述依据即可，无需追查宿主机细节、反复跑全量或列入产品待办。
+- 仅凭重跑成功不作归因。若最终状态错误、有数据竞争、校验不一致，或正常负载下反复出现同一故障，继续排查代码和测试。
+
 ## Agent 开工与交接规范（Codex / 本地 Agent）
 - **开工必读**：先读 `AGENTS.md` → `LOG.md`（确认最新架构决策与已知边界）→ 涉及构建发版时再读 `docs/release-packaging.md`；随后检查 `git status` 与 `git log --max-count=5 --oneline`，基于最新 `main` 切 `fix/*` 或 `feature/*` 分支开发。
 - **跨层改动顺序**：凡涉及前后端新增配置或 RPC，先同步 `src/shared/ipc.ts`、`native/mygo/internal/biz/types.go`、`window_request.go`、`settings.go` 与 `site/demo-api.ts`，先过 `tests/tooling/ipcContract.test.ts` 再改页面或业务细节。

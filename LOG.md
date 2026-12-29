@@ -15,17 +15,14 @@
 - 新工作树运行 `npm run dev:setup`。日常用 `check:changed` 选择检查，提交前用 `check:fast`，提交后用 `check:merge` 核对可快进的候选。局部结果不能代替全量验证。
 - 本机无打包内核的三轮热缓存对照中，完整检查中位数从 18.48 秒降至 11.11 秒。带内核的 Go 单次对照从 60.48 秒降至 40.93 秒。有内核时两种调度均通过 726 条、按条件跳过 12 条，逐名一致。
 - 连接页测试曾跨过 1.2 秒轮询周期，把已经断开的模拟连接重新显示。现在分别核对即时移除和下一次无旧游标的完整刷新。Windows 线路恢复从第三次失败起计时，新请求和旧连接末段都须在 3 秒内完成。
-- `c14929f` 的[主干检查](https://github.com/fishknowsss/YouYu/actions/runs/52576488191)首轮 12 项通过。[手动全量](https://github.com/fishknowsss/YouYu/actions/runs/52577171622)首次在 Mac 临时镜像挂载时连续两次遇到文件锁冲突，单项重跑通过。独占锁下原路径等待 1 秒仍失败。现仅遇到 `EAGAIN` 时改挂逐字节核对过的私有副本。隔离实测原件损坏、副本不同或副本也被锁时均失败。首次占用进程未知。
+- Mac 临时镜像挂载遇到[文件锁冲突](https://github.com/fishknowsss/YouYu/actions/runs/52577171622)时，仅对 `EAGAIN` 改挂逐字节核对的私有副本。原件损坏、副本不同或仍被锁均会失败。[双端全量验收](https://github.com/fishknowsss/YouYu/actions/runs/52582393100)首轮 12 项通过。
+- Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
 
 - [2.5.0](docs/archive/LOG-2.5.0.md)（2026-12-29，`c54a6b9`）更新首页航线、节点与连接列表、设置和官网。[七项资产发布](https://github.com/fishknowsss/YouYu/actions/runs/52386723090)后，已核对[双端升级、回退、断点续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52387186778)。保留 2.4.13 补丁。
 - [2.4.13](docs/archive/LOG-2.4.13.md)（2026-12-28，`491b710`）为检查更新和安装前复核增加错峰备用请求，仅代理模式保持原限制。这次发布后，补丁改为先预部署，三源连续两轮验收后再公开。[公开包回验](https://github.com/fishknowsss/YouYu/actions/runs/52216634982)通过。
 - [2.4.12](docs/archive/LOG-2.4.12.md)（2026-12-28，`a6cc27b`）Windows 卸载只清理已确认归属的文件。更早版本升级须使用完整安装包，避免旧助手误删同目录文件。[卸载与回退验收](https://github.com/fishknowsss/YouYu/actions/runs/52208007303)通过。
-
-## 待跟踪
-
-2.5.0 验收时，Windows 曾在重载规则期间读到旧主题，另有一次安装窗口未在 25 秒内就绪。后续复测通过，首次原因仍未查明。再现时保留设置写入顺序和 WebView2 首次响应时序，沿用原时限。
 
 ## 历史入口
 
