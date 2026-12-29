@@ -440,9 +440,7 @@ func (s *Service) restoreBackup(ctx context.Context, token string) (AppSnapshot,
 	s.mihomo.lastFetchPath, s.mihomo.lastFetchedAt = "", time.Time{}
 	s.mihomo.mu.Unlock()
 	s.applyDelayTestConfigIfChanged(before, after)
-	s.bumpSubscriptionRevision()
-	s.reconcileSubscriptionFiles(before, after)
-	s.reconcileUserinfoCacheLocked(after)
+	s.finishProfileEdit(before, after, true)
 	s.notifySettingsChanged(after)
 	s.notifyDesktop()
 	return s.ReadSnapshot(ctx)

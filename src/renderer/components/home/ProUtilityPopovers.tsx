@@ -5,6 +5,7 @@ import { toVisibleDiagnosticText } from '../../../shared/userFacingCopy';
 import { toDiagnosticActionMessage, type ActionMessage } from '../../actionMessages';
 import { DesktopMaterial } from '../../desktop/Material';
 import { formatBytes } from '../../desktop/updatePresentation';
+import { nodeScope } from '../../nodeMeasurements';
 import {
   formatConnectionRule,
   formatConnectionTarget,
@@ -27,11 +28,11 @@ type Preview = {
 
 const emptyPreview: Preview = { connections: [], count: 0, loading: false, error: '' };
 
-function useConnectionsPreview(open: boolean, snapshot: AppSnapshot) {
+function useConnectionsPreview(scope?: string) {
   const [preview, setPreview] = useState(emptyPreview);
   useEffect(() => {
     const read = window.youyu?.getConnections;
-    if (!open || !read) {
+    if (!scope || !read) {
       setPreview(emptyPreview);
       return;
     }
@@ -67,7 +68,7 @@ function useConnectionsPreview(open: boolean, snapshot: AppSnapshot) {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [open, snapshot.activeSubscriptionId, snapshot.subscriptionRevision, snapshot.network?.mixedPort]);
+  }, [scope]);
   return preview;
 }
 
@@ -121,7 +122,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
     count: previewCount,
     loading: previewLoading,
     error: previewError
-  } = useConnectionsPreview(connectionsOpen && running, snapshot);
+  } = useConnectionsPreview(connectionsOpen && running ? nodeScope(snapshot) : undefined);
 
   const snapshotConnectionsCount = running ? (snapshot.runtime?.activeConnections ?? 0) : 0;
   const displayConnectionsCount =

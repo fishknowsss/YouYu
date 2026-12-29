@@ -40,10 +40,18 @@ func (s *Service) recoverSubscriptionStorage(st AppSettings) {
 }
 
 // Only a completed settings transaction decides which sources are still owned.
-func (s *Service) reconcileSubscriptionFiles(before, after AppSettings) {
-	if len(before.Subscriptions) != 0 && !profilesEqual(before.Subscriptions, after.Subscriptions) {
+func (s *Service) finishProfileEdit(before, after AppSettings, activeChanged bool) {
+	if !profilesEqual(before.Subscriptions, after.Subscriptions) {
 		s.pruneSubscriptionState(after)
+		s.reconcileSubscriptionFiles(before, after)
+		s.reconcileUserinfoCacheLocked(after)
 	}
+	if activeChanged {
+		s.subscriptionUpdated(true)
+	}
+}
+
+func (s *Service) reconcileSubscriptionFiles(before, after AppSettings) {
 	if err := s.mihomo.pruneSubscriptions(before, after); err != nil {
 		s.logs.Append("旧订阅缓存未能完全清理，将重试")
 	}

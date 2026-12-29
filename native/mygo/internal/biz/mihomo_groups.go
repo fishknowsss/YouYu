@@ -105,7 +105,7 @@ func (g *groupMembers) selector() (string, mihomoProxyItem, bool) {
 func (g *groupMembers) selectorExcluding(excluded map[string]bool) (string, mihomoProxyItem, bool) {
 	proxies := g.groups
 	if !excluded[SelectorName] {
-		if item, ok := proxies[SelectorName]; ok && len(item.All) > 0 && len(g.collect(item.All)) > 0 {
+		if item, ok := proxies[SelectorName]; ok && firstSelectableNode(proxies, item.All, map[string]bool{}) != "" {
 			return SelectorName, item, true
 		}
 	}

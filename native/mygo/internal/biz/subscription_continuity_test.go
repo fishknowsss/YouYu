@@ -306,6 +306,58 @@ func TestLiveURLRollbackRemainsOfflineUntilUpdate(t *testing.T) {
 	}
 }
 
+func TestLiveSharedURLRestoreAndDelete(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Subscription-Userinfo", fmt.Sprintf("total=100; download=%d", n))
+		switch n {
+		case 1:
+			fmt.Fprint(w, "proxies: [{name: old, type: direct}]")
+			return
+		case 4:
+			w.Header().Set("ETag", `"new"`)
+		case 5:
+			if r.Header.Get("If-None-Match") != `"new"` {
+				t.Error("expected conditional request")
+			}
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		fmt.Fprint(w, "proxies: [{name: new, type: direct}, {name: extra, type: direct}]")
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL, "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	first := callSnapshot(t, s, "start", "[]")
+	firstID := fmt.Sprintf("[%q]", first.ActiveSubscriptionID)
+	callSnapshot(t, s, "updateSubscription", "[]")
+	restored := callSnapshot(t, s, "restoreSubscription", firstID)
+	other := callSnapshot(t, s, "saveSubscriptionProfile", fmt.Sprintf(`[{"kind":"url","name":"other","url":%q,"activate":true}]`, server.URL))
+	pinned := other.Subscriptions[0]
+	if pinned.NodeCount != 1 || pinned.UpdatedAt != restored.Subscriptions[0].UpdatedAt || pinned.Userinfo == nil || pinned.Userinfo.Download == nil || *pinned.Userinfo.Download != 3 {
+		t.Errorf("wrong pinned version or shared quota: %+v", pinned)
+	}
+	selected := callSnapshot(t, s, "selectSubscriptionProfile", firstID)
+	if len(selected.Nodes) != 1 || selected.CurrentNode != "old" || selected.Subscriptions[1].NodeCount != 2 {
+		t.Fatal("wrong restored catalog", selected.Nodes)
+	}
+	fallback := callSnapshot(t, s, "deleteSubscriptionProfile", firstID)
+	if len(fallback.Nodes) != 2 || fallback.ActiveSubscriptionID != other.ActiveSubscriptionID || requests.Load() != 3 {
+		t.Fatal("deletion lost latest cache", fallback.Nodes, requests.Load())
+	}
+	for i, status := range []int{200, 304} {
+		snap := callSnapshot(t, s, "saveSubscriptionProfile", fmt.Sprintf(`[{"kind":"url","name":"copy-%d","url":%q,"activate":true}]`, status, server.URL))
+		if p := snap.Subscriptions[i+1]; requests.Load() != int32(4+i) || p.ID != snap.ActiveSubscriptionID || p.NodeCount != 2 || len(snap.Nodes) != 2 {
+			t.Errorf("HTTP %d: %d requests, profile count %d, live nodes %d", status, requests.Load(), p.NodeCount, len(snap.Nodes))
+		}
+	}
+}
+
 func TestSubscriptionLedgerReplaysDeltaOncePerScope(t *testing.T) {
 	dir := t.TempDir()
 	store := localLedger(dir)

@@ -55,20 +55,16 @@ export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
   }, [key]);
 }
 
-export const TestPage = memo(TestPageView, areTestPagePropsEqual);
+const TestPageContent = memo(TestPageView, (previous, next) => previous.cacheKey === next.cacheKey);
 
-function TestPageView({ snapshot }: TestPageProps) {
+export function TestPage({ snapshot }: TestPageProps) {
   const cacheKey = getConnectivityCacheKey(snapshot);
   return <TestPageContent key={cacheKey} snapshot={snapshot} cacheKey={cacheKey} />;
 }
 
-function areTestPagePropsEqual(previous: TestPageProps, next: TestPageProps): boolean {
-  return getConnectivityCacheKey(previous.snapshot) === getConnectivityCacheKey(next.snapshot);
-}
-
-function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: string }) {
+function TestPageView({ snapshot, cacheKey }: TestPageProps & { cacheKey: string }) {
   const [results, setResults] = useState<TestResults>(() => getCachedResults(cacheKey));
-  const [activeKey, setActiveKey] = useState<ConnectivityServiceKey>(() => getCachedActiveKey(cacheKey));
+  const [activeKey, setActiveKey] = useState<ConnectivityServiceKey>(() => getCacheEntry(cacheKey).activeKey);
   const [categoryFilter, setCategoryFilter] = useState<TestCategoryFilter>('all');
   const [copied, setCopied] = useState(false);
   const [batch, setBatch] = useState<'idle' | 'testing' | 'stopping'>('idle');
@@ -229,7 +225,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
   }
 
   function selectActiveKey(key: ConnectivityServiceKey) {
-    setCachedActiveKey(cacheKey, key);
+    getCacheEntry(cacheKey).activeKey = key;
     setActiveKey(key);
   }
 
@@ -513,16 +509,14 @@ function formatSummaryText(nodeName: string, rows: TestRow[], summary: ReturnTyp
 const rosterKeys = new WeakMap<AppSnapshot['nodes'], string>();
 
 export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
+  const scope = nodeScope(snapshot) + routeScope(snapshot);
+  if (snapshot.testEpoch !== undefined) return scope;
   let roster = rosterKeys.get(snapshot.nodes);
   if (roster === undefined) {
     roster = JSON.stringify(snapshot.nodes.map((node) => node.name).sort());
     rosterKeys.set(snapshot.nodes, roster);
   }
-  return nodeScope(snapshot) + routeScope(snapshot) + roster;
-}
-
-function getCachedActiveKey(cacheKey: string): ConnectivityServiceKey {
-  return getCacheEntry(cacheKey).activeKey;
+  return scope + roster;
 }
 
 function getCachedResults(cacheKey: string): TestResults {
@@ -530,34 +524,18 @@ function getCachedResults(cacheKey: string): TestResults {
 }
 
 function setCachedResults(cacheKey: string, results: TestResults): void {
-  const current = getCacheEntry(cacheKey);
-  setCacheEntry(cacheKey, { ...current, results });
-}
-
-function setCachedActiveKey(cacheKey: string, activeKey: ConnectivityServiceKey): void {
-  const current = getCacheEntry(cacheKey);
-  setCacheEntry(cacheKey, { ...current, activeKey });
+  getCacheEntry(cacheKey).results = results;
 }
 
 function getCacheEntry(cacheKey: string): { results: TestResults; activeKey: ConnectivityServiceKey } {
-  const cached = connectivityCache.get(cacheKey);
-  if (cached) {
-    setCacheEntry(cacheKey, cached);
-    return cached;
-  }
-  const created = { results: initialResults, activeKey: 'steam' as ConnectivityServiceKey };
-  setCacheEntry(cacheKey, created);
-  return created;
-}
-
-function setCacheEntry(cacheKey: string, entry: { results: TestResults; activeKey: ConnectivityServiceKey }): void {
+  const entry = connectivityCache.get(cacheKey) ?? { results: initialResults, activeKey: 'steam' as const };
   connectivityCache.delete(cacheKey);
   connectivityCache.set(cacheKey, entry);
-  while (connectivityCache.size > maxCacheEntries) {
+  if (connectivityCache.size > maxCacheEntries) {
     const oldest = connectivityCache.keys().next().value;
-    if (oldest === undefined) return;
-    connectivityCache.delete(oldest);
+    if (oldest !== undefined) connectivityCache.delete(oldest);
   }
+  return entry;
 }
 
 export function resetConnectivityCacheForTests(): void {

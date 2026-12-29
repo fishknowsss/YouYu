@@ -238,11 +238,12 @@ export function createDevYouYuApi(
     if (features.aiExit === 'follow') return name;
     return isDemoAIRestricted(name) ? '日本 01' : name;
   }
-  function publish(next: Partial<AppSnapshot>): AppSnapshot {
+  function publish(next: Partial<AppSnapshot>, sourceChanged = false): AppSnapshot {
     const previous = snapshot;
     snapshot = { ...snapshot, ...next };
-    if (measurementScope(previous) !== measurementScope(snapshot)) activeBatch = undefined;
-    const newNetwork = nodeScope(previous) !== nodeScope(snapshot);
+    const newNetwork = sourceChanged || nodeScope(previous) !== nodeScope(snapshot);
+    if (activeBatch && (newNetwork || measurementScope(previous) !== measurementScope(snapshot)))
+      activeBatch = undefined;
     if (newNetwork || routeScope(previous) !== routeScope(snapshot)) {
       siteResults.clear();
       if (newNetwork) {
@@ -838,13 +839,16 @@ export function createDevYouYuApi(
       const shouldActivate = input.activate !== false || !snapshot.activeSubscriptionId;
       const activeId = shouldActivate ? id : snapshot.activeSubscriptionId;
       const activeProfile = subscriptions.find((item) => item.id === activeId);
-      return publish({
-        subscriptions,
-        activeSubscriptionId: activeId,
-        subscriptionUrl: activeProfile?.kind === 'url' ? (activeProfile.url ?? '') : '',
-        subscriptionUserinfo: activeProfile?.userinfo,
-        subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1
-      });
+      return publish(
+        {
+          subscriptions,
+          activeSubscriptionId: activeId,
+          subscriptionUrl: activeProfile?.kind === 'url' ? (activeProfile.url ?? '') : '',
+          subscriptionUserinfo: activeProfile?.userinfo,
+          subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1
+        },
+        activeId === id && (profile.nodeLinks !== existing?.nodeLinks || !!input.yamlContent?.trim())
+      );
     },
     async selectSubscriptionProfile(id: string) {
       const target = snapshot.subscriptions.find((item) => item.id === id);
@@ -1295,6 +1299,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
     },
     subscriptionUrl: 'https://example.com/sub/demo-profile',
     subscriptionRevision: 1,
+    testEpoch: 0,
     activeSubscriptionId: 'demo-main',
     subscriptionUserinfo: demoUserinfo,
     subscriptions: [

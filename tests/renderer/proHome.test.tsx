@@ -1079,6 +1079,11 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
 
     const list = connPopover.querySelector('.pro-connections-list');
     getConnections.mockRejectedValueOnce(new Error('连接刷新超时'));
+    const refreshed = { ...snapshot, subscriptionRevision: 2 };
+    await act(async () =>
+      root?.render(<ProHome {...createProHomeProps(refreshed, { onOpenConnections, onRepair })} />)
+    );
+    expect(connPopover.textContent).toContain('api.github.com:443');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1550);
     });

@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -364,7 +365,8 @@ func (p *recordingProxyPlatform) RestoreSystemProxy(context.Context, string) err
 }
 
 func TestAllocateRuntimePortsCustomMixedDistinct(t *testing.T) {
-	custom := randomPreferredPort(nil)
+	custom, release := bindTestPortPair(t, net.IPv4(127, 0, 0, 1))
+	release()
 	ports, err := AllocateRuntimePorts(custom, false)
 	if err != nil {
 		t.Fatalf("AllocateRuntimePorts(%d): %v", custom, err)

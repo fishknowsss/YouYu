@@ -197,6 +197,32 @@ func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog
 
 type selectionSample func(uint64, map[string]mihomoProxyItem, *RuntimeStats)
 
+// At startup the complete static catalog also contains the live groups
+// and pins needed for selection. Keep only membership for later reads.
+func (m *MihomoProcess) initialGroups(ctx context.Context) (map[string]mihomoProxyItem, error) {
+	m.cacheMu.Lock()
+	cold := m.catalog == nil && !m.hasProviders && m.replacing == nil
+	generation, revision := m.generation, m.nodeRevision
+	m.cacheMu.Unlock()
+	if !cold {
+		return m.readGroups(ctx)
+	}
+	live, err := m.readDesktopCatalog(ctx, "", false)
+	if err != nil {
+		return nil, err
+	}
+	if live.ProviderVersion == 0 {
+		catalog := buildCatalog(live)
+		m.cacheMu.Lock()
+		if generation == m.generation && revision == m.nodeRevision {
+			m.catalog = catalog
+			m.nodeRevision++
+		}
+		m.cacheMu.Unlock()
+	}
+	return live.Groups, nil
+}
+
 // Read membership and pins only when the previous topology cannot be
 // reused. The read before a switch can also carry the current byte counts.
 func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]mihomoProxyItem, sample selectionSample) (map[string]mihomoProxyItem, error) {
@@ -210,7 +236,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 	if compact {
 		query = "&state=1"
 	} else if sample == nil {
-		return m.readGroups(ctx)
+		return m.initialGroups(ctx)
 	}
 	order := m.usageSequence.Add(1)
 	live, err := m.readDesktopCatalog(ctx, query, sample != nil)
@@ -274,8 +300,6 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	}
 	var providerChanged bool
 	if refreshed != nil {
-		// Manual refresh drops the catalog before updating the providers.
-		// Keep the previous identity across that gap, even on partial failure.
 		providerChanged = m.lastProvider != "" && m.lastProvider != catalog.providerIdentity
 		m.lastProvider = catalog.providerIdentity
 		if providerChanged || m.catalog != nil && m.catalog.providerVersion != catalog.providerVersion {

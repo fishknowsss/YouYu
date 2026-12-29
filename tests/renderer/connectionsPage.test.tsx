@@ -414,40 +414,48 @@ describe('Connections page polling and actions', () => {
   });
 
   it('filters connections and supports single close and close-all', async () => {
+    vi.useFakeTimers();
     const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
-    const closeConnection = vi.fn(async () => true);
-    const closeConnections = vi.fn(async () => snapshot);
+    let connections: ActiveConnection[] = [
+      {
+        id: 'p1',
+        host: 'chatgpt.com',
+        destinationPort: '443',
+        network: 'tcp',
+        process: 'Chrome',
+        rule: 'DOMAIN-SUFFIX',
+        rulePayload: 'chatgpt.com',
+        chains: ['日本 01', '节点选择'],
+        upload: 1024,
+        download: 4096,
+        start: new Date(Date.now() - 30_000).toISOString()
+      },
+      {
+        id: 'd1',
+        host: 'www.baidu.com',
+        destinationPort: '443',
+        network: 'tcp',
+        process: 'Safari',
+        rule: 'GEOIP',
+        rulePayload: 'CN',
+        chains: ['DIRECT'],
+        upload: 1024,
+        download: 4096,
+        start: new Date(Date.now() - 20_000).toISOString()
+      }
+    ];
+    const closeConnection = vi.fn(async (id: string) => {
+      connections = connections.filter((row) => row.id !== id);
+      return true;
+    });
+    const closeConnections = vi.fn(async () => {
+      connections = [];
+      return snapshot;
+    });
     const getConnections = vi.fn(async (): Promise<ConnectionsSnapshot> => ({
       uploadTotal: 2048,
       downloadTotal: 8192,
-      connections: [
-        {
-          id: 'p1',
-          host: 'chatgpt.com',
-          destinationPort: '443',
-          network: 'tcp',
-          process: 'Chrome',
-          rule: 'DOMAIN-SUFFIX',
-          rulePayload: 'chatgpt.com',
-          chains: ['日本 01', '节点选择'],
-          upload: 1024,
-          download: 4096,
-          start: new Date(Date.now() - 30_000).toISOString()
-        },
-        {
-          id: 'd1',
-          host: 'www.baidu.com',
-          destinationPort: '443',
-          network: 'tcp',
-          process: 'Safari',
-          rule: 'GEOIP',
-          rulePayload: 'CN',
-          chains: ['DIRECT'],
-          upload: 1024,
-          download: 4096,
-          start: new Date(Date.now() - 20_000).toISOString()
-        }
-      ]
+      connections
     }));
     Object.defineProperty(window, 'youyu', {
       configurable: true,
@@ -500,10 +508,16 @@ describe('Connections page polling and actions', () => {
     expect(closeConnection).toHaveBeenCalledWith('p1');
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
 
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(container.textContent).not.toContain('chatgpt.com:443');
+
     // Close all
     await act(async () => closeAllBtn.click());
     await act(async () => dialog.querySelector<HTMLButtonElement>('.settings-confirm-danger')!.click());
     expect(closeConnections).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('暂无活动连接');
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
     expect(container.textContent).toContain('暂无活动连接');
   });
 
@@ -600,7 +614,8 @@ describe('Connections page polling and actions', () => {
   });
 
   it('virtualizes large connection lists with fixed-height spacers, scroll updates, and truncation titles', async () => {
-    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const demo = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await demo.getSnapshot();
     const total = 160;
     const many: ActiveConnection[] = Array.from({ length: total }, (_, index) => ({
       id: `conn-${index}`,
@@ -647,6 +662,9 @@ describe('Connections page polling and actions', () => {
       wrap.dispatchEvent(new Event('scroll'));
     });
 
+    const refreshed = await demo.updateSubscription();
+    await act(async () => root?.render(<Connections snapshot={refreshed} />));
+    expect(container.querySelector('.connections-table-wrap')?.scrollTop).toBe(44 * 100);
     const scrolledIds = [...container.querySelectorAll<HTMLTableRowElement>('tbody tr.connection-row')].map(
       (tr) => tr.dataset.connectionId
     );
@@ -655,6 +673,8 @@ describe('Connections page polling and actions', () => {
     expect(document.activeElement).toBe(pinned);
     await act(async () => pinned.blur());
     expect(container.querySelector('[data-connection-id="conn-159"]')).toBeNull();
+    await act(async () => root?.render(<Connections snapshot={{ ...refreshed, testEpoch: 1 }} />));
+    expect(container.querySelector('.connections-table-wrap')?.scrollTop).toBe(0);
   });
 
   it('supports one-click custom rule creation from connection rows and rule chip deletion', async () => {
@@ -996,6 +1016,9 @@ it('updates open detail with a delta, exposes narrow and broad ranges and remove
   await act(async () => {
     action.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   });
+  const refreshed = await demo.updateSubscription();
+  await act(async () => root?.render(<Connections snapshot={refreshed} />));
+  expect(container.querySelector('.conn-detail-dialog[open]')).toBeTruthy();
   await act(async () => container.querySelector<HTMLButtonElement>('.conn-rule-scope .choice-trigger')!.click());
   expect([...container.querySelectorAll<HTMLButtonElement>('[role=option]')].map((item) => item.value)).toEqual([
     'DOMAIN:cdn.a.example.co.uk',

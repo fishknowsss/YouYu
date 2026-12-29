@@ -67,8 +67,10 @@ describe('createDevYouYuApi', () => {
     await api.saveSettings({ subscriptionUrl: 'https://example.com/sub' }, 'advanced-save');
 
     await expect(api.start()).resolves.toMatchObject({ status: 'running' });
+    const measured = await api.testConnectivity('steam');
     const next = await api.updateSubscription();
     expect(next.subscriptionUrl).toBe('https://example.com/sub');
+    expect((await api.getTestSession('sites')).sites).toEqual([measured]);
   });
 
   it('provides a safe and repeatable README screenshot preset with non-stale live throughput', async () => {
@@ -156,6 +158,14 @@ describe('createDevYouYuApi', () => {
     const manualProfile = savedManual.subscriptions.find((s) => s.name === '测试手填');
     expect(manualProfile).toMatchObject({ kind: 'manual', nodeCount: 1 });
     expect(savedManual.activeSubscriptionId).toBe(manualProfile?.id);
+    await api.testConnectivity('steam');
+    await api.saveSubscriptionProfile({
+      id: manualProfile!.id,
+      name: '测试手填',
+      kind: 'manual',
+      nodeLinks: 'vless://b@example.com:443#NodeA'
+    });
+    expect((await api.getTestSession('sites')).sites).toEqual([]);
 
     const switchedBack = await api.selectSubscriptionProfile('demo-main');
     expect(switchedBack.activeSubscriptionId).toBe('demo-main');

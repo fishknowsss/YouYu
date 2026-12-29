@@ -142,6 +142,11 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		source := sources[name]
+		// Options such as TLS can change without changing a node's name or address.
+		if fetched, ok := source.(interface{ DesktopContentHash() []byte }); ok {
+			identity.Write([]byte(name + "\x00"))
+			identity.Write(fetched.DesktopContentHash())
+		}
 		nodes := source.Proxies()
 		names := make([]string, 0, len(nodes))
 		for _, proxy := range nodes {

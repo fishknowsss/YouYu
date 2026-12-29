@@ -968,6 +968,7 @@ describe('advanced home diagnostics', () => {
 it('isolates per-node requests, batch progress, replacement and unmount even when names repeat', async () => {
   const old: AppSnapshot = {
     ...createRegisteredRendererSnapshot(),
+    testEpoch: 0,
     currentNode: 'JP',
     nodes: [
       { name: 'JP', delay: 51, testState: 'tested' },
@@ -1031,6 +1032,8 @@ it('isolates per-node requests, batch progress, replacement and unmount even whe
   expect(batch).toHaveBeenCalledOnce();
   expect(app.snapshot.nodes.every((node) => !node.delay && !node.testState)).toBe(true);
   const progress: (changes: NodeTestChange[]) => void = batch.mock.calls[0][1];
+  await act(async () => replace({ ...old, subscriptionRevision: 122 }));
+  expect(app.testingAllNodes).toBeTruthy();
   await act(async () => progress([{ name: 'JP', index: 0, delay: 77, testState: 'tested' }]));
   const firstResult = app.snapshot.nodes;
   await act(async () =>

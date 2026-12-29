@@ -36,12 +36,19 @@ func assertRouteReplaced(t *testing.T, s *Service, before, after AppSnapshot) {
 
 func TestLiveSubscriptionRouteIdentity(t *testing.T) {
 	var changed atomic.Bool
-	var traces atomic.Int32
+	var traces, revalidated atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/trace" {
 			traces.Add(1)
 			fmt.Fprint(w, "ip=203.0.113.8\nloc=JP\ncolo=NRT\n")
 			return
+		}
+		if !changed.Load() {
+			w.Header().Set("ETag", `"one"`)
+			if r.Header.Get("If-None-Match") == `"one"` && revalidated.Add(1) == 2 {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
 		}
 		leaf := "type: direct"
 		if changed.Load() {
@@ -74,7 +81,16 @@ func TestLiveSubscriptionRouteIdentity(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	seedRouteResults(t, s, before)
-	same := callSnapshot(t, s, "updateSubscription", "[]")
+	same := before
+	for range 2 {
+		same = callSnapshot(t, s, "updateSubscription", "[]")
+		if same.TestEpoch != before.TestEpoch || same.RouteEpoch != before.RouteEpoch || len(s.testSession("sites").Sites) != 1 {
+			t.Errorf("unchanged refresh discarded tests: epoch %d -> %d, route %d -> %d", before.TestEpoch, same.TestEpoch, before.RouteEpoch, same.RouteEpoch)
+		}
+	}
+	if revalidated.Load() != 2 || same.SubscriptionRevision <= before.SubscriptionRevision {
+		t.Fatal("identical body and 304 must both finish refresh", revalidated.Load())
+	}
 	s.stateMu.Lock()
 	restarted := s.exitCancel != nil
 	s.stateMu.Unlock()
@@ -99,8 +115,8 @@ func TestLiveProviderRouteIdentity(t *testing.T) {
 			fmt.Fprintf(w, "proxy-providers:\n  local: {type: http, url: 'http://%s/list'}\nproxy-groups:\n  - {name: 节点选择, type: select, use: [local]}\nrules: [\"MATCH,节点选择\"]", r.Host)
 			return
 		}
-		n := phase.Load()
-		fmt.Fprintf(w, "proxies:\n  - {name: same, type: http, server: 127.0.0.1, port: %d}\n  - {name: node-%d, type: direct}\n", 13001+n, n)
+		n := min(phase.Load(), 3)
+		fmt.Fprintf(w, "proxies:\n  - {name: same, type: http, server: 127.0.0.1, port: %d, tls: %t}\n  - {name: node-%d, type: direct}\n", 13001+n, phase.Load() == 4, n)
 	}))
 	t.Cleanup(srv.Close)
 	s, _ := realCore(t, srv.URL)
@@ -110,7 +126,12 @@ func TestLiveProviderRouteIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := callSnapshot(t, s, "start", "[]")
-	for idx := range 3 {
+	seedRouteResults(t, s, snap)
+	if same := callSnapshot(t, s, "updateSubscription", "[]"); same.TestEpoch != snap.TestEpoch || len(s.testSession("sites").Sites) != 1 {
+		t.Error("identical provider refresh discarded measurements")
+	}
+	// The last update changes only TLS, not the visible name or address.
+	for idx := range 4 {
 		seedRouteResults(t, s, snap)
 		phase.Add(1)
 		var next AppSnapshot

@@ -32,9 +32,8 @@ function createTests(store: Store, scope: string, report: (value: ActionMessage)
   function remove(name: string) {
     revision++;
     active.delete(name);
-    const rows = new Map(view.rows);
-    if (!name) rows.clear();
-    else rows.delete(name);
+    const rows = new Map(name ? view.rows : undefined);
+    rows.delete(name);
     publish(rows);
   }
   function cancel(name: string) {
@@ -120,14 +119,15 @@ function createTests(store: Store, scope: string, report: (value: ActionMessage)
     restore(state: TestSession) {
       const s = store.getSnapshot();
       if (!store.isMounted() || measurementScope(s) !== scope || s.status !== 'running') return false;
-      const before = [...active.values()].some((t) => t.restored);
       const prior = active.get('');
-      const rows = new Map(view.rows);
+      if (prior && !prior.restored) return false;
+      const before = [...active.values()].some((t) => t.restored);
+      if (!before && !state.running?.length) return false;
+      const rows = new Map(prior ? undefined : view.rows);
       for (const [name, t] of active) {
         if (!t.restored) continue;
         active.delete(name);
-        if (!name) rows.clear();
-        else rows.delete(name);
+        rows.delete(name);
       }
       let following = false;
       for (const task of state.running ?? []) {

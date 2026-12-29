@@ -234,11 +234,6 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	if settings.ActiveSubscriptionID == "" {
 		subscriptionUserinfo = s.userinfoCache.Get(settings.SubscriptionURL)
 	}
-	favoriteNodes := slices.Clone(settings.FavoriteNodes)
-	if favoriteNodes == nil {
-		favoriteNodes = []string{}
-	}
-	userRules := cloneUserRules(settings.UserRules)
 	testEpoch, routeEpoch, batchID := s.tests.snapshot()
 	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
@@ -267,8 +262,8 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		Subscriptions:        subscriptions,
 		ActiveSubscriptionID: settings.ActiveSubscriptionID,
 		SubscriptionUserinfo: subscriptionUserinfo,
-		FavoriteNodes:        favoriteNodes,
-		UserRules:            userRules,
+		FavoriteNodes:        settings.FavoriteNodes,
+		UserRules:            settings.UserRules,
 		OpenAtLogin:          openAtLogin,
 		Update:               update,
 		Diagnostics: AppDiagnostics{
@@ -456,22 +451,27 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	case "getSnapshot":
 		result, err = s.ReadSnapshot(ctx)
 
-	case "start":
-		opCtx, done := s.withOperation(ctx, parseReq(0))
-		defer done()
-		s.lifecycleMu.Lock()
-		err = s.startCandidateLocked(opCtx, startupSubscription, nil, true)
-		s.lifecycleMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
+	case "start", "stop", "updateSubscription":
+		if method == "stop" {
+			s.cancelAllOps()
 		}
-
-	case "stop":
-		s.cancelAllOps()
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.lifecycleMu.Lock()
-		err = s.stopByUserLocked(opCtx)
+		switch method {
+		case "stop":
+			err = s.stopByUserLocked(opCtx)
+		case "start":
+			err = s.startCandidateLocked(opCtx, startupSubscription, nil, true)
+		case "updateSubscription":
+			if err = opCtx.Err(); err == nil {
+				if len(args) == 2 && stringArg(args[1]) == "start" && !s.isRunning() {
+					err = s.startCandidateLocked(opCtx, refreshSubscription, nil, true)
+				} else {
+					err = s.refreshLoadedSubscriptionLocked(opCtx)
+				}
+			}
+		}
 		s.lifecycleMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
@@ -480,9 +480,10 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	case "getRepairProgress":
 		result = s.repairProgress()
 	case "repair":
-		opCtx, done := s.withOperation(ctx, parseReq(0))
+		req := parseReq(0)
+		opCtx, done := s.withOperation(ctx, req)
 		defer done()
-		result, err = s.repair(opCtx, parseReq(0))
+		result, err = s.repair(opCtx, req)
 
 	case "saveSettings":
 		if len(args) < 1 {
@@ -623,12 +624,15 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 		result = reading
 
-	case "testConnectivity":
-		var key string
-		if len(args) > 0 {
-			_ = json.Unmarshal(args[0], &key)
+	case "testConnectivity", "testAllConnectivity":
+		key, reqIndex := "", 0
+		if method == "testConnectivity" {
+			reqIndex = 1
+			if len(args) > 0 {
+				key = stringArg(args[0])
+			}
 		}
-		req := testRequest(1)
+		req := testRequest(reqIndex)
 		taskCtx, finish, e := s.tests.start(ctx, "sites", key, req)
 		if e != nil {
 			return nil, e
@@ -636,21 +640,14 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		defer finish()
 		opCtx, done := s.withOperation(taskCtx, req)
 		defer done()
-		result, err = s.testConnectivity(opCtx, key)
-		if err == nil {
-			s.tests.save(opCtx, req, result)
+		if method == "testAllConnectivity" {
+			result, err = s.connectivityBatch(opCtx, req)
+		} else {
+			result, err = s.testConnectivity(opCtx, key)
+			if err == nil {
+				s.tests.save(opCtx, req, result)
+			}
 		}
-
-	case "testAllConnectivity":
-		req := testRequest(0)
-		taskCtx, finish, e := s.tests.start(ctx, "sites", "", req)
-		if e != nil {
-			return nil, e
-		}
-		defer finish()
-		opCtx, done := s.withOperation(taskCtx, req)
-		defer done()
-		result, err = s.connectivityBatch(opCtx, req)
 
 	case "closeConnections":
 		if s.isRunning() {
@@ -820,23 +817,6 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			return nil, errors.New("开机自启动参数无效")
 		}
 		result, err = s.setOpenAtLogin(ctx, string(args[0]) == "true")
-
-	case "updateSubscription":
-		opCtx, done := s.withOperation(ctx, parseReq(0))
-		defer done()
-		s.lifecycleMu.Lock()
-		switch {
-		case opCtx.Err() != nil:
-			err = opCtx.Err()
-		case len(args) == 2 && stringArg(args[1]) == "start" && !s.isRunning():
-			err = s.startCandidateLocked(opCtx, refreshSubscription, nil, true)
-		default:
-			err = s.refreshLoadedSubscriptionLocked(opCtx)
-		}
-		s.lifecycleMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
 
 	case "cancelOperation":
 		var id string
@@ -1043,7 +1023,6 @@ type settingsDiff struct {
 	selection       bool
 	favoritePolicy  bool
 	aiRoute         bool
-	delayTest       bool
 	refreshInterval bool
 	desktopUI       bool
 }
@@ -1070,7 +1049,6 @@ func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff 
 		favoritePolicy: before.automaticFavorites() != after.automaticFavorites() ||
 			after.automaticFavorites() && !slices.Equal(before.FavoriteNodes, after.FavoriteNodes) ||
 			before.AutoFavoritesOnly && !after.AutoFavoritesOnly,
-		delayTest:       before.DelayTestTarget != after.DelayTestTarget || before.DelayTestTimeoutMs != after.DelayTestTimeoutMs,
 		refreshInterval: before.SubscriptionRefreshIntervalHours != after.SubscriptionRefreshIntervalHours,
 		desktopUI: before.MenuBarDisplay != after.MenuBarDisplay ||
 			before.ThemePreference != after.ThemePreference ||
@@ -1204,46 +1182,37 @@ func (s *Service) changeProxyLocked(ctx context.Context, enable bool, undo *roll
 	return nil
 }
 
-func (s *Service) applyPureLocalPreferences(ctx context.Context, in AppSettingsInput) (AppSnapshot, error) {
-	if err := ctx.Err(); err != nil {
-		return AppSnapshot{}, err
-	}
-	s.prefsMu.Lock()
-	if err := s.checkMutation(); err != nil {
-		s.prefsMu.Unlock()
-		return AppSnapshot{}, err
-	}
-	prev, err := s.settings.Read()
-	if err != nil {
-		s.prefsMu.Unlock()
-		return AppSnapshot{}, err
-	}
-	next, err := applySettings(prev, in)
-	if err != nil {
-		s.prefsMu.Unlock()
-		return AppSnapshot{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		s.prefsMu.Unlock()
-		return AppSnapshot{}, err
-	}
-	if err := s.settings.save(next); err != nil {
-		s.prefsMu.Unlock()
-		return AppSnapshot{}, err
-	}
-	diff := compareSettings(&prev, &next, false)
-	if diff.delayTest {
-		s.cancelDelayTests()
-		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
-	}
-	if diff.refreshInterval {
-		s.signalScheduleReset()
-	}
+func (s *Service) publishSettings(next AppSettings, diff settingsDiff) {
 	if diff.shouldNotifyDesktop() {
 		s.notifyDesktop()
 	}
 	s.notifySettingsChanged(next)
-	s.prefsMu.Unlock()
+}
+
+func (s *Service) applyPureLocalPreferences(ctx context.Context, in AppSettingsInput) (AppSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return AppSnapshot{}, err
+	}
+	_, _, err := s.commitLocalSettings(func(prev AppSettings) (AppSettings, error) {
+		if err := s.checkMutation(); err != nil {
+			return prev, err
+		}
+		next, err := applySettings(prev, in)
+		if err != nil {
+			return prev, err
+		}
+		return next, ctx.Err()
+	}, func(prev, next AppSettings) {
+		s.applyDelayTestConfigIfChanged(prev, next)
+		diff := compareSettings(&prev, &next, false)
+		if diff.refreshInterval {
+			s.signalScheduleReset()
+		}
+		s.publishSettings(next, diff)
+	})
+	if err != nil {
+		return AppSnapshot{}, err
+	}
 	return s.ReadSnapshot(ctx)
 }
 
@@ -1343,27 +1312,18 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 	}
 
 	if plan.diff.source || plan.diff.subURLInput {
-		s.reconcileSubscriptionFiles(plan.prev, plan.next)
-		s.reconcileUserinfoCacheLocked(plan.next)
+		s.finishProfileEdit(plan.prev, plan.next, plan.diff.source)
 	}
-	if plan.wasRunning && plan.diff.networkChanged() && !(plan.action == settingsActionHotUpdate && plan.diff.selection) {
-		s.clearNetworkOverview()
-		if !plan.diff.source && (plan.diff.networkCore || plan.diff.tunnel || plan.diff.lan) {
-			s.tests.reset(true)
-		}
-	}
-	if plan.diff.source {
-		s.bumpSubscriptionRevision()
-	} else if plan.diff.refreshInterval {
+	if !plan.diff.source && plan.diff.refreshInterval {
 		s.triggerScheduleResetLocked()
 	}
 	if plan.wasRunning && plan.diff.networkChanged() {
+		if !plan.diff.source && !(plan.action == settingsActionHotUpdate && plan.diff.selection) {
+			s.invalidateNetwork(plan.diff.networkCore || plan.diff.tunnel || plan.diff.lan)
+		}
 		s.signalUpdateReady()
 	}
-	if plan.diff.shouldNotifyDesktop() {
-		s.notifyDesktop()
-	}
-	s.notifySettingsChanged(plan.next)
+	s.publishSettings(plan.next, plan.diff)
 	return s.ReadSnapshot(ctx)
 }
 

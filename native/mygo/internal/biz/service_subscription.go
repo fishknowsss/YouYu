@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -153,180 +154,120 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 		return err
 	}
 	s.recordAcceptedSubscriptionMetadata(settings)
-	if after := s.mihomo.lastAcceptedConfig(nil, false); before != nil && after != nil && before.rendered != after.rendered && s.isRunning() {
-		s.clearNetworkOverview()
-	}
-	s.bumpSubscriptionRevision()
+	after := s.mihomo.lastAcceptedConfig(nil, false)
+	s.subscriptionUpdated(before == nil || after == nil || before.rendered != after.rendered)
 	return nil
 }
 
-func (s *Service) commitSubscriptionSettings(target AppSettings) (AppSettings, error) {
-	subs := cloneSubscriptionProfiles(target.Subscriptions)
-	activeID := target.ActiveSubscriptionID
-	localURL := target.LocalSubscriptionURL
-	_, updated, err := s.commitLocalSettings(func(cur AppSettings) (AppSettings, error) {
-		merged := cloneSettings(cur)
-		merged.Subscriptions = cloneSubscriptionProfiles(subs)
-		merged.ActiveSubscriptionID = activeID
-		merged.LocalSubscriptionURL = localURL
-		switchSubscriptionPreferences(cur, &merged)
-		return normalizeSettings(merged, currentSettingsVersion), nil
-	}, nil)
-	return updated, err
+func (st AppSettings) subscriptionIndex(id string) int {
+	return slices.IndexFunc(st.Subscriptions, func(p SubscriptionProfile) bool { return p.ID == id })
+}
+
+func withSubscriptions(current, edited AppSettings) AppSettings {
+	next := current
+	next.Subscriptions, next.ActiveSubscriptionID = edited.Subscriptions, edited.ActiveSubscriptionID
+	next.LocalSubscriptionURL = "" // Derive the URL from the new active profile.
+	next.SubscriptionPreferences = cloneSubscriptionPreferences(current.SubscriptionPreferences)
+	switchSubscriptionPreferences(current, &next)
+	return normalizeSettings(next, currentSettingsVersion)
 }
 
 func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionProfileInput) (AppSnapshot, error) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
+	profile := SubscriptionProfile{
+		ID: strings.TrimSpace(in.ID), Name: strings.TrimSpace(in.Name), Kind: strings.TrimSpace(in.Kind),
+	}
+	if profile.Name == "" {
 		return AppSnapshot{}, errors.New("请填写订阅名称")
 	}
-	kind := strings.TrimSpace(in.Kind)
-	var cleanURL, cleanLinks, yamlHash string
 	var yamlBytes []byte
-	var nodeCount int
-	switch kind {
+	switch profile.Kind {
 	case "url":
-		cleanURL = strings.TrimSpace(in.URL)
-		if cleanURL == "" {
-			if in.AllowLocal {
-				return AppSnapshot{}, errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
-			}
-			return AppSnapshot{}, errors.New("请填写有效的 HTTPS 订阅地址")
+		profile.URL, profile.AllowLocal = strings.TrimSpace(in.URL), in.AllowLocal
+		validate := validateExternalURL
+		if profile.AllowLocal {
+			validate = validateLocalSubscriptionAddress
 		}
-		if in.AllowLocal {
-			if err := validateLocalSubscriptionAddress(cleanURL); err != nil {
-				return AppSnapshot{}, err
-			}
-		} else if err := validateSubscription(&cleanURL); err != nil {
+		if err := validate(profile.URL); err != nil {
 			return AppSnapshot{}, err
 		}
 	case "manual":
 		var err error
-		cleanLinks, nodeCount, err = NormalizeNodeLinks(in.NodeLinks)
+		profile.NodeLinks, profile.NodeCount, err = NormalizeNodeLinks(in.NodeLinks)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
 	case "yaml":
-		rawYAML := strings.TrimSpace(in.YamlContent)
-		if rawYAML != "" {
-			if len(rawYAML) > maxSubscriptionBody {
-				return AppSnapshot{}, errors.New("订阅文件内容过大")
-			}
-			parsed := parseSubscription([]byte(rawYAML))
+		yamlBytes = []byte(strings.TrimSpace(in.YamlContent))
+		if len(yamlBytes) > maxSubscriptionBody {
+			return AppSnapshot{}, errors.New("订阅文件内容过大")
+		}
+		if len(yamlBytes) > 0 {
+			parsed := parseSubscription(yamlBytes)
 			if parsed == nil {
 				return AppSnapshot{}, errors.New("YAML 配置无效或缺少可用节点")
 			}
-			yamlBytes = []byte(rawYAML)
-			yamlHash = subscriptionDigest(yamlBytes)
-			nodeCount = countParsedNodes(parsed)
-		} else if strings.TrimSpace(in.ID) == "" {
-			return AppSnapshot{}, errors.New("请选择有效的本地 YAML 配置文件")
+			profile.ContentHash = subscriptionDigest(yamlBytes)
+			profile.NodeCount = countParsedNodes(parsed)
 		}
 	default:
 		return AppSnapshot{}, errors.New("订阅类型无效")
 	}
-
-	origID := strings.TrimSpace(in.ID)
-	newID := ""
-	if origID == "" {
-		newID = "sub-" + randomHex(6)
+	if profile.Kind == "manual" || len(yamlBytes) > 0 {
+		profile.UpdatedAt = formatISOMillis(time.Now())
 	}
-	plan := func(next *AppSettings) error {
-		profileID := origID
-		targetIdx := -1
-		if origID != "" {
-			for i := range next.Subscriptions {
-				if next.Subscriptions[i].ID == origID {
-					targetIdx = i
-					break
-				}
-			}
-			if targetIdx < 0 {
-				return errors.New("订阅不存在")
-			}
-		} else {
+
+	creating := profile.ID == ""
+	return s.mutateSubscription(ctx, func(next *AppSettings) error {
+		var i int
+		if creating {
 			if len(next.Subscriptions) >= maxSubscriptionProfiles {
 				return errors.New("订阅数量已达上限")
 			}
-			for {
-				collision := false
-				for i := range next.Subscriptions {
-					if next.Subscriptions[i].ID == newID {
-						collision = true
-						break
-					}
-				}
-				if !collision {
-					break
-				}
-				newID = "sub-" + randomHex(6)
+			for profile.ID == "" || next.subscriptionIndex(profile.ID) >= 0 {
+				profile.ID = "sub-" + randomHex(6)
 			}
-			profileID = newID
-		}
-		profile := SubscriptionProfile{
-			ID:          profileID,
-			Name:        name,
-			Kind:        kind,
-			URL:         cleanURL,
-			AllowLocal:  kind == "url" && in.AllowLocal,
-			NodeLinks:   cleanLinks,
-			ContentHash: yamlHash,
-		}
-		if targetIdx >= 0 {
-			existing := next.Subscriptions[targetIdx]
-			if kind == "url" && existing.Kind == "url" && existing.URL == cleanURL {
-				profile.Userinfo = cloneUserinfo(existing.Userinfo)
-				profile.ContentHash = existing.ContentHash
-				profile.UpdatedAt = existing.UpdatedAt
-				profile.NodeCount = existing.NodeCount
-			}
-			if kind == "manual" {
-				profile.NodeCount = nodeCount
-				profile.UpdatedAt = formatISOMillis(time.Now())
-			}
-			if kind == "yaml" {
-				if len(yamlBytes) > 0 {
-					profile.NodeCount = nodeCount
-					profile.UpdatedAt = formatISOMillis(time.Now())
-				} else {
-					if existing.Kind != "yaml" || existing.ContentHash == "" {
-						return errors.New("请选择有效的本地 YAML 配置文件")
-					}
-					profile.ContentHash = existing.ContentHash
-					profile.NodeCount = existing.NodeCount
-					profile.UpdatedAt = existing.UpdatedAt
-				}
-			}
-			next.Subscriptions[targetIdx] = profile
+			i = len(next.Subscriptions)
+			next.Subscriptions = append(next.Subscriptions, SubscriptionProfile{})
 		} else {
-			if kind == "manual" || kind == "yaml" {
-				profile.NodeCount = nodeCount
-				profile.UpdatedAt = formatISOMillis(time.Now())
+			i = next.subscriptionIndex(profile.ID)
+			if i < 0 {
+				return errors.New("订阅不存在")
 			}
-			next.Subscriptions = append(next.Subscriptions, profile)
+		}
+		p := &next.Subscriptions[i]
+		switch {
+		case profile.Kind == "yaml" && len(yamlBytes) == 0:
+			if p.Kind != "yaml" || p.ContentHash == "" {
+				return errors.New("请选择有效的本地 YAML 配置文件")
+			}
+			p.Name = profile.Name
+		case profile.Kind == "url" && p.Kind == "url":
+			p.replaceURL(profile.URL)
+			p.Name, p.AllowLocal = profile.Name, profile.AllowLocal
+		default:
+			*p = profile
 		}
 		if in.Activate || next.ActiveSubscriptionID == "" {
-			next.ActiveSubscriptionID = profile.ID
+			next.ActiveSubscriptionID = p.ID
 		}
-
 		if len(yamlBytes) > 0 {
-			return saveSubscriptionYAML(s.opts.DataDir, profile, yamlBytes)
+			return saveSubscriptionYAML(s.opts.DataDir, *p, yamlBytes)
 		}
 		return nil
-	}
-	return s.mutateSubscription(ctx, plan, profileSave, nil)
+	}, profileSave, nil)
 }
 
 func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (AppSnapshot, error) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
+	id = strings.TrimSpace(id)
 	return s.mutateSubscription(ctx, func(st *AppSettings) error {
-		st.ActiveSubscriptionID = strings.TrimSpace(id)
-		if st.ActiveSubscription() == nil {
+		if st.subscriptionIndex(id) < 0 {
 			return errors.New("订阅不存在")
 		}
+		st.ActiveSubscriptionID = id
 		return nil
 	}, profileSelect, nil)
 }
@@ -336,20 +277,18 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 	defer s.lifecycleMu.Unlock()
 	id = strings.TrimSpace(id)
 	return s.mutateSubscription(ctx, func(st *AppSettings) error {
-		for i, p := range st.Subscriptions {
-			if p.ID != id {
-				continue
-			}
-			st.Subscriptions = append(st.Subscriptions[:i], st.Subscriptions[i+1:]...)
-			if id == st.ActiveSubscriptionID {
-				st.ActiveSubscriptionID = ""
-				if len(st.Subscriptions) > 0 {
-					st.ActiveSubscriptionID = st.Subscriptions[0].ID
-				}
-			}
-			return nil
+		i := st.subscriptionIndex(id)
+		if i < 0 {
+			return errors.New("订阅不存在")
 		}
-		return errors.New("订阅不存在")
+		st.Subscriptions = slices.Delete(st.Subscriptions, i, i+1)
+		if id == st.ActiveSubscriptionID {
+			st.ActiveSubscriptionID = ""
+			if len(st.Subscriptions) > 0 {
+				st.ActiveSubscriptionID = st.Subscriptions[0].ID
+			}
+		}
+		return nil
 	}, profileDelete, nil)
 }
 
@@ -379,16 +318,12 @@ func (s *Service) mutateSubscription(ctx context.Context, edit func(*AppSettings
 		if err != nil {
 			return err
 		}
-		prev, next = before, cloneSettings(before)
+		prev, next = before, before
+		next.Subscriptions = slices.Clone(before.Subscriptions)
 		if err = edit(&next); err != nil {
 			return err
 		}
-		next.LocalSubscriptionURL = ""
-		if p := next.ActiveSubscription(); p != nil && p.Kind == "url" {
-			next.LocalSubscriptionURL = p.URL
-		}
-		switchSubscriptionPreferences(prev, &next)
-		next = normalizeSettings(next, currentSettingsVersion)
+		next = withSubscriptions(prev, next)
 		return ctx.Err()
 	}
 	if err := plan(); err != nil {
@@ -401,18 +336,15 @@ func (s *Service) mutateSubscription(ctx context.Context, edit func(*AppSettings
 	active := next.ActiveSubscription()
 	if operation == profileRestore {
 		source = restoreSubscription
-	} else if live && changed && active != nil && active.Kind == "url" {
+	} else if live && changed && active != nil && active.Kind == "url" && active.ContentHash == "" {
 		source = refreshSubscription
-		needFetch := true
-		if active.ContentHash != "" {
-			source = currentSubscription
-			needFetch = false
-		} else if operation == profileDelete {
-			source = preferSavedSubscription
-			_, cacheErr := regularFile(filepath.Join(s.mihomo.workDir(), subscriptionCacheName(next.EffectiveSourceKey())), maxSubscriptionBody)
-			needFetch = cacheErr != nil
+		if operation == profileDelete {
+			cache := filepath.Join(s.mihomo.workDir(), subscriptionCacheName(active.URL))
+			if body, e := regularFile(cache, maxSubscriptionBody); e == nil {
+				source, response = cachedSubscription, &subscriptionResponse{body: body}
+			}
 		}
-		if needFetch {
+		if response == nil {
 			first, target := prev, next
 			response, err = s.fetchSubscriptionLocked(ctx, active.URL, active.AllowLocal)
 			if err != nil && (operation != profileDelete || errors.Is(err, context.Canceled)) {
@@ -438,11 +370,9 @@ func (s *Service) mutateSubscription(ctx context.Context, edit func(*AppSettings
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		var updated AppSettings
-		updated, commitErr = s.commitSubscriptionSettings(next)
-		if commitErr == nil {
-			next = updated
-		}
+		_, next, commitErr = s.commitLocalSettings(func(current AppSettings) (AppSettings, error) {
+			return withSubscriptions(current, next), nil
+		}, nil)
 		return commitErr
 	}
 	var fallbackErr error
@@ -480,14 +410,7 @@ func (s *Service) mutateSubscription(ctx context.Context, edit func(*AppSettings
 			return AppSnapshot{}, err
 		}
 	}
-	if operation != profileSelect {
-		s.reconcileSubscriptionFiles(prev, next)
-		s.reconcileUserinfoCacheLocked(next)
-	}
-	if changed {
-		s.clearNetworkOverview()
-		s.bumpSubscriptionRevision()
-	}
+	s.finishProfileEdit(prev, next, changed)
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)
 	if fallbackErr != nil {

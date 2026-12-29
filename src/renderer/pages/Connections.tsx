@@ -21,6 +21,7 @@ import {
 import { SegmentedControl } from '../desktop/SettingsControls';
 import { useModalDialog } from '../utils/dialogLightDismiss';
 import { useConnections } from '../hooks/useConnections';
+import { nodeScope } from '../nodeMeasurements';
 
 export {
   CONNECTIONS_WINDOW_THRESHOLD,
@@ -56,13 +57,8 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   const running = snapshot.status === 'running';
   const tabIdPrefix = useId();
   const [activeSubTab, setActiveSubTab] = useState<ConnectionsSubTab>('active');
-  const {
-    frame,
-    error: pollError,
-    notice: pollNotice,
-    closingAll,
-    close
-  } = useConnections(snapshot, activeSubTab === 'active');
+  const scope = running && activeSubTab === 'active' ? nodeScope(snapshot) : undefined;
+  const { frame, error: pollError, notice: pollNotice, closingAll, close } = useConnections(scope);
   const connections = frame.rows;
   const [search, setSearch] = useState('');
   const [ruleSearch, setRuleSearch] = useState('');
@@ -349,12 +345,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
         >
           {activeSubTab === 'active' ? (
             <ActiveConnectionsView
-              key={JSON.stringify([
-                snapshot.activeSubscriptionId,
-                snapshot.subscriptionRevision,
-                snapshot.network?.mixedPort,
-                snapshot.status
-              ])}
+              key={scope}
               running={running}
               frame={frame}
               visibleConnections={visibleConnections}

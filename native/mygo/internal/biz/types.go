@@ -513,7 +513,7 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
-	TestEpoch            uint64                  `json:"testEpoch,omitempty"`
+	TestEpoch            uint64                  `json:"testEpoch"`
 	RouteEpoch           uint64                  `json:"routeEpoch,omitempty"`
 	DelayBatchID         string                  `json:"delayBatchId,omitempty"`
 	SubscriptionDiff     *SubscriptionDiff       `json:"subscriptionDiff,omitempty"`

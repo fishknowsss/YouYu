@@ -34,7 +34,7 @@ const (
 	startupSubscription subscriptionSource = iota
 	refreshSubscription
 	currentSubscription
-	preferSavedSubscription
+	cachedSubscription
 	restoreSubscription
 )
 
@@ -52,7 +52,6 @@ type configurationCandidate struct {
 	cached            bool
 	fetched           bool
 	userinfo          *SubscriptionUserinfo
-	nodeCount         int
 	checked           *acceptedConfig
 	retryInput        *MihomoConfigInput
 }
@@ -259,6 +258,7 @@ type acceptedConfig struct {
 	binary                      os.FileInfo // non-nil only for a staged refresh while disconnected
 	settings, content, rendered [sha256.Size]byte
 	hasProviders, managed       bool
+	nodeCount                   int
 	policyEnd                   int    // byte count of the accepted JSON policy prefix
 	etag                        string // scoped to the exact source and never written to disk
 }
@@ -917,8 +917,10 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 	logLevel := m.logLevel
 	m.mu.Unlock()
 	cache := filepath.Join(work, subscriptionCacheName(sourceKey))
-	if isLocalYAML {
-		cache = subscriptionSourcePath(m.userDataDir, *st.ActiveSubscription())
+	profile := st.ActiveSubscription()
+	pinned := profile != nil && profile.Kind == "url" && profile.ContentHash != "" && source != refreshSubscription
+	if isLocalYAML || pinned {
+		cache = subscriptionSourcePath(m.userDataDir, *profile)
 	}
 	base := MihomoConfigInput{
 		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, LogLevel: logLevel, RuleProfile: st.RuleProfile,
@@ -1024,27 +1026,25 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 		return candidate, nil
 	}
 	if isManual {
-		normalized, count, normErr := NormalizeNodeLinks(manualLinks)
+		normalized, _, normErr := NormalizeNodeLinks(manualLinks)
 		if normErr != nil {
 			return nil, normErr
 		}
-		candidate, err := build([]byte(normalized), true)
-		if err != nil {
-			return nil, err
-		}
-		candidate.nodeCount = count
-		return candidate, nil
+		return build([]byte(normalized), true)
+	}
+	if source == cachedSubscription || source == restoreSubscription {
+		return build(response.body, true)
 	}
 	if isLocalYAML {
-		saved, readErr := readSubscriptionYAML(m.userDataDir, *st.ActiveSubscription())
+		saved, readErr := readSubscriptionYAML(m.userDataDir, *profile)
 		if readErr != nil {
 			return nil, readErr
 		}
 		return build(saved, true)
 	}
-	if p := st.ActiveSubscription(); p != nil && p.Kind == "url" && p.ContentHash != "" && source != refreshSubscription && source != restoreSubscription {
-		saved, err := regularFile(subscriptionSourcePath(m.userDataDir, *p), maxSubscriptionBody)
-		if err != nil || subscriptionDigest(saved) != p.ContentHash {
+	if pinned {
+		saved, err := regularFile(cache, maxSubscriptionBody)
+		if err != nil || subscriptionDigest(saved) != profile.ContentHash {
 			return nil, errors.New("已恢复的订阅版本缺失，请重新刷新")
 		}
 		return build(saved, true)
@@ -1056,14 +1056,12 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 			}
 		}
 	}
-	if source == currentSubscription || source == preferSavedSubscription {
+	if source == currentSubscription {
 		saved, readErr := regularFile(cache, maxSubscriptionBody)
-		if readErr == nil {
-			return build(saved, true)
-		}
-		if source == currentSubscription {
+		if readErr != nil {
 			return nil, errors.New("无法读取当前订阅，请先刷新")
 		}
+		return build(saved, true)
 	}
 	if response == nil {
 		var conditional *acceptedConfig
@@ -1128,10 +1126,10 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 		if err != nil || count == 0 {
 			return errors.New("订阅内容无效")
 		}
-		c.nodeCount = count
+		c.checked.nodeCount = count
 		input.ProviderFile = "provider-" + hex.EncodeToString(c.checked.content[:]) + ".txt"
 	} else {
-		c.nodeCount = countParsedNodes(parsed)
+		c.checked.nodeCount = countParsedNodes(parsed)
 	}
 	if input.RuleProfile == "ruleset" && !staging {
 		proxyURL := ""
@@ -1312,7 +1310,7 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 			sourceKey: c.sourceKey,
 			body:      c.subscription, hash: hex.EncodeToString(c.checked.content[:]), hasProviders: c.hasProviders,
 			userinfo:  cloneUserinfo(c.userinfo),
-			nodeCount: c.nodeCount,
+			nodeCount: c.checked.nodeCount,
 			fetched:   c.fetched,
 			at:        time.Now(),
 		}
@@ -1355,7 +1353,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subsc
 	if !activateFavorites && bytes.Equal(previous, candidate.config) && !m.profileChanged(st.ActiveSubscriptionID) {
 		// Refresh external provider lists even if the outer YAML is unchanged.
 		if source == refreshSubscription && candidate.hasProviders {
-			m.resetNodes()
+			// The next catalog read checks the provider version, including partial updates.
 			err = m.UpdateProviders(ctx)
 			// Provider PUTs can partially succeed or outlive cancellation.
 			// They have no controller rollback. Verify the live selector even on failure.

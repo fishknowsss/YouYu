@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ActiveConnection, AppSnapshot, ConnectionsSnapshot, YouYuApi } from '../../shared/ipc';
-import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
+import type { ActiveConnection, ConnectionsSnapshot, YouYuApi } from '../../shared/ipc';
 import { getActionErrorMessage } from '../appActions';
 
 const intervalMs = 1200;
@@ -75,9 +74,7 @@ type Session = {
   hasSnapshot: boolean;
 };
 
-export function useConnections(snapshot: AppSnapshot, active: boolean) {
-  const running = snapshot.status === 'running';
-  const source = getEffectiveSubscriptionSourceKey(snapshot);
+export function useConnections(scope?: string) {
   const [frame, setFrame] = useState(empty);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -89,7 +86,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     setClosingAll(false);
     setError('');
     setNotice('');
-    if (!running || !active) return;
+    if (!scope) return;
     const session: Session = { epoch: 0, closing: new Set(), closingAll: false, hasSnapshot: false };
     current.current = session;
     let hidden = document.hidden;
@@ -209,14 +206,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
       window.removeEventListener('pagehide', suspend);
       window.removeEventListener('pageshow', visibility);
     };
-  }, [
-    active,
-    running,
-    source,
-    snapshot.subscriptionRevision,
-    snapshot.activeSubscriptionId,
-    snapshot.network?.mixedPort
-  ]);
+  }, [scope]);
 
   async function close(id?: string) {
     const session = current.current;

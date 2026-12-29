@@ -39,7 +39,7 @@ func TestSessionOwnershipAndReset(t *testing.T) {
 	if site.Err() == nil || len(s.testSession("sites").Sites) != 0 || bw.Err() != nil || delay.Err() != nil || s.testSession("bandwidth").Bandwidth["JP-01"].Mbps != 21 {
 		t.Fatal("route change discarded node data or kept old sites")
 	}
-	s.bumpSubscriptionRevision()
+	s.subscriptionUpdated(true)
 	if after := s.testSession("bandwidth"); after.TestEpoch == sites.TestEpoch || after.RouteEpoch == sites.RouteEpoch {
 		t.Fatal("incorrect source invalidation", sites, after)
 	}

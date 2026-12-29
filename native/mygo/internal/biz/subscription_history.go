@@ -346,15 +346,16 @@ func (s *Service) restoreSubscription(ctx context.Context, id string) (AppSnapsh
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	p := st.ActiveSubscription()
-	if p == nil || id != p.ID {
+	i := st.subscriptionIndex(id)
+	if i < 0 || id != st.ActiveSubscriptionID {
 		return AppSnapshot{}, errors.New("订阅已切换，请重新查看变更")
 	}
+	p := st.Subscriptions[i]
 	offline := !s.isRunning()
 	s.history.mu.Lock()
-	h := s.historyLocked(*p)
+	h := s.historyLocked(p)
 	target := h.Previous
-	if offline && h.pendingSource(*p) {
+	if offline && h.pendingSource(p) {
 		target = h.Current
 	} else if h.Diff == nil || !h.Diff.CanRestore {
 		target = subscriptionVersion{}
@@ -364,25 +365,19 @@ func (s *Service) restoreSubscription(ctx context.Context, id string) (AppSnapsh
 		return AppSnapshot{}, errors.New("暂无可恢复的版本")
 	}
 	p.ContentHash = target.Hash
-	body, err := regularFile(subscriptionSourcePath(s.opts.DataDir, *p), maxSubscriptionBody)
+	body, err := regularFile(subscriptionSourcePath(s.opts.DataDir, p), maxSubscriptionBody)
 	if err != nil || subscriptionDigest(body) != target.Hash {
 		return AppSnapshot{}, errors.New("上一个订阅版本缺失或损坏")
 	}
 	return s.mutateSubscription(ctx, func(next *AppSettings) error {
-		for i, profile := range next.Subscriptions {
-			if profile.ID != id {
-				continue
-			}
-			if profile.Kind == "manual" {
-				profile.NodeLinks = string(body)
-			} else {
-				profile.ContentHash = target.Hash
-			}
-			profile.NodeCount = len(target.Nodes)
-			profile.UpdatedAt = formatISOMillis(time.Now())
-			next.Subscriptions[i] = profile
-			return nil
+		profile := &next.Subscriptions[i]
+		if profile.Kind == "manual" {
+			profile.NodeLinks = string(body)
+		} else {
+			profile.ContentHash = target.Hash
 		}
-		return errors.New("订阅不存在")
+		profile.NodeCount = len(target.Nodes)
+		profile.UpdatedAt = formatISOMillis(time.Now())
+		return nil
 	}, profileRestore, &subscriptionResponse{body: body})
 }

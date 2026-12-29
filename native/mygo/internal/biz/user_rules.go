@@ -266,20 +266,15 @@ func (s *Service) addUserRule(ctx context.Context, in UserRuleInput) (AppSnapsho
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
 
-	before, err := s.settings.Read()
+	next, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	next := cloneSettings(before)
 	key := userRuleDedupKey(typ, val)
 	nowStr := formatISOMillis(time.Now())
-	updatedIdx := -1
-	for i := range next.UserRules {
-		if userRuleDedupKey(next.UserRules[i].Type, next.UserRules[i].Value) == key {
-			updatedIdx = i
-			break
-		}
-	}
+	updatedIdx := slices.IndexFunc(next.UserRules, func(r UserRule) bool {
+		return userRuleDedupKey(r.Type, r.Value) == key
+	})
 	if updatedIdx >= 0 {
 		if next.UserRules[updatedIdx].Action == action && next.UserRules[updatedIdx].Value == val {
 			return s.ReadSnapshot(ctx)
@@ -303,12 +298,7 @@ func (s *Service) addUserRule(ctx context.Context, in UserRuleInput) (AppSnapsho
 			CreatedAt: nowStr,
 		}}, next.UserRules...)
 	}
-	next = normalizeSettings(next, currentSettingsVersion)
-
-	if err := s.applyUserRulesLocked(ctx, next); err != nil {
-		return AppSnapshot{}, err
-	}
-	return s.ReadSnapshot(ctx)
+	return s.applyUserRulesLocked(ctx, next)
 }
 
 func (s *Service) removeUserRule(ctx context.Context, id string) (AppSnapshot, error) {
@@ -323,52 +313,44 @@ func (s *Service) removeUserRule(ctx context.Context, id string) (AppSnapshot, e
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
 
-	before, err := s.settings.Read()
+	next, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	next := cloneSettings(before)
 	idx := slices.IndexFunc(next.UserRules, func(r UserRule) bool { return r.ID == id })
 	if idx < 0 {
 		return AppSnapshot{}, errors.New("规则不存在")
 	}
-	next.UserRules = append(next.UserRules[:idx], next.UserRules[idx+1:]...)
-	next = normalizeSettings(next, currentSettingsVersion)
-
-	if err := s.applyUserRulesLocked(ctx, next); err != nil {
-		return AppSnapshot{}, err
-	}
-	return s.ReadSnapshot(ctx)
+	next.UserRules = slices.Delete(next.UserRules, idx, idx+1)
+	return s.applyUserRulesLocked(ctx, next)
 }
 
 // Hot-reload rules in place without closing unrelated active connections.
-func (s *Service) applyUserRulesLocked(ctx context.Context, next AppSettings) error {
+func (s *Service) applyUserRulesLocked(ctx context.Context, next AppSettings) (AppSnapshot, error) {
 	if err := s.checkMutation(); err != nil {
-		return err
+		return AppSnapshot{}, err
 	}
-	rules := cloneUserRules(next.UserRules)
 	commit := func() error {
 		_, updated, err := s.commitLocalSettings(func(cur AppSettings) (AppSettings, error) {
-			merged := cloneSettings(cur)
-			merged.UserRules = cloneUserRules(rules)
-			return normalizeSettings(merged, currentSettingsVersion), nil
+			cur.UserRules = next.UserRules
+			return cur, nil
 		}, nil)
 		if err == nil {
 			next = updated
 		}
 		return err
 	}
+	var err error
 	if s.isRunning() {
-		if err := s.reloadSubscription(ctx, next, currentSubscription, commit, nil); err != nil {
-			return err
-		}
+		err = s.reloadSubscription(ctx, next, currentSubscription, commit, nil)
 	} else {
-		if err := commit(); err != nil {
-			return err
-		}
+		err = commit()
+	}
+	if err != nil {
+		return AppSnapshot{}, err
 	}
 	s.clearNetworkOverview()
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)
-	return nil
+	return s.ReadSnapshot(ctx)
 }

@@ -79,10 +79,9 @@ describe('testing interactions', () => {
     expect(testAllConnectivity).toHaveBeenCalledOnce();
   });
 
-  it('clears site and bandwidth rows after a backend reset and ignores out-of-scope replies', async () => {
-    const snapshot = { ...(await createRunningSnapshot()), testEpoch: 2, routeEpoch: 5 };
+  it('keeps site and bandwidth results across a refresh and ignores replies from before a backend reset', async () => {
+    const snapshot = { ...(await createRunningSnapshot()), testEpoch: 0, routeEpoch: 5 };
     const state = {
-      testEpoch: 2,
       routeEpoch: 5,
       sites: [createConnectivityResult('steam', 'Steam', 82)],
       bandwidth: { '日本 01': { nodeName: '日本 01', mbps: 24 } }
@@ -106,7 +105,10 @@ describe('testing interactions', () => {
     await render(snapshot);
     expect(site()).toBe('82 ms');
     expect(speed()).toBe('24.0 Mbps');
-    session = { testEpoch: 2, routeEpoch: 5 };
+    session = { routeEpoch: 5 };
+    await render({ ...snapshot, subscriptionRevision: 1, nodes: [], nodeListUnavailable: true });
+    expect(site()).toBe('82 ms');
+    expect(speed()).toBe('24.0 Mbps');
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });

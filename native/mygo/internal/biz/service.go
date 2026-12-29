@@ -496,13 +496,17 @@ func (s *Service) invalidateNetwork(all bool) {
 		s.mihomo.cacheMu.Unlock()
 	}
 	s.stateMu.Lock()
+	s.resetRouteLocked(all)
+	s.stateMu.Unlock()
+}
+
+func (s *Service) resetRouteLocked(all bool) {
 	s.tests.reset(all)
 	s.routeOrder = s.mihomo.usageSequence.Add(1)
 	s.lastNode = ""
 	s.resetExitLocked()
 	s.routeWarningNode = ""
 	s.routeWarningText = ""
-	s.stateMu.Unlock()
 }
 
 func (s *Service) queueServiceRoutes() {
@@ -560,10 +564,13 @@ func (s *Service) CurrentSettings() (AppSettings, error) {
 	return s.settings.Read()
 }
 
-func (s *Service) bumpSubscriptionRevision() {
-	s.tests.reset(true)
+// A completed refresh updates the UI and timer even if the active route is unchanged.
+func (s *Service) subscriptionUpdated(changed bool) {
 	s.triggerScheduleResetLocked()
 	s.stateMu.Lock()
+	if changed {
+		s.resetRouteLocked(true)
+	}
 	s.subRevision++
 	s.stateMu.Unlock()
 }
@@ -662,27 +669,31 @@ func (s *Service) saveAcceptedProfile(activeID string, meta *subscriptionAccepte
 	}
 	changed := false
 	for i := range st.Subscriptions {
-		p := st.Subscriptions[i]
+		p := &st.Subscriptions[i]
 		matched := (p.Kind == "manual" && "manual:"+p.ID == meta.sourceKey) ||
 			(p.Kind == "yaml" && "yaml:"+p.ID == meta.sourceKey) ||
 			(p.Kind == "url" && p.URL == meta.sourceKey)
 		if !matched {
 			continue
 		}
-		if p.ID == activeID && p.Kind == "url" && p.ContentHash != "" && meta.fetched && meta.hash != "" && p.ContentHash != meta.hash {
-			st.Subscriptions[i].ContentHash = ""
+		if info != nil && !userinfoEqual(p.Userinfo, info) {
+			p.Userinfo = cloneUserinfo(info)
 			changed = true
 		}
-		if info != nil && !userinfoEqual(st.Subscriptions[i].Userinfo, info) {
-			st.Subscriptions[i].Userinfo = cloneUserinfo(info)
+		// Profiles share quota by URL, but a restored version owns its own catalog.
+		if p.ID != activeID && (p.ContentHash != "" || !meta.fetched) {
+			continue
+		}
+		if p.Kind == "url" && p.ContentHash != "" && meta.fetched && meta.hash != "" && p.ContentHash != meta.hash {
+			p.ContentHash = ""
 			changed = true
 		}
-		if meta.nodeCount > 0 && st.Subscriptions[i].NodeCount != meta.nodeCount {
-			st.Subscriptions[i].NodeCount = meta.nodeCount
+		if meta.nodeCount > 0 && p.NodeCount != meta.nodeCount {
+			p.NodeCount = meta.nodeCount
 			changed = true
 		}
 		if (meta.fetched || p.UpdatedAt == "") && p.UpdatedAt != stamp {
-			st.Subscriptions[i].UpdatedAt = stamp
+			p.UpdatedAt = stamp
 			changed = true
 		}
 	}
@@ -1140,8 +1151,8 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 	s.startNetworkWatch()
 	s.refreshTunnelMonitor()
 	s.tracker.Start()
-	if source == refreshSubscription {
-		s.bumpSubscriptionRevision()
+	if commit == nil && source == refreshSubscription {
+		s.subscriptionUpdated(true)
 	} else {
 		s.triggerScheduleResetLocked()
 	}

@@ -22,6 +22,7 @@
     "youyu_parent_darwin.go",
     "component/profile/cachefile/youyu_fakeip.go",
     "component/fakeip/youyu_mapping_test.go",
+    "component/resource/youyu_content.go",
     "config/youyu_policy.go",
     "config/youyu_policy_test.go",
     "config/youyu_wireguard_test.go",

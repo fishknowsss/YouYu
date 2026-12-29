@@ -212,13 +212,13 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample sele
 	if IsBlockedSelectableNodeName(name) {
 		return nil, false, errNodeMissing
 	}
-	// A manual path through selectors only needs their live choices. If
-	// it touches an automatic pin we need its full state for rollback.
+	// A switch within the loaded config can reuse membership. Restoring
+	// a selection must first check that the node still exists.
 	m.cacheMu.Lock()
 	catalog := m.catalog
 	static := !m.hasProviders && m.replacing == nil
 	m.cacheMu.Unlock()
-	if static && catalog != nil && catalog.routes != nil {
+	if sample != nil && static && catalog != nil && catalog.routes != nil {
 		steps, err := nodeSelectionSteps(catalog.routes, catalog.selector, name)
 		if err != nil {
 			return nil, false, err
