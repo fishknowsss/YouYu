@@ -276,11 +276,19 @@ func (doc reopenTiming) paintedInTime() bool {
 	return doc.Painted > 0 && doc.Painted <= doc.Now && doc.Painted < 3000
 }
 
-func (doc reopenTiming) canConfirm() bool {
-	// WebKit signals readiness after two animation frames. The first
-	// permits a bounded wait but cannot satisfy the final check.
-	return doc.Now < 3000 && (doc.paintedInTime() ||
-		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
+func (doc reopenTiming) canConfirm(phase string, awaitingReveal bool) bool {
+	if doc.Now >= 3000 {
+		return false
+	}
+	switch phase {
+	case "waiting for first paint":
+		// A first animation frame permits a bounded wait but cannot pass the final check.
+		return doc.paintedInTime() || doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now
+	case "deadline exceeded":
+		// AppKit restored opacity at the deadline, before the first document check.
+		return awaitingReveal && doc.paintedInTime()
+	}
+	return false
 }
 
 func reopenCheckWindow() (*mygo.Window, <-chan struct{}, error) {
@@ -528,8 +536,8 @@ func verifyHibernateCycles() error {
 		if err := nativeBy(started.Add(3*time.Second), ready); err != nil {
 			timing := reopenDiagnostic(reopened, started)
 			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
-				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
-				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
+				readReopenTiming(timing).canConfirm(phase, revealed != nil && painted == 0) {
+				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch (%s), document (ms) %s\n", i+1, phase, timing)
 				confirming = true
 				err = nativeBy(started.Add(5*time.Second), ready)
 			}
