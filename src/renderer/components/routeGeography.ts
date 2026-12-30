@@ -148,8 +148,9 @@ function cityHint(text: string) {
 export function resolveMapExit(region: string, colo: string, node: string) {
   const observed = region === '中国' ? 'CN' : region ? resolveNodeFlagCode(region) : null;
   if (region && !observed) return null;
-  const city = cityHint(colo) ?? cityHint(region || relayDestination(node) || node);
-  const code = observed ?? city?.code ?? resolveNodeFlagCode(node);
+  const measuredCity = cityHint(colo);
+  const city = measuredCity ?? cityHint(region || relayDestination(node) || node);
+  const code = observed ?? measuredCity?.code ?? resolveNodeFlagCode(node) ?? city?.code;
   if (!code) return null;
   const area = REGIONS[code];
   const point = city?.code === code ? city : area;

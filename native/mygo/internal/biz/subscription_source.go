@@ -87,8 +87,8 @@ func readSubscriptionYAML(dataDir string, p SubscriptionProfile) ([]byte, error)
 var subscriptionArtifact = regexp.MustCompile("^[a-f0-9]{64}([.][a-f0-9]{64}[.]source|[.]json)$")
 
 func (s *Service) cleanSubscriptionHistory(st AppSettings) error {
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
+	s.history.lockWriter()
+	defer s.history.unlockWriter()
 	dir := filepath.Join(s.opts.DataDir, "subscriptions")
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {

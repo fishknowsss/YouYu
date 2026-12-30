@@ -223,14 +223,15 @@ func TestYouYuConnectionsSwitchFreeze(t *testing.T) {
 		manager.Join(tr)
 		return tr
 	}
-	old := join(1, C.Chain{"A", "节点选择"})
+	old := join(1, C.Chain{"direct", "节点选择"})
 	direct := join(2, C.Chain{"DIRECT", "节点选择"})
+	other := join(3, C.Chain{"B", "reject", "节点选择"})
 	snapshot := readSwitchConnections(t.Context(), &manager)
-	if snapshot["totalCount"] != 1 {
-		t.Fatal("captured unrelated session", snapshot)
+	if snapshot["totalCount"] != 2 {
+		t.Fatal("unexpected switch inventory", snapshot)
 	}
-	newer := join(3, C.Chain{"B", "节点选择"})
-	body, err := json.Marshal([]string{old.info.UUID.String(), direct.info.UUID.String()})
+	newer := join(4, C.Chain{"B", "节点选择"})
+	body, err := json.Marshal([]string{old.info.UUID.String(), direct.info.UUID.String(), other.info.UUID.String()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,8 +241,8 @@ func TestYouYuConnectionsSwitchFreeze(t *testing.T) {
 	}
 	w := &testResponseWriter{}
 	deleteConnectionsByGroupHandler(&manager).ServeHTTP(w, r)
-	if w.status != http.StatusOK || !old.closed || direct.closed || newer.closed {
-		t.Fatal("switch affected replacement or direct connection", w.status, old.closed, direct.closed, newer.closed)
+	if w.status != http.StatusOK || !old.closed || !other.closed || direct.closed || newer.closed {
+		t.Fatal("switch affected replacement or direct connection", w.status, old.closed, other.closed, direct.closed, newer.closed)
 	}
 }
 

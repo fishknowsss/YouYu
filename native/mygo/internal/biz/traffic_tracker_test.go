@@ -435,6 +435,11 @@ func TestTrafficOverlappingFlushesRetainLaterReading(t *testing.T) {
 }
 
 func TestModeBoundaryDuringQualityCheckpoint(t *testing.T) {
+	t.Run("checkpoint", func(t *testing.T) { testModeBoundaryDuringHistoryWrite(t, false) })
+	t.Run("measurement", func(t *testing.T) { testModeBoundaryDuringHistoryWrite(t, true) })
+}
+
+func testModeBoundaryDuringHistoryWrite(t *testing.T, measurement bool) {
 	s := isolatedService(t, t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("sample") == "final" {
@@ -445,33 +450,72 @@ func TestModeBoundaryDuringQualityCheckpoint(t *testing.T) {
 	}))
 	defer srv.Close()
 	attachMockRunningCore(t, s, srv, "https://sub.invalid")
-	s.mihomo.loadedProfileID = "fixture"
+	st := defaultSettings()
+	st.LocalSubscriptionURL = "https://sub.invalid"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.settings.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := st.ActiveSubscription()
+	s.mihomo.loadedProfileID = profile.ID
 	s.mihomo.acceptedConfig = &acceptedConfig{}
-	h := &subscriptionHistory{id: "fixture", Version: 1}
+	h := &subscriptionHistory{id: profile.ID, Version: 1, Scope: subscriptionScope(*profile)}
+	h.Current.Nodes = []ProxyNode{{Name: "old"}}
 	h.Current.Hash = fmt.Sprintf("%x", s.mihomo.acceptedConfig.content)
 	s.history.active = h
 
 	renaming, resume := make(chan struct{}), make(chan struct{})
+	var blocked atomic.Bool
 	rename := atomicRenameFn
 	defer func() { atomicRenameFn = rename }()
 	atomicRenameFn = func(old, next string) error {
-		if next == historyPath(s.opts.DataDir, "fixture") {
+		if next == historyPath(s.opts.DataDir, profile.ID) && !blocked.Swap(true) {
 			close(renaming)
 			<-resume
 		}
 		return rename(old, next)
 	}
+	sampled := make(chan struct{})
+	checkpoint := s.tracker.onCheckpoint
+	s.tracker.onCheckpoint = func() {
+		close(sampled)
+		checkpoint()
+	}
 	s.tracker.Start()
 	defer s.tracker.Stop()
-	done := make(chan error, 1)
-	go func() { done <- s.tracker.Flush(t.Context()) }()
+	done := make(chan error, 2)
+	writes := 1
+	if measurement {
+		writes++
+		go func() {
+			s.rememberMeasurements(t.Context(), []NodeDelayResult{{Name: "old", Delay: 14, TestState: "tested"}}, nil)
+			done <- nil
+		}()
+	} else {
+		go func() { done <- s.tracker.Flush(t.Context()) }()
+	}
 	select {
 	case <-renaming:
 	case err := <-done:
-		t.Fatal("expected quality checkpoint", err)
+		t.Fatal("expected history write", err)
+	}
+	if measurement {
+		go func() { done <- s.tracker.Flush(t.Context()) }()
+		select {
+		case <-sampled:
+		case <-time.After(time.Second):
+			t.Error("sampling waited for measurement write")
+		}
 	}
 	switched := make(chan struct{})
 	go func() {
+		stale := st
+		stale.ActiveSubscriptionID = "previous"
+		stale.Subscriptions = []SubscriptionProfile{{ID: "previous", Kind: "url", URL: "https://previous.invalid"}}
+		s.subscriptionView(stale, false)
 		s.tracker.beforeModeChange(t.Context())
 		close(switched)
 	}()
@@ -482,10 +526,20 @@ func TestModeBoundaryDuringQualityCheckpoint(t *testing.T) {
 	}
 	close(resume)
 	<-switched
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	for range writes {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.checkpointQuality(true)
+	persisted, err := loadHistory(historyPath(s.opts.DataDir, profile.ID), h.Scope)
+	if err != nil || persisted.Current.Quality["old"].Dials != 1 || measurement && persisted.Current.Quality["old"].Tests != 1 {
+		t.Fatal("incomplete quality", err, persisted.Current.Quality)
 	}
 	if up, down := s.TodayUsage(); up != 17 || down != 42 {
 		t.Fatal("mode boundary was lost", up, down)
+	}
+	if node := s.Usage().NodeUsage.MostUsed; node == nil || node.Name != "old" || node.Upload != 17 || node.Download != 42 {
+		t.Fatal("missing old route usage", node)
 	}
 }

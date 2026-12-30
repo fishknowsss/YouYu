@@ -156,3 +156,77 @@ func TestDarwinPlatformSwiftNetworksetupAndIsolatedChecks(t *testing.T) {
 		t.Fatalf("proxy-session output = %q, want %q", string(out), want)
 	}
 }
+
+type firstWatch struct {
+	*darwinPlatformAdapter
+	started, read chan struct{}
+}
+
+func (p *firstWatch) WatchNetwork(ctx context.Context, journal string, emit func(string)) error {
+	return p.darwinPlatformAdapter.WatchNetwork(ctx, journal, func(line string) {
+		switch line {
+		case "started":
+			close(p.started)
+		case "read":
+			close(p.read)
+		default:
+			emit(line)
+		}
+	})
+}
+
+func TestLiveDarwinHotProxyInitialServiceChange(t *testing.T) {
+	s, f := localDelivery(t)
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "youyu-platform")
+	if err := os.WriteFile(helper, []byte(`#!/bin/sh
+case "$1" in
+  uplink) echo en0;;
+  watch)
+    echo started
+    while [ ! -f "$0.enabled" ]; do /bin/sleep 0.01; done
+    if [ -f "$2" ] && [ "$(cat "$2")" = old ]; then echo '[]'; fi
+    echo '{"services":["new"],"uplink":"en0"}'
+    echo read
+    exec /bin/sleep 30;;
+  proxy-session)
+    while read -r op port; do
+      case "$op" in
+        enable) echo old > "$2"; touch "$0.enabled";;
+        rebind) echo new > "$2";;
+        restore) rm "$2";;
+        *) exit 1;;
+      esac
+      echo ok
+    done;;
+  *) exit 1;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := &firstWatch{NewDefaultPlatformAdapter(dir).(*darwinPlatformAdapter), make(chan struct{}), make(chan struct{})}
+	s.platform, s.mihomo.platform = p, p
+	s.opts.TunnelCall = func(context.Context, string, TunnelTarget) error { return nil }
+	callSnapshot(t, s, "saveSettings", `[{"tunEnabled":true,"systemProxyEnabled":false}]`)
+	callSnapshot(t, s, "start", "[]")
+	select {
+	case <-p.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch not started")
+	}
+	callSnapshot(t, s, "saveSettings", `[{"systemProxyEnabled":true}]`)
+	select {
+	case <-p.read:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch not ready")
+	}
+	data, err := os.ReadFile(s.proxyRec)
+	if err != nil || string(data) != "new\n" {
+		t.Fatalf("proxy on wrong service %q: %v", data, err)
+	}
+	f.checkLocal(t, s)
+	callSnapshot(t, s, "stop", "[]")
+	if s.hasProxyOwnershipRecord() {
+		t.Fatal("proxy journal survived stop")
+	}
+}

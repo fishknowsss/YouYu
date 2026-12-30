@@ -279,7 +279,7 @@ func TestWindowsNetworkNotificationsAreReleased(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	delivered := false
-	if err := p.WatchNetwork(ctx, func(_ string) { delivered = true; cancel() }); err != nil || !delivered {
+	if err := p.WatchNetwork(ctx, "", func(_ string) { delivered = true; cancel() }); err != nil || !delivered {
 		t.Fatal("no network observation", err)
 	}
 	if lenListeners := countNetworkListeners(); lenListeners != 0 {
@@ -294,10 +294,10 @@ type interruptedListener struct {
 	err     error
 }
 
-func (p *interruptedListener) WatchNetwork(ctx context.Context, emit func(string)) error {
+func (p *interruptedListener) WatchNetwork(ctx context.Context, journal string, emit func(string)) error {
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p.err = p.PlatformAdapter.WatchNetwork(attempt, func(line string) {
+	p.err = p.PlatformAdapter.WatchNetwork(attempt, journal, func(line string) {
 		p.samples++
 		emit(line)
 		// First registration exits without an error. The second one is
@@ -319,7 +319,7 @@ func TestWindowsListenerRecovery(t *testing.T) {
 	defer stop()
 	p := &interruptedListener{PlatformAdapter: NewDefaultPlatformAdapter(""), stop: stop}
 	s := &Service{platform: p, logs: NewDiagnosticLogBuffer()}
-	s.watchNetwork(ctx)
+	s.watchNetwork(ctx, "")
 	if p.err != nil || p.samples != 2 || countNetworkListeners() != 0 {
 		t.Fatalf("listener recovery: samples=%d registered=%d err=%v", p.samples, countNetworkListeners(), p.err)
 	}

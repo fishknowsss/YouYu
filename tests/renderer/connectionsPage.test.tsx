@@ -39,43 +39,44 @@ afterEach(async () => {
 });
 
 describe('Connections helpers', () => {
+  it.each([
+    ['Telegram', '日本线路'],
+    ['YouYu AI', '日本组'],
+    ['AI', 'AI 自动避坑', '自建线路'],
+    ['日本 01', '自动选择', '节点选择'],
+    ['日本 01', '自动节点', '节点选择'],
+    ['DIRECT', '苹果服务'],
+    ['直连', '香港组'],
+    ['direct', '日本组'],
+    ['东京 01', 'GLOBAL'],
+    ['香港 01', 'YouYu 地区分流'],
+    ['香港 01', 'YouYu GitHub 下载'],
+    ['香港 01', 'YouYu AI'],
+    ['香港 01', '直连']
+  ])('keeps the first hop as exit for %s under %s', (...chains) => {
+    const original = [...chains];
+    expect(resolveConnectionExit(chains)).toEqual({ exit: original[0], fullChain: original.toReversed().join(' → ') });
+    expect(isDirectConnection({ chains, rule: 'GEOIP' })).toBe(original[0] === 'DIRECT');
+    expect(chains).toEqual(original);
+  });
+
   it('keeps the actual exit when a node shares a service or policy name', () => {
     for (const exit of ['Telegram', 'Discord', 'PROXY', 'FINAL', '开发平台', '国际媒体', 'YouYu AI', 'AI', 'DIRECT']) {
       expect(resolveConnectionExit([exit, '主线路'])).toEqual({ exit, fullChain: `主线路 → ${exit}` });
     }
+    expect(resolveConnectionExit([])).toEqual({ exit: '—', fullChain: '暂无出口信息' });
+    expect(resolveConnectionExit([' DIRECT '])).toEqual({ exit: 'DIRECT', fullChain: 'DIRECT' });
+    expect(isDirectConnection({ chains: [], rule: 'DIRECT' })).toBe(true);
   });
 
-  it('classifies proxy vs direct connections and resolves exit chain cleanly', () => {
-    expect(isDirectConnection({ chains: ['DIRECT'], rule: 'GEOIP' })).toBe(true);
-    expect(isDirectConnection({ chains: ['日本 01', '节点选择'], rule: 'DOMAIN-SUFFIX' })).toBe(false);
-    expect(resolveConnectionExit(['日本 01', '自动选择', '节点选择'])).toEqual({
-      exit: '日本 01',
-      fullChain: '节点选择 → 自动选择 → 日本 01'
-    });
-    expect(resolveConnectionExit(['日本 01', '自动节点', '节点选择'])).toEqual({
-      exit: '日本 01',
-      fullChain: '节点选择 → 自动节点 → 日本 01'
-    });
-    expect(resolveConnectionExit(['自动节点', '新加坡 01'])).toEqual({
-      exit: '新加坡 01',
-      fullChain: '自动节点 → 新加坡 01'
-    });
-    expect(resolveConnectionExit(['节点选择', '香港 01'])).toEqual({
-      exit: '香港 01',
-      fullChain: '节点选择 → 香港 01'
-    });
+  it('only attributes an intermediate fallback to its parent AI selector', () => {
     const chains = ['香港 01', 'YouYu AI 自动避坑', 'YouYu AI'];
     expect(isAIAutoAvoidanceConnection({ chains })).toBe(true);
-    expect(isAIAutoAvoidanceConnection({ chains: chains.toReversed() })).toBe(true);
-    expect(resolveConnectionExit(chains.toReversed())).toEqual(resolveConnectionExit(chains));
-    expect(resolveConnectionExit(['苹果服务', 'DIRECT']).exit).toBe('DIRECT');
-    expect(resolveConnectionExit(['GLOBAL', '东京 01']).exit).toBe('东京 01');
-    expect(resolveConnectionExit(['AI', 'AI 自动避坑', '自建线路']).exit).toBe('自建线路');
+    expect(isAIAutoAvoidanceConnection({ chains: ['东京', 'AI 自动避坑', 'YouYu AI', '主线路'] })).toBe(true);
+    expect(isAIAutoAvoidanceConnection({ chains: ['AI', 'AI 自动避坑', '主线路'] })).toBe(false);
     expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'AI 自动避坑', '主线路'] })).toBe(false);
     expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'YouYu AI'] })).toBe(false);
-    for (const group of ['YouYu 地区分流', 'YouYu GitHub 下载', 'YouYu AI']) {
-      expect(resolveConnectionExit([group, '香港 01'])).toEqual(resolveConnectionExit(['香港 01', group]));
-    }
+    expect(isAIAutoAvoidanceConnection({ chains: ['YouYu AI 自动避坑', '主线路'] })).toBe(false);
   });
 
   it('validates and normalizes manual custom rule inputs across all supported types', () => {
@@ -220,7 +221,7 @@ describe('Connections page polling and actions', () => {
             process: 'Chrome',
             rule: 'DOMAIN-SUFFIX',
             rulePayload: 'github.com',
-            chains: ['日本 01', '节点选择'],
+            chains: ['YouYu AI', '日本组'],
             upload: tick * 1000,
             download: tick * 5000,
             start: new Date(Date.now() - 10_000).toISOString()
@@ -249,7 +250,9 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('Chrome');
 
     const row = container.querySelector('.connection-row');
-    expect(row).toBeTruthy();
+    const exit = row?.querySelector('.conn-exit-pill');
+    expect(exit?.textContent).toBe('YouYu AI');
+    expect(exit?.getAttribute('title')).toBe('日本组 → YouYu AI');
     // Hidden -> immediately stops polling
     await act(async () => setDocumentHidden(true));
     await act(async () => vi.advanceTimersByTimeAsync(10_000));

@@ -41,6 +41,7 @@ type regionCatalogDef struct {
 }
 
 type regionCatalogFile struct {
+	RelayPattern    string             `json:"relayPattern"`
 	Groups          []RegionGroup      `json:"groups"`
 	StrategyGroups  []string           `json:"strategyGroups"`
 	NonRegionGroups []string           `json:"nonRegionGroups"`
@@ -61,7 +62,7 @@ var (
 	regionByCode      map[string]RegionMatch
 	airportMenuCode   map[string]string
 	relayRegions      = map[string]RegionMatch{}
-	relayName         = regexp.MustCompile(`^([\p{Han}A-Z]+)[\t\p{Zs}]*中[转轉][\t\p{Zs}]*([\p{Han}A-Z]+)(?:[\t\p{Zs}_-]*[0-9]+)?$`)
+	relayName         *regexp.Regexp
 )
 
 func init() {
@@ -69,6 +70,7 @@ func init() {
 	if err := json.Unmarshal(regionCatalogJSON, &raw); err != nil {
 		panic(err)
 	}
+	relayName = regexp.MustCompile(raw.RelayPattern)
 	regionGroups = raw.Groups
 	strategyGroupSet = make(map[string]bool, len(raw.StrategyGroups))
 	nonRegionGroupSet = make(map[string]bool, len(raw.NonRegionGroups)+len(raw.StrategyGroups))

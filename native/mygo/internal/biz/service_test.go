@@ -447,16 +447,16 @@ func TestServiceSnapshotRateAndNetworkOverviewLifecycle(t *testing.T) {
 	defer svc.Close()
 
 	// 1) rememberConnectivity rejects DIRECT and non-available entries, and replaces fields atomically.
-	if svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "available", IP: "1.1.1.1", Region: "中国", Chains: []string{"DIRECT"}}) {
+	if svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "available", IP: "1.1.1.1", Region: "中国", Chains: []string{"DIRECT", SelectorName}}) {
 		t.Fatal("DIRECT route must not update network overview")
 	}
-	if svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "blocked", IP: "2.2.2.2", Region: "日本", Chains: []string{"节点选择", "JP"}}) {
+	if svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "blocked", IP: "2.2.2.2", Region: "日本", Chains: []string{"JP", "节点选择"}}) {
 		t.Fatal("non-available probe must not update network overview")
 	}
-	if !svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "available", IP: "203.0.113.10", Region: "日本", Colo: "NRT", Chains: []string{"节点选择", "JP"}}) {
+	if !svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "available", IP: "203.0.113.10", Region: "日本", Colo: "NRT", Chains: []string{"direct", "日本组"}}) {
 		t.Fatal("valid proxy trace should update network overview")
 	}
-	if !svc.rememberConnectivity(ConnectivityResult{Key: "ip", Status: "available", IP: "198.51.100.7", Region: "新加坡", Colo: "", Chains: []string{"节点选择", "SG"}}) {
+	if !svc.rememberConnectivity(ConnectivityResult{Key: "ip", Status: "available", IP: "198.51.100.7", Region: "新加坡", Colo: "", Chains: []string{"SG", "direct"}}) {
 		t.Fatal("subsequent valid trace should replace network overview")
 	}
 	svc.stateMu.Lock()

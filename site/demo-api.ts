@@ -571,12 +571,12 @@ export function createDevYouYuApi(
       return structuredClone(snapshot);
     },
     async testConnectivity(key) {
-      const result = createDevConnectivityResult(key);
+      const result = createDevConnectivityResult(key, snapshot.currentNode);
       siteResults.set(key, result);
       return result;
     },
     async testAllConnectivity() {
-      const results = devConnectivity.map((service) => createDevConnectivityResult(service.key));
+      const results = devConnectivity.map((service) => createDevConnectivityResult(service.key, snapshot.currentNode));
       for (const result of results) siteResults.set(result.key, result);
       return results;
     },
@@ -1209,7 +1209,7 @@ function getDevAvailabilityTone(percent: number): AppSnapshot['nodeHealth']['ava
   return 'success';
 }
 
-function createDevConnectivityResult(key: ConnectivityServiceKey): ConnectivityResult {
+function createDevConnectivityResult(key: ConnectivityServiceKey, node: string): ConnectivityResult {
   const service = devConnectivity.find((item) => item.key === key) ?? devConnectivity[0];
   return {
     key: service.key,
@@ -1233,7 +1233,7 @@ function createDevConnectivityResult(key: ConnectivityServiceKey): ConnectivityR
     },
     rule: 'DOMAIN-SUFFIX',
     rulePayload: service.key,
-    chains: ['DEMO', '日本 01']
+    chains: [node, 'DEMO']
   };
 }
 

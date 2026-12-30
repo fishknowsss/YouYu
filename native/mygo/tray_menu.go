@@ -42,18 +42,18 @@ type traySnapshotView struct {
 	Nodes                               []trayNodeView
 }
 
+func (v traySnapshotView) isDirect() bool {
+	return v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT"
+}
+
 func resolveExitRegionCode(v traySnapshotView) string {
-	if v.Status != "running" || (v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT") {
+	if v.Status != "running" || v.isDirect() || v.CurrentNode == "REJECT" {
 		return ""
 	}
-	node := strings.TrimSpace(v.CurrentNode)
-	if strings.EqualFold(node, "DIRECT") || strings.EqualFold(node, "REJECT") {
-		return ""
-	}
-	if code := biz.MatchNodeRegion(node).MenuCode; code != "" {
+	if code := biz.RegionCodeFromNetwork(v.NetworkRegion, v.NetworkColo); code != "" {
 		return code
 	}
-	return biz.RegionCodeFromNetwork(v.NetworkRegion, v.NetworkColo)
+	return biz.MatchNodeRegion(v.CurrentNode).MenuCode
 }
 
 type menuBarDisplay struct {
@@ -133,12 +133,12 @@ func formatTrayStatusLine(v traySnapshotView) string {
 	switch v.Status {
 	case "running":
 		if v.LocalOnly {
-			if v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT" {
+			if v.isDirect() {
 				return "仅本地端口（直连）"
 			}
 			return fmt.Sprintf("仅本地端口（%s） %s", modeDisplayLabel(v.Mode), v.CurrentNode)
 		}
-		if v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT" {
+		if v.isDirect() {
 			return "已连接 · 直连模式"
 		}
 		node := strings.TrimSpace(v.CurrentNode)
@@ -165,7 +165,7 @@ func formatTrayDetailLine(v traySnapshotView) string {
 }
 
 func formatTrayTooltip(v traySnapshotView) string {
-	if v.Status == "failed" || v.LocalOnly || (v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT") {
+	if v.Status == "failed" || v.LocalOnly || v.isDirect() {
 		return "YouYu · " + formatTrayStatusLine(v)
 	}
 	if v.Status == "running" {

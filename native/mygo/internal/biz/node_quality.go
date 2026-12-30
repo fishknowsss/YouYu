@@ -3,6 +3,7 @@ package biz
 import (
 	"cmp"
 	"encoding/hex"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -138,8 +139,8 @@ func (s *Service) observeDials(stats controllerStats) {
 }
 
 func (s *Service) checkpointQuality(force bool) {
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
+	s.history.lockWriter()
+	defer s.history.unlockWriter()
 	if force || time.Since(s.history.saved) >= 2*time.Minute {
 		s.flushQualityLocked()
 	}
@@ -154,14 +155,28 @@ func (s *Service) sameQualitySource(h *subscriptionHistory) bool {
 
 func (s *Service) flushQualityLocked() {
 	h := s.history.dirty
-	if h != nil && s.history.active == h && s.sameQualitySource(h) {
-		if writeJSONAtomic(historyPath(s.opts.DataDir, h.id), h) != nil {
-			s.logs.Append("近期线路统计暂未保存")
-			return
-		}
-		s.history.saved = time.Now()
-	}
 	s.history.dirty = nil
+	if h == nil || s.history.active != h || !s.sameQualitySource(h) {
+		return
+	}
+	if s.writeQualityLocked(h) != nil {
+		if s.history.dirty == nil {
+			s.history.dirty = h
+		}
+		s.logs.Append("近期线路统计暂未保存")
+		return
+	}
+	s.history.saved = time.Now()
+}
+
+// The writer excludes changes to nodes, metadata and files. Only dial samples
+// may still update the current quality map while this snapshot is saved.
+func (s *Service) writeQualityLocked(h *subscriptionHistory) error {
+	snapshot := *h
+	snapshot.Current.Quality = maps.Clone(h.Current.Quality)
+	s.history.mu.Unlock()
+	defer s.history.mu.Lock()
+	return writeJSONAtomic(historyPath(s.opts.DataDir, h.id), &snapshot)
 }
 
 func (s *Service) selectionPolicy(st AppSettings) NodeSelectionPolicy {
@@ -194,7 +209,7 @@ func (s *Service) selectionPolicy(st AppSettings) NodeSelectionPolicy {
 	}
 	s.history.mu.Lock()
 	defer s.history.mu.Unlock()
-	h := s.historyLocked(*p)
+	h := s.historyLocked(*p, false)
 	if !s.sameQualitySource(h) || h.Current.Provider != identity {
 		return policy
 	}

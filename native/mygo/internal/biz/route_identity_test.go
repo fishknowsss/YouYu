@@ -161,7 +161,7 @@ func TestLiveProviderRouteIdentity(t *testing.T) {
 func TestLiveDirectRouteEpoch(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "proxies: [{name: same, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [same, DIRECT]}]\nrules: [\"MATCH,节点选择\"]")
+		fmt.Fprint(w, "proxies: [{name: direct, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [direct, DIRECT]}]\nrules: [\"MATCH,节点选择\"]")
 	}))
 	t.Cleanup(srv.Close)
 	s, _ := realCore(t)
@@ -171,8 +171,14 @@ func TestLiveDirectRouteEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 	callSnapshot(t, s, "start", "[]")
-	before := callSnapshot(t, s, "selectNode", `["same"]`)
+	before := callSnapshot(t, s, "selectNode", `["direct"]`)
 	seedRouteResults(t, s, before)
+	if err := s.tracker.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stable := callSnapshot(t, s, "getSnapshot", "[]"); stable.CurrentNode != "direct" || stable.RouteEpoch != before.RouteEpoch || stable.Network.PublicIP == "" {
+		t.Fatal("named route mistaken for DIRECT", stable.CurrentNode, stable.RouteEpoch, before.RouteEpoch)
+	}
 	if err := s.mihomo.setGroup(t.Context(), SelectorName, "DIRECT"); err != nil {
 		t.Fatal(err)
 	}

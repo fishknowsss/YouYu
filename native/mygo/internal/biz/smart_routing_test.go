@@ -30,6 +30,8 @@ proxies:
   - { name: "新加坡 01", type: direct }
   - { name: "香港中转日本 01", type: direct }
   - { name: "日本中转香港 01", type: direct }
+  - { name: "日本中转俄罗斯 01 IEPL", type: direct }
+  - { name: "香港中转日本 01 IPLC", type: direct }
 `
 	cfgText, err := BuildMihomoConfig(MihomoConfigInput{
 		SubscriptionURL:        "https://sub.example.com/list",
@@ -93,12 +95,12 @@ proxies:
 		t.Fatalf("unexpected %s definition: %+v", aiFallbackGroupName, fallbackGroup)
 	}
 	candidates := stringSliceField(fallbackGroup["proxies"])
-	for _, restricted := range []string{"香港 01", "澳门 01", "俄罗斯 01", "日本中转香港 01"} {
+	for _, restricted := range []string{"香港 01", "澳门 01", "俄罗斯 01", "日本中转香港 01", "日本中转俄罗斯 01 IEPL"} {
 		if slices.Contains(candidates, restricted) {
 			t.Fatalf("restricted node %q leaked into %s: %v", restricted, aiFallbackGroupName, candidates)
 		}
 	}
-	for _, allowed := range []string{"日本 01", "美国 01", "新加坡 01", "香港中转日本 01"} {
+	for _, allowed := range []string{"日本 01", "美国 01", "新加坡 01", "香港中转日本 01", "香港中转日本 01 IPLC"} {
 		if !slices.Contains(candidates, allowed) {
 			t.Fatalf("usable node %q missing from %s: %v", allowed, aiFallbackGroupName, candidates)
 		}
@@ -142,26 +144,28 @@ proxies:
 }
 
 func TestLiveAIRelayExit(t *testing.T) {
+	const jpNode = "香港中转日本 01 [IEPL] 倍率1"
+	const hkNode = "日本中转香港 01 IPLC"
 	s, _ := realCore(t)
 	jp, hk := mediaGateway(t, "JP"), mediaGateway(t, "HK")
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/nodes" {
-			fmt.Fprintf(w, "proxies:\n  - {name: 日本中转香港 01, type: http, server: 127.0.0.1, port: %s}\n", hk)
+			fmt.Fprintf(w, "proxies:\n  - {name: %q, type: http, server: 127.0.0.1, port: %s}\n", hkNode, hk)
 			return
 		}
 		fmt.Fprintf(w, `proxies:
-  - {name: 香港中转日本 01, type: http, server: 127.0.0.1, port: %s}
+  - {name: %q, type: http, server: 127.0.0.1, port: %s}
 proxy-providers:
   remote: {type: http, url: "http://%s/nodes"}
 proxy-groups:
-  - {name: 节点选择, type: select, proxies: [香港中转日本 01], use: [remote]}
-rules: ["MATCH,节点选择"]`, jp, r.Host)
+  - {name: 节点选择, type: select, proxies: [%[1]q], use: [remote]}
+rules: ["MATCH,节点选择"]`, jpNode, jp, r.Host)
 	}))
 	t.Cleanup(sub.Close)
 	seedLocalRulesets(t, s)
 	st := defaultSettings()
 	st.SystemProxyEnabled = false
-	st.LocalSubscriptionURL, st.Strategy, st.SelectedNode = sub.URL+"/sub", "manual", "香港中转日本 01"
+	st.LocalSubscriptionURL, st.Strategy, st.SelectedNode = sub.URL+"/sub", "manual", jpNode
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
@@ -171,8 +175,8 @@ rules: ["MATCH,节点选择"]`, jp, r.Host)
 	check := func(snap AppSnapshot, main string) {
 		t.Helper()
 		groups, err := s.mihomo.readGroups(t.Context())
-		if err != nil || snap.CurrentNode != main || routeLeaf(groups, aiGroupName) != "香港中转日本 01" ||
-			(main == "香港中转日本 01" && groups[aiGroupName].Now != SelectorName) {
+		if err != nil || snap.CurrentNode != main || routeLeaf(groups, aiGroupName) != jpNode ||
+			(main == jpNode && groups[aiGroupName].Now != SelectorName) {
 			t.Fatalf("main=%s AI=%+v fallback=%+v error=%v", snap.CurrentNode, groups[aiGroupName], groups[aiFallbackGroupName], err)
 		}
 		stats, err := s.mihomo.readStats(t.Context(), true)
@@ -189,7 +193,7 @@ rules: ["MATCH,节点选择"]`, jp, r.Host)
 		}
 	}
 	check(snap, st.SelectedNode)
-	check(callSnapshot(t, s, "selectNode", `["日本中转香港 01"]`), "日本中转香港 01")
+	check(callSnapshot(t, s, "selectNode", fmt.Sprintf(`[%q]`, hkNode)), hkNode)
 }
 
 func TestSyncAIRouteSwitchesAutomaticallyByMainNodeRegion(t *testing.T) {

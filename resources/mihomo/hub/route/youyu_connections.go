@@ -361,11 +361,9 @@ func isDirectOrBuiltInChain(chain C.Chain) bool {
 	if len(chain) == 0 {
 		return true
 	}
-	for _, item := range chain {
-		switch strings.ToUpper(strings.TrimSpace(item)) {
-		case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS":
-			return true
-		}
+	switch chain[0] {
+	case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS":
+		return true
 	}
 	return false
 }

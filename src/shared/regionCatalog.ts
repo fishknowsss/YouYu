@@ -71,6 +71,7 @@ export type RegionCatalogEntry = {
 type RawRegionCatalog = {
   groups: readonly RegionGroup[];
   strategyGroups: readonly string[];
+  relayPattern: string;
   nonRegionGroups: readonly string[];
   regions: readonly RegionCatalogEntry[];
 };
@@ -95,6 +96,7 @@ const nonRegionGroupSet = new Set(
 
 const regionByCode = new Map<string, RegionCatalogEntry>(catalog.regions.map((entry) => [entry.code, entry]));
 const regionByAirport = new Map<string, RegionCatalogEntry>();
+const relayName = new RegExp(catalog.relayPattern, 'u');
 const relayRegions = new Map<string, RegionCatalogEntry>();
 for (const entry of catalog.regions) {
   for (const alias of [entry.code, entry.menuCode ?? entry.code, entry.label, ...(entry.cjk ?? [])])
@@ -195,17 +197,9 @@ export function isStrategyGroupName(name: string): boolean {
   return trimmed.length > 0 && strategyGroupSet.has(trimmed.toLowerCase());
 }
 
-export function isNonRegionGroupName(name: string): boolean {
-  const trimmed = name.trim();
-  return trimmed.length === 0 || nonRegionGroupSet.has(trimmed.toLowerCase());
-}
-
 export function relayDestination(name: string): string | null {
   if (!name.includes('中') || name.includes('CN2')) return null;
-  const relay =
-    /^([\p{Script=Han}A-Z]+)[\t\p{Zs}]*中[转轉][\t\p{Zs}]*([\p{Script=Han}A-Z]+)(?:[\t\p{Zs}_-]*[0-9]+)?$/u.exec(
-      name.trim()
-    );
+  const relay = relayName.exec(name.trim());
   return relay && relayRegions.has(relay[1]) && relayRegions.has(relay[2]) ? relay[2] : null;
 }
 

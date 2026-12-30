@@ -41,7 +41,7 @@ func (p *genericPlatformAdapter) RestoreSystemProxy(context.Context, string) err
 	return nil
 }
 
-func (p *genericPlatformAdapter) WatchNetwork(context.Context, func(string)) error {
+func (p *genericPlatformAdapter) WatchNetwork(context.Context, string, func(string)) error {
 	return errors.New("当前平台网络监听尚未接入")
 }
 

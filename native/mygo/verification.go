@@ -231,7 +231,7 @@ func (isolatedDesktop) ReadSecretKey(string, bool) ([]byte, error) {
 
 func (isolatedDesktop) EnableSystemProxy(context.Context, string, int) error { return nil }
 func (isolatedDesktop) RestoreSystemProxy(context.Context, string) error     { return nil }
-func (isolatedDesktop) WatchNetwork(ctx context.Context, _ func(string)) error {
+func (isolatedDesktop) WatchNetwork(ctx context.Context, _ string, _ func(string)) error {
 	<-ctx.Done()
 	return nil
 }

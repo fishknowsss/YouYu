@@ -75,3 +75,22 @@ func TestFirstPaintConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestReopenDiagnosticFailures(t *testing.T) {
+	const timing = `{"painted":1781,"now":1847,"hidden":false}`
+	if documentTiming(timing, nil) != timing {
+		t.Fatal("lost document timing")
+	}
+	seen := map[string]bool{}
+	for _, phase := range []string{
+		reopenDiagnostic(nil, time.Now()),
+		documentTiming(timing, context.DeadlineExceeded),
+		documentTiming(nil, errors.New(timing)),
+		documentTiming(nil, nil),
+	} {
+		if phase == "" || seen[phase] || readReopenTiming(phase).canConfirm() {
+			t.Fatalf("ambiguous failure or accepted an unavailable document: %q", phase)
+		}
+		seen[phase] = true
+	}
+}

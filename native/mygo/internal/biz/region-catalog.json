@@ -9,6 +9,7 @@
     { "key": "eu", "label": "欧洲" },
     { "key": "other", "label": "其他" }
   ],
+  "relayPattern": "^(\\p{L}+)[\\t\\p{Zs}]*中[转轉][\\t\\p{Zs}]*(\\p{L}+?)(?:[\\t\\p{Zs}_-]*\\d+)?(?:[\\t\\p{Zs}|_-]*(?:IPLC|IEPL|\\[(?:IPLC|IEPL)\\]))?(?:[\\t\\p{Zs}|_-]*倍率\\d+(?:\\.\\d+)?)?$",
   "strategyGroups": ["自动节点", "自动选择", "故障转移", "负载均衡", "DIRECT", "REJECT"],
   "nonRegionGroups": [
     "自动节点",
