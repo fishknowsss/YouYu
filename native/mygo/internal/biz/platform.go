@@ -113,7 +113,9 @@ func formatProxyEndpoint(raw, defaultScheme string) (string, bool) {
 		hostPort = raw[idx+3:]
 		switch prefix {
 		case "http", "https":
-			scheme = "http"
+			// The https= selector names the destination. An explicit URL
+			// scheme chooses the transport to the proxy itself.
+			scheme = prefix
 		case "socks", "socks5", "socks5h":
 			scheme = "socks5"
 		default:

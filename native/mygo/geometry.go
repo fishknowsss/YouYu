@@ -12,6 +12,24 @@ func clampPet(b, a mygo.Rectangle) mygo.Rectangle {
 	return b
 }
 
+// Map the available travel, not the full screen. A window against either
+// edge stays there even if the new work area needs a different window size.
+func projectPosition(b, old, area mygo.Rectangle, width, height int) mygo.Rectangle {
+	axis := func(v, from, oldSize, extent, start, travel int) int {
+		if oldSize <= 0 {
+			return v
+		}
+		if oldSize <= extent {
+			return start + max(0, travel)/2
+		}
+		f := (float64(v) - float64(from)) / float64(oldSize-extent)
+		return start + int(math.Round(min(1., max(0., f))*float64(max(0, travel))))
+	}
+	x := axis(b.X, old.X, old.Width, b.Width, area.X, area.Width-width)
+	y := axis(b.Y, old.Y, old.Height, b.Height, area.Y, area.Height-height)
+	return clampPet(mygo.Rectangle{X: x, Y: y, Width: width, Height: height}, area)
+}
+
 // MyGo reports each Windows monitor in that monitor's own DIP scale.
 // Two such rectangles may overlap. Prefer the live monitor ID, then the
 // saved device label. Use geometry for old preferences or a missing screen.

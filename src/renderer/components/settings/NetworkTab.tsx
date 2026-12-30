@@ -73,6 +73,7 @@ export function NetworkTab({
   const primaryLanEndpoint = lanEndpoints[0];
   const systemProxyEnabled = snapshot.features.systemProxyEnabled;
   const tunEnabled = snapshot.features.tunEnabled;
+  const isWindows = typeof document !== 'undefined' && document.documentElement.dataset.platform === 'windows';
   const ipv6Enabled = Boolean(snapshot.features.ipv6Enabled);
   const dnsEnhanced = snapshot.features.dnsEnhanced;
   const tunWarning = tunEnabled && !dnsEnhanced;
@@ -108,7 +109,9 @@ export function NetworkTab({
         <div className="settings-item-row">
           <div className="settings-item-copy">
             <strong>TUN 模式</strong>
-            <span>通过虚拟网卡接管流量，Mac 首次使用需授权安装服务</span>
+            <span>
+              通过虚拟网卡接管流量，{isWindows ? '管理员授权仅在本次运行期间有效' : 'Mac 首次使用需授权安装服务'}
+            </span>
           </div>
           <div className="settings-item-control">
             <SettingsSwitch

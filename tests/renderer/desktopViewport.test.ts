@@ -20,7 +20,12 @@ it('fits the professional surface immediately through snap, reverse, restore and
     resize(960, 1040);
     expect(fit()).toBe(1);
     resize(768, 500);
-    expect(fit()).toBeCloseTo(500 / 600);
+    expect(fit()).toBeCloseTo((500 - 52) / (600 - 52));
+    resize(900, 420);
+    expect(52 + 548 * fit()).toBeCloseTo(420);
+    const visibleScale = fit();
+    resize(0, 0);
+    expect(fit()).toBe(visibleScale);
     vi.stubGlobal('innerWidth', 900);
     vi.stubGlobal('innerHeight', 600);
     document.dispatchEvent(new Event('visibilitychange'));

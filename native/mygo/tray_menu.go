@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
@@ -166,19 +167,37 @@ func formatTrayDetailLine(v traySnapshotView) string {
 
 func formatTrayTooltip(v traySnapshotView) string {
 	if v.Status == "failed" || v.LocalOnly || v.isDirect() {
-		return "YouYu · " + formatTrayStatusLine(v)
+		return trayTooltipText("YouYu · "+formatTrayStatusLine(v), "")
 	}
 	if v.Status == "running" {
 		node := strings.TrimSpace(v.CurrentNode)
 		if node != "" && node != "未连接" {
+			var delay string
 			if d := v.CurrentDelay; d > 0 {
-				return fmt.Sprintf("YouYu · %s (%d ms)", node, d)
+				delay = fmt.Sprintf(" (%d ms)", d)
 			}
-			return "YouYu · " + node
+			return trayTooltipText("YouYu · "+node, delay)
 		}
 		return "YouYu · 已连接"
 	}
 	return "YouYu · 未连接"
+}
+
+func trayTooltipText(text, delay string) string {
+	// NOTIFYICONDATAW.szTip holds 128 UTF-16 units including the terminator.
+	if runtime.GOOS == "windows" && len(text)+len(delay) > 127 {
+		remaining, cut := 127-len(delay), 0
+		for i, r := range text {
+			if remaining > 0 {
+				cut = i
+			}
+			remaining -= utf16.RuneLen(r)
+			if remaining < 0 {
+				return text[:cut] + "…" + delay
+			}
+		}
+	}
+	return text + delay
 }
 
 func isTrayStrategyNode(name string) bool {
@@ -303,6 +322,14 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 	return buildQuickMenu(d, v, false)
 }
 
+func trayMenuLabel(text string) string {
+	if runtime.GOOS == "windows" {
+		// Win32 uses a single ampersand to mark a keyboard mnemonic.
+		return strings.ReplaceAll(text, "&", "&&")
+	}
+	return text
+}
+
 func trayModeItems(d *Desktop, mode string) []*mygo.MenuItem {
 	if mode != "global" && mode != "direct" {
 		mode = "rule"
@@ -346,6 +373,9 @@ func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]st
 		hasChecked := false
 		for _, n := range list {
 			label := n.Name
+			if details == nil {
+				label = trayMenuLabel(label)
+			}
 			if showStar && n.Favorite {
 				label = "★ " + label
 			}
@@ -428,6 +458,9 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 	status := formatTrayStatusLine(v)
 	if running && v.TUN {
 		status += " · TUN"
+	}
+	if !pet {
+		status = trayMenuLabel(status)
 	}
 	items := []*mygo.MenuItem{{Label: status, Disabled: true}}
 	if !pet {

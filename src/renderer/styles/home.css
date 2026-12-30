@@ -1214,6 +1214,7 @@ button.world-map-chip:hover {
   width: 100%;
   color: var(--ink-soft);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .diagnostics-status p.diagnostics-error {
   color: var(--danger);

@@ -52,8 +52,11 @@ async function waitForWindowLayout(token: number) {
   }
 }
 const fitProfessionalLayout = (scale: number) => {
+  // The native titlebar stays at its original height when the workspace shrinks.
+  const titlebar = 52;
+  if (innerWidth <= 0 || innerHeight <= titlebar) return;
   const maxScale = Math.max(1, scale);
-  const fitted = Math.min(maxScale, innerWidth / 900, innerHeight / 600);
+  const fitted = Math.min(maxScale, innerWidth / 900, (innerHeight - titlebar) / (600 - titlebar));
   document.documentElement.style.setProperty('--mac-professional-scale', String(fitted));
 };
 

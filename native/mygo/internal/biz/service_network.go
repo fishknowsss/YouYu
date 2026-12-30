@@ -182,10 +182,10 @@ func (s *Service) watchNetwork(ctx context.Context, journal string) {
 }
 
 func (s *Service) networkEvents(ctx context.Context) func(string) {
-	applied, failure := "", ""
+	applied := ""
 	pending := false
 	return func(line string) {
-		if line == "" || ctx.Err() != nil || line == applied && !pending {
+		if line == "" || ctx.Err() != nil {
 			return
 		}
 		uplink, disconnected := parseNetworkEvent(line)
@@ -193,7 +193,16 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 			pending = true
 			return
 		}
-		if applied == "" && !pending {
+		s.lifecycleMu.Lock()
+		defer s.lifecycleMu.Unlock()
+		if ctx.Err() != nil || s.closing.Load() {
+			return
+		}
+		// Resume can fail before the OS reports the same route again.
+		if !pending && s.networkFailure == 0 && line == applied {
+			return
+		}
+		if applied == "" && !pending && s.networkFailure == 0 {
 			// The uplink may have changed while waiting for tunnel authorization.
 			var bound string
 			if s.isRunning() {
@@ -203,11 +212,6 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 				applied = line
 				return
 			}
-		}
-		s.lifecycleMu.Lock()
-		defer s.lifecycleMu.Unlock()
-		if ctx.Err() != nil || s.closing.Load() {
-			return
 		}
 		if !s.isRunning() {
 			applied, pending = line, false
@@ -236,25 +240,24 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 			}
 		}
 		pending = err != nil
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if pending {
-			failure = RedactDiagnosticText(err.Error())
+		if ctx.Err() != nil || pending {
 			return
 		}
 		applied = line
 		s.signalUpdateReady()
-		if failure != "" {
-			s.stateMu.Lock()
-			if s.lastError == failure {
-				s.lastError = ""
-			}
-			s.stateMu.Unlock()
-			failure = ""
-			s.notifyDesktop()
-		}
 	}
+}
+
+func (s *Service) networkRecoveredLocked() {
+	if s.networkFailure == 0 {
+		return
+	}
+	s.stateMu.Lock()
+	if s.errorCount == s.networkFailure {
+		s.lastError = ""
+	}
+	s.stateMu.Unlock()
+	s.networkFailure = 0
 }
 
 func (s *Service) rebindProxy(ctx context.Context) error {
@@ -289,7 +292,7 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 	}
 	if err != nil {
 		if opCtx.Err() == nil && !errors.Is(err, context.Canceled) {
-			s.recordError(err)
+			s.networkFailure = s.recordError(err)
 		}
 		return err
 	}
@@ -297,6 +300,9 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 	// Let the kernel retain them; new dials use the refreshed resolver.
 	if err = s.mihomo.FlushDNSCache(opCtx); err != nil && opCtx.Err() == nil {
 		s.recordBackgroundLog("网络切换后刷新域名缓存", err)
+	}
+	if opCtx.Err() == nil {
+		s.networkRecoveredLocked()
 	}
 	return opCtx.Err()
 }
@@ -466,7 +472,7 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 			current, e := s.mihomo.ReadPhysicalUplink(ctx)
 			if e != nil {
 				if ctx.Err() == nil && !errors.Is(e, context.Canceled) {
-					s.recordError(e)
+					s.networkFailure = s.recordError(e)
 				}
 				return e
 			}
@@ -477,9 +483,10 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	}
 	if e := s.rebindProxy(ctx); e != nil {
 		if ctx.Err() == nil && !errors.Is(e, context.Canceled) {
-			s.recordError(e)
+			s.networkFailure = s.recordError(e)
 		}
 		return e
 	}
+	s.networkRecoveredLocked()
 	return nil
 }

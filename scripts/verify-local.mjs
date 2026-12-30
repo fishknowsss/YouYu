@@ -47,10 +47,12 @@ if (candidate) {
   // Disable user test selection (including persistent go env -w values) only for the merge gate.
   env.GOFLAGS = '-count=1';
 }
+// A plain copy of process.env is case-sensitive, even on Windows.
+const pathKey = (win && Object.keys(env).find((key) => key.toUpperCase() === 'PATH')) || 'PATH';
 for (const name of win ? ['go', 'mingw64'] : ['go']) {
   const binary = name === 'go' ? 'go' : 'gcc';
   const local = join(root, '.cache', name, 'bin');
-  if (existsSync(join(local, binary + (win ? '.exe' : '')))) env.PATH = (env.PATH || '') + delimiter + local;
+  if (existsSync(join(local, binary + (win ? '.exe' : '')))) env[pathKey] = (env[pathKey] || '') + delimiter + local;
 }
 
 const cli = {

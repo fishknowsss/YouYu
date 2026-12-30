@@ -3,10 +3,20 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/ebitengine/purego/objc"
 	"golang.org/x/sys/unix"
 )
+
+func instanceSocketPath(_, file string) (string, error) {
+	for _, dir := range []string{os.Getenv("XDG_RUNTIME_DIR"), os.TempDir()} {
+		if dir != "" && len(filepath.Join(dir, file)) < 100 {
+			return filepath.Join(dir, file), nil
+		}
+	}
+	return filepath.Join("/tmp", file), nil
+}
 
 func instanceIdentifier() string {
 	bundle := objc.ID(objc.GetClass("NSBundle")).Send(objc.RegisterName("mainBundle"))

@@ -385,8 +385,16 @@ func observeReload(page *mygo.Page, started time.Time) func() {
 
 func verifyHibernateCycles() error {
 	const cycles = 10
+	var placement mygo.Rectangle
 	if runtime.GOOS == "windows" {
-		ok, err := nativeEval(desktop.mainWindow(), `
+		w := desktop.mainWindow()
+		// A freshly centered window must not pass a position restoration check.
+		placement = mainContentBounds(w)
+		area := chooseDisplay(desktopDisplays(), windowMonitor(w), "", placement).WorkArea
+		placement.X = area.X + (area.Width-placement.Width)/4
+		placement.Y = area.Y + (area.Height-placement.Height)/3
+		setMainContentBounds(w, placement)
+		ok, err := nativeEval(w, `
 			localStorage.setItem('youyu:check:hibernate','0');
 			return location.protocol === 'file:';`)
 		if err != nil || ok != true {
@@ -552,6 +560,9 @@ func verifyHibernateCycles() error {
 			maxReopen = elapsed
 		}
 		if runtime.GOOS == "windows" {
+			if got := mainContentBounds(reopened); got != placement {
+				return fmt.Errorf("cycle %d restored %+v, want %+v", i+1, got, placement)
+			}
 			// Check each last write in the next document, without a flush or delay.
 			probe := fmt.Sprintf(`const key='youyu:check:hibernate', cycle=%d;
 				if (localStorage.getItem(key) !== String(cycle)) return false;

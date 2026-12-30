@@ -359,7 +359,7 @@ func removeLegacyLoginTasks() error {
 		query.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 		data, qErr := query.Output()
 		cancel()
-		if qErr != nil || !isLegacyLoginTaskXML(data, sid) {
+		if qErr != nil || !IsLegacyLoginTaskXML(data, sid) {
 			continue
 		}
 		delCtx, delCancel := context.WithTimeout(context.Background(), 3*time.Second)

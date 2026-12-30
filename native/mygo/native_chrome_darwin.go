@@ -228,6 +228,9 @@ func scaledWindowsTrayIcon(_ bool, raw []byte) ([]byte, int) {
 func windowsTrayIconTargetSize() int { return 0 }
 
 func windowMonitor(*mygo.Window) int64                                 { return 0 }
+func desktopDisplays() []mygo.Display                                  { return mygo.Screen.Displays() }
+func mainContentBounds(w *mygo.Window) mygo.Rectangle                  { return w.ContentBounds() }
+func setMainContentBounds(w *mygo.Window, b mygo.Rectangle)            { w.SetContentBounds(b) }
 func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
 func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }
 

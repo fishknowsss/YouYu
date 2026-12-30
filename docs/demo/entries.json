@@ -32,43 +32,43 @@
       "_react-CNc9mOjh.js"
     ]
   },
-  "_pet-sprite-CIvc6fQj.js": {
-    "file": "assets/pet-sprite-CIvc6fQj.js",
+  "_pet-sprite-BHC5akTT.css": {
+    "file": "assets/pet-sprite-BHC5akTT.css",
+    "src": "_pet-sprite-BHC5akTT.css"
+  },
+  "_pet-sprite-BV1TX1dY.js": {
+    "file": "assets/pet-sprite-BV1TX1dY.js",
     "name": "pet-sprite",
     "imports": [
       "_react-CNc9mOjh.js"
     ],
     "css": [
-      "assets/pet-sprite-DUIGSrix.css"
+      "assets/pet-sprite-BHC5akTT.css"
     ],
     "assets": [
       "assets/main-spritesheet-BsdxAAmx.webp",
       "assets/extra-spritesheet-BsDP_gbH.webp"
     ]
   },
-  "_pet-sprite-DUIGSrix.css": {
-    "file": "assets/pet-sprite-DUIGSrix.css",
-    "src": "_pet-sprite-DUIGSrix.css"
-  },
   "_react-CNc9mOjh.js": {
     "file": "assets/react-CNc9mOjh.js",
     "name": "react"
   },
   "index.html": {
-    "file": "assets/demo-XPRmOYSN.js",
+    "file": "assets/demo-D81UPKxo.js",
     "name": "demo",
     "src": "index.html",
     "isEntry": true,
     "imports": [
       "_react-CNc9mOjh.js",
-      "_pet-sprite-CIvc6fQj.js",
+      "_pet-sprite-BV1TX1dY.js",
       "_motion-wY1Qkopd.js"
     ],
     "dynamicImports": [
       "../node_modules/tldts/dist/es6/index.js"
     ],
     "css": [
-      "assets/demo-sU2F1UwE.css"
+      "assets/demo-D8EACeY0.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
@@ -77,13 +77,13 @@
     ]
   },
   "pet.tsx": {
-    "file": "assets/pet-CpwrS7UC.js",
+    "file": "assets/pet-CldiR6jU.js",
     "name": "pet",
     "src": "pet.tsx",
     "isEntry": true,
     "imports": [
       "_react-CNc9mOjh.js",
-      "_pet-sprite-CIvc6fQj.js",
+      "_pet-sprite-BV1TX1dY.js",
       "_motion-wY1Qkopd.js"
     ]
   }

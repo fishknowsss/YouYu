@@ -8,10 +8,10 @@ import (
 )
 
 func TestPetScreenRecovery(t *testing.T) {
-	external := petScreen{mygo.Display{ID: 1, Primary: true, Label: "LCD", ScaleFactor: 1, Bounds: mygo.Rectangle{Width: 1888, Height: 1062}, WorkArea: mygo.Rectangle{Y: 31, Width: 1888, Height: 948}}, "external"}
-	inner := petScreen{mygo.Display{ID: 2, Label: "LCD", ScaleFactor: 2, Bounds: mygo.Rectangle{X: 166, Y: 1062, Width: 1512, Height: 982}, WorkArea: mygo.Rectangle{X: 166, Y: 1094, Width: 1512, Height: 950}}, "internal"}
+	external := desktopScreen{mygo.Display{ID: 1, Primary: true, Label: "LCD", ScaleFactor: 1, Bounds: mygo.Rectangle{Width: 1888, Height: 1062}, WorkArea: mygo.Rectangle{Y: 31, Width: 1888, Height: 948}}, "external"}
+	inner := desktopScreen{mygo.Display{ID: 2, Label: "LCD", ScaleFactor: 2, Bounds: mygo.Rectangle{X: 166, Y: 1062, Width: 1512, Height: 982}, WorkArea: mygo.Rectangle{X: 166, Y: 1094, Width: 1512, Height: 950}}, "internal"}
 	legacy := biz.PetPreferences{X: 1322, Y: 1832}
-	s, first, tmp := locatePet([]petScreen{external, inner}, legacy)
+	s, first, tmp := locatePet([]desktopScreen{external, inner}, legacy)
 	if s.key != "internal" || tmp || first.X != legacy.X || first.Y != legacy.Y {
 		t.Fatalf("legacy: %v %v %t", s, first, tmp)
 	}
@@ -21,13 +21,13 @@ func TestPetScreenRecovery(t *testing.T) {
 	inner.Primary, external.Primary = true, false
 	inner.WorkArea = mygo.Rectangle{X: 1888, Y: 32, Width: 1512, Height: 950}
 	inner.Bounds = mygo.Rectangle{X: 1888, Width: 1512, Height: 982}
-	s, b, tmp := locatePet([]petScreen{external, inner}, p)
+	s, b, tmp := locatePet([]desktopScreen{external, inner}, p)
 	if s.key != "internal" || tmp || b.X != 3044 || b.Y != 770 {
 		t.Fatalf("rearranged: %v %v %t", s, b, tmp)
 	}
 	inner.WorkArea = mygo.Rectangle{X: -1152, Y: -300, Width: 1152, Height: 760}
 	inner.ScaleFactor = 1.5
-	s, b, tmp = locatePet([]petScreen{external, inner}, p)
+	s, b, tmp = locatePet([]desktopScreen{external, inner}, p)
 	if s.key != "internal" || tmp || b.X != -311 || b.Y != 248 {
 		t.Fatalf("rescaled: %v %v %t", s, b, tmp)
 	}
@@ -37,17 +37,17 @@ func TestPetScreenRecovery(t *testing.T) {
 	// Mixed-DPI logical work areas can overlap. A legacy Windows label wins.
 	inner.Label = "display2"
 	inner.Bounds, inner.WorkArea = external.Bounds, external.WorkArea
-	s, _, tmp = locatePet([]petScreen{external, inner}, biz.PetPreferences{X: 120, Y: 520, Display: "display2"})
+	s, _, tmp = locatePet([]desktopScreen{external, inner}, biz.PetPreferences{X: 120, Y: 520, Display: "display2"})
 	if tmp || s.key != "internal" {
 		t.Fatal("overlapping display selected by coordinates")
 	}
 }
 
 func TestPetFallbackSurvivesHideAndRestart(t *testing.T) {
-	first := petScreen{mygo.Display{ID: 2, Label: "display2", WorkArea: mygo.Rectangle{X: -1920, Y: 0, Width: 1920, Height: 1040}}, "home"}
-	other := petScreen{mygo.Display{ID: 2, Primary: true, Label: "display2", WorkArea: mygo.Rectangle{X: 0, Y: 32, Width: 1280, Height: 768}}, "borrowed"}
+	first := desktopScreen{mygo.Display{ID: 2, Label: "display2", WorkArea: mygo.Rectangle{X: -1920, Y: 0, Width: 1920, Height: 1040}}, "home"}
+	other := desktopScreen{mygo.Display{ID: 2, Primary: true, Label: "display2", WorkArea: mygo.Rectangle{X: 0, Y: 32, Width: 1280, Height: 768}}, "borrowed"}
 	p := petPreference(first, mygo.Rectangle{X: -pet.Width, Y: 0})
-	s, b, tmp := locatePet([]petScreen{other}, p)
+	s, b, tmp := locatePet([]desktopScreen{other}, p)
 	if !tmp || s.key != other.key || b.X != 1280-pet.Width || b.Y != 32 {
 		t.Fatalf("disconnected: %v %v %t", s, b, tmp)
 	}
@@ -62,7 +62,7 @@ func TestPetFallbackSurvivesHideAndRestart(t *testing.T) {
 	if err != nil || saved == nil || *saved != p {
 		t.Fatalf("hidden: %v %v", saved, err)
 	}
-	s, b, tmp = locatePet([]petScreen{other, first}, *saved)
+	s, b, tmp = locatePet([]desktopScreen{other, first}, *saved)
 	if tmp || s.key != first.key || b.X != p.X || b.Y != p.Y {
 		t.Fatalf("reconnected: %v %v %t", s, b, tmp)
 	}

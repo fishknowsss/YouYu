@@ -47,7 +47,7 @@ func TestPreviousLogonTask(t *testing.T) {
 <Settings><Enabled>true</Enabled></Settings>
 <Actions><Exec><Command>"C:\旧位置\YouYu.exe"</Command><Arguments>--hidden</Arguments></Exec></Actions></Task>`
 	data, err := binary.Append(nil, binary.LittleEndian, utf16.Encode([]rune("\ufeff"+task)))
-	if err != nil || !legacyLoginTask(data, sid) {
+	if err != nil || !install.IsLegacyLoginTaskXML(data, sid) {
 		t.Fatal("missed 1.x login task", err)
 	}
 	for _, other := range []string{
@@ -56,8 +56,10 @@ func TestPreviousLogonTask(t *testing.T) {
 		strings.Replace(task, "YouYu.exe", "custom.exe", 1),
 		strings.Replace(task, "--hidden", "--hidden --other", 1),
 		strings.ReplaceAll(task, "LogonTrigger", "TimeTrigger"),
+		strings.Replace(task, "</Actions>", `<ComHandler><ClassId>other</ClassId></ComHandler></Actions>`, 1),
+		strings.Replace(task, "<Triggers>", "<Triggers><TimeTrigger/>", 1),
 	} {
-		if legacyLoginTask([]byte(other), sid) {
+		if install.IsLegacyLoginTaskXML([]byte(other), sid) {
 			t.Error("misidentified foreign or disabled task")
 		}
 	}

@@ -139,6 +139,18 @@ func init() {
 		start := browserShutdown.start
 		if start.IsZero() {
 			start = time.Now()
+			// WM_ENDSESSION goes straight to OnQuit. Windows may terminate
+			// us on return, before App.Run's deferred service close.
+			closed := make(chan error, 1)
+			go func() { closed <- service.close(false) }()
+			select {
+			case err := <-closed:
+				if err != nil {
+					log.Printf("Windows session cleanup: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				log.Print("Windows session cleanup still pending")
+			}
 		}
 		err := webViewSession.Finish(start.Add(webViewShutdownBudget))
 		if err != nil {

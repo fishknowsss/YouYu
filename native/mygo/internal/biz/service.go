@@ -82,6 +82,7 @@ type Service struct {
 	closing           atomic.Bool
 	lastError         string
 	errorCount        int
+	networkFailure    int // error sequence awaiting a successful rebind, guarded by lifecycleMu
 	repairState       RepairProgress
 	repairActive      atomic.Bool
 	subRevision       int
@@ -822,17 +823,18 @@ func (s *Service) closeService(repair bool) error {
 	return nil
 }
 
-func (s *Service) recordError(err error) string {
+func (s *Service) recordError(err error) int {
 	if err == nil {
-		return ""
+		return 0
 	}
 	msg := RedactDiagnosticText(err.Error())
 	s.stateMu.Lock()
 	s.lastError = msg
 	s.errorCount++
+	sequence := s.errorCount
 	s.stateMu.Unlock()
 	s.logs.Append(msg)
-	return msg
+	return sequence
 }
 
 // recordBackgroundLog appends a concise redacted entry for silent background tasks
@@ -1126,6 +1128,9 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 	if err = ctx.Err(); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
+	if !s.mihomo.IsRunning() {
+		return errors.Join(errors.New("代理内核意外退出"), s.stopLocked(context.Background()))
+	}
 	if settings.SystemProxyEnabled {
 		if err = s.enableSystemProxy(ctx, candidate.ports.MixedPort, interactive && ctx.Value(proxyFingerprintKey{}) == nil); err == nil {
 			err = ctx.Err()
@@ -1136,6 +1141,10 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 		}
 	} else {
 		err = ctx.Err()
+	}
+	// The listener can disappear while the OS is acknowledging proxy changes.
+	if err == nil && !s.mihomo.IsRunning() {
+		err = errors.New("代理内核意外退出")
 	}
 	if err == nil && draft != nil {
 		if commit != nil {
@@ -1269,6 +1278,7 @@ func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) (retE
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
+	s.networkFailure = 0
 	s.tests.reset(true)
 	s.cancelDelayTests()
 	s.stopNetworkWatch()

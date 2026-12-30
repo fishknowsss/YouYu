@@ -592,7 +592,6 @@
   flex: none;
 }
 .conn-detail-code {
-  font-family: var(--font-mono);
   font-size: 12px;
   overflow-wrap: anywhere;
   word-break: break-all;

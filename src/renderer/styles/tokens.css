@@ -2,8 +2,9 @@
   --font-sans:
     'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI',
     system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, 'Cascadia Mono', Consolas, var(--font-sans);
   --font-weight-bold: 700;
+  --workspace-max-width: 940px;
   --radius-panel: 16px;
   --radius-card: 12px;
   --radius-control: 8px;

@@ -190,7 +190,7 @@ func TestLegacyLoginTaskXMLAndIgnorableShellMeta(t *testing.T) {
 <Settings><Enabled>true</Enabled></Settings>
 <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>` + sid + `</UserId></LogonTrigger></Triggers>
 <Actions><Exec><Command>"C:\Users\Alice\AppData\Local\Programs\YouYu\YouYu.exe"</Command><Arguments>--hidden</Arguments></Exec></Actions></Task>`
-	if !isLegacyLoginTaskXML([]byte(validXML), sid) {
+	if !IsLegacyLoginTaskXML([]byte(validXML), sid) {
 		t.Fatal("valid 1.x logon task XML rejected")
 	}
 	// UTF-16LE encoded XML (as emitted by schtasks /Query /XML).
@@ -198,15 +198,19 @@ func TestLegacyLoginTaskXMLAndIgnorableShellMeta(t *testing.T) {
 	for _, r := range validXML {
 		utf16Buf = append(utf16Buf, byte(r), byte(r>>8))
 	}
-	if !isLegacyLoginTaskXML(utf16Buf, sid) {
+	if !IsLegacyLoginTaskXML(utf16Buf, sid) {
 		t.Fatal("UTF-16LE 1.x logon task XML rejected")
 	}
-	if isLegacyLoginTaskXML([]byte(validXML), "S-1-5-21-OTHER") {
+	if IsLegacyLoginTaskXML([]byte(validXML), "S-1-5-21-OTHER") {
 		t.Fatal("other SID task accepted")
 	}
 	otherApp := bytes.ReplaceAll([]byte(validXML), []byte("YouYu.exe"), []byte("Other.exe"))
-	if isLegacyLoginTaskXML(otherApp, sid) {
+	if IsLegacyLoginTaskXML(otherApp, sid) {
 		t.Fatal("other app task accepted")
+	}
+	shared := strings.Replace(validXML, "<Actions>", `<Actions><Exec><Command>C:\Tools\other.exe</Command></Exec>`, 1)
+	if IsLegacyLoginTaskXML([]byte(shared), sid) {
+		t.Fatal("uninstall would remove another program's action")
 	}
 	if !isIgnorableShellMeta("desktop.ini") || !isIgnorableShellMeta("Desktop.INI") || !isIgnorableShellMeta("Thumbs.db") {
 		t.Fatal("expected shell metadata files to be ignored")

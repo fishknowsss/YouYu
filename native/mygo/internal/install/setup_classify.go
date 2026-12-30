@@ -217,7 +217,7 @@ func isLegacyBackgroundArg(arg string) bool {
 	return arg == "--hidden" || arg == "--startup"
 }
 
-func isLegacyLoginTaskXML(data []byte, sid string) bool {
+func IsLegacyLoginTaskXML(data []byte, sid string) bool {
 	if sid == "" || len(data) == 0 {
 		return false
 	}
@@ -236,27 +236,37 @@ func isLegacyLoginTaskXML(data []byte, sid string) bool {
 		return false
 	}
 	var task struct {
-		Owner   string `xml:"Principals>Principal>UserId"`
-		Enabled *bool  `xml:"Settings>Enabled"`
-		Logon   *struct {
-			Enabled *bool  `xml:"Enabled"`
-			User    string `xml:"UserId"`
-		} `xml:"Triggers>LogonTrigger"`
-		Command   string `xml:"Actions>Exec>Command"`
-		Arguments string `xml:"Actions>Exec>Arguments"`
+		Owners   []string `xml:"Principals>Principal>UserId"`
+		Enabled  *bool    `xml:"Settings>Enabled"`
+		Triggers struct {
+			Logon []struct {
+				Enabled *bool
+				User    string `xml:"UserId"`
+			} `xml:"LogonTrigger"`
+			Other []struct{} `xml:",any"`
+		}
+		Actions struct {
+			Exec  []struct{ Command, Arguments string }
+			Other []struct{} `xml:",any"`
+		}
 	}
-	if xml.Unmarshal(data[start:], &task) != nil || task.Logon == nil ||
-		task.Enabled != nil && !*task.Enabled || task.Logon.Enabled != nil && !*task.Logon.Enabled ||
-		!strings.EqualFold(strings.TrimSpace(task.Owner), sid) ||
-		task.Logon.User != "" && !strings.EqualFold(strings.TrimSpace(task.Logon.User), sid) {
+	// Deleting a task removes every action and trigger, including unrelated ones.
+	if xml.Unmarshal(data[start:], &task) != nil || len(task.Owners) != 1 ||
+		len(task.Triggers.Logon) != 1 || len(task.Triggers.Other) != 0 ||
+		len(task.Actions.Exec) != 1 || len(task.Actions.Other) != 0 {
 		return false
 	}
-	cmdPath := strings.Trim(strings.TrimSpace(task.Command), `"`)
+	logon, action := task.Triggers.Logon[0], task.Actions.Exec[0]
+	if task.Enabled != nil && !*task.Enabled || logon.Enabled != nil && !*logon.Enabled ||
+		!strings.EqualFold(strings.TrimSpace(task.Owners[0]), sid) || logon.User != "" && !strings.EqualFold(strings.TrimSpace(logon.User), sid) {
+		return false
+	}
+	cmdPath := strings.Trim(strings.TrimSpace(action.Command), `"`)
 	base := cmdPath
 	if idx := strings.LastIndexAny(base, `\/`); idx >= 0 {
 		base = base[idx+1:]
 	}
-	return strings.EqualFold(base, "YouYu.exe") && isLegacyBackgroundArg(task.Arguments)
+	return strings.EqualFold(base, "YouYu.exe") && isLegacyBackgroundArg(action.Arguments)
 }
 
 func collectCommittedErrorReasons(err error, seen map[string]bool, out *[]string) {

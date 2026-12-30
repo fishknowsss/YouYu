@@ -8,10 +8,65 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf16"
+	"unsafe"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/sys/windows"
 )
+
+func TestWindowsTrayLiteralNodeNames(t *testing.T) {
+	const node = "A&B && C"
+	v := traySnapshotView{Status: "running", Mode: "rule", CurrentNode: node, Nodes: []trayNodeView{{Name: node}}}
+	items := buildProductTrayItems(&Desktop{}, v)
+	var label string
+	for _, item := range items {
+		if item.ID == "nodes" {
+			label = item.Submenu[len(item.Submenu)-1].Label
+		}
+	}
+	dc, _, err := petNewDC.Call(0)
+	if dc == 0 {
+		t.Fatal(err)
+	}
+	defer petFreeDC.Call(dc)
+	draw := desktopUser32.NewProc("DrawTextW")
+	width := func(s string, flags uintptr) int32 {
+		var rect physicalRect
+		text := windows.StringToUTF16Ptr(s)
+		if ok, _, err := draw.Call(dc, uintptr(unsafe.Pointer(text)), ^uintptr(0), uintptr(unsafe.Pointer(&rect)), flags|0x420); ok == 0 {
+			t.Fatal(err)
+		}
+		return rect.Right
+	}
+	// Compare Win32's menu mnemonic layout with literal text.
+	for got, want := range map[string]string{label: node, items[0].Label: formatTrayStatusLine(v)} {
+		if width(got, 0x100000) != width(want, 0x800) {
+			t.Errorf("menu rendered %q with missing characters", got)
+		}
+	}
+	pet := newPetMenu(&Desktop{}, v, "light")
+	nodes := pet.loadNodes()
+	if nodes[len(nodes)-1].Label != node || pet.node != node || !strings.Contains(formatTrayTooltip(v), node) {
+		t.Fatal("non-menu text should retain the original name")
+	}
+}
+
+func TestWindowsTrayTooltipLongName(t *testing.T) {
+	v := traySnapshotView{Status: "running", CurrentNode: strings.Repeat("沪", 118) + "𠮷野", CurrentDelay: 42}
+	for _, local := range []bool{false, true} {
+		v.LocalOnly = local
+		tip := formatTrayTooltip(v)
+		var buf [128]uint16
+		copy(buf[:127], utf16.Encode([]rune(tip)))
+		rendered := windows.UTF16ToString(buf[:])
+		if rendered != tip || !strings.Contains(rendered, "…") || !local && !strings.HasSuffix(rendered, "(42 ms)") {
+			t.Errorf("tooltip truncated on Windows: %q", rendered)
+		}
+	}
+}
 
 func TestResolveNativeDarkMode(t *testing.T) {
 	darkReg := func() (uint32, bool) { return 0, true }

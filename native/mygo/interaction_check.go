@@ -32,11 +32,30 @@ return b.left>=0 && b.right<=innerWidth-inset && (window.mygo.platform!=="win32"
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-onboarding-error") && document.activeElement?.matches('.easy-onboarding-card input[name="easy-subscription-url"]');`); err != nil {
 		return fmt.Errorf("missing first-use onboarding focus: %w", err)
 	}
+	if os.Getenv("YOUYU_VERIFY_APPEARANCE") == "1" {
+		if err := captureTypography(desktop, "onboarding", ".easy-onboarding-error", ".easy-onboarding-card input"); err != nil {
+			return err
+		}
+	}
 	if err := check("first use paste nodes action", `document.querySelector(".easy-onboarding-actions .secondary-button").click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return !document.documentElement.dataset.youyuTransition && document.activeElement?.matches('.advanced-shell .subscription-editor input');`); err != nil {
 		return fmt.Errorf("missing first-use subscription focus: %w", err)
+	}
+	if os.Getenv("YOUYU_VERIFY_APPEARANCE") == "1" {
+		if err := captureTypography(desktop, "subscription-editor", ".subscription-editor textarea"); err != nil {
+			return err
+		}
+		if err := check("cancel first subscription", `document.querySelector('.subscription-editor-actions .secondary-button').click();return true;`); err != nil {
+			return err
+		}
+		if err := until(`return !!document.querySelector('.subscription-empty');`); err != nil {
+			return err
+		}
+		if err := captureTypography(desktop, "subscription-empty", ".subscription-empty p", ".subscription-empty span"); err != nil {
+			return err
+		}
 	}
 	if err := check("return to compact", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
 		return err

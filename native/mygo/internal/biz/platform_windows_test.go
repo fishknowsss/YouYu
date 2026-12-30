@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,38 @@ func testWindowsPlatform(t *testing.T) (*windowsPlatformAdapter, registry.Key) {
 		}
 	})
 	return &windowsPlatformAdapter{proxyKey: path, notify: func() error { return nil }, writeProxy: writeProxyValue}, k
+}
+
+func TestWindowsSubscriptionViaHTTPSProxy(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || !r.URL.IsAbs() || r.URL.Path != "/subscription" {
+			t.Error("expected an HTTP proxy request over TLS")
+		}
+		fmt.Fprint(w, "loopback")
+	}))
+	defer proxy.Close()
+	ca := filepath.Join(t.TempDir(), "proxy.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxy.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", ca)
+	if err := key.SetDWordValue("ProxyEnable", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := key.SetStringValue("ProxyServer", "https="+proxy.URL); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := p.SystemProxyURL(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := httptest.NewServer(http.NotFoundHandler())
+	defer direct.Close()
+	got, err := downloadSubscription(t.Context(), direct.URL+"/subscription", "", endpoint)
+	if err != nil || string(got.body) != "loopback" {
+		t.Fatalf("subscription fallback through %q: %v", endpoint, err)
+	}
 }
 
 func TestWindowsCredentialBoundToProfile(t *testing.T) {
@@ -254,6 +287,46 @@ func TestWindowsRecoveryPrecedesLocalLedger(t *testing.T) {
 	if _, err := os.Stat(owner); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("stale ownership record")
 	}
+}
+
+func TestLiveWindowsCoreExitDuringProxyTakeover(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	s, f := localDelivery(t)
+	s.platform = p
+	if err := key.SetStringValue("ProxyServer", "previous.invalid:3128"); err != nil {
+		t.Fatal(err)
+	}
+	var killed atomic.Bool
+	p.notify = func() error {
+		if killed.Swap(true) {
+			return nil
+		}
+		s.mihomo.mu.Lock()
+		process, done := s.mihomo.cmd.Process, s.mihomo.done
+		s.mihomo.mu.Unlock()
+		if err := process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("core did not exit")
+		}
+		return nil
+	}
+	args := fmt.Sprintf(`[{"subscriptionUrl":%q,"mode":"rule","strategy":"auto","selectedNode":null},"easy-start"]`, f.server.URL+"/same")
+	_, err := s.Dispatch(t.Context(), "saveSettings", []byte(args))
+	if !killed.Load() || err == nil {
+		t.Error("accepted a dead core during proxy takeover", err)
+	}
+	if st, err := s.CurrentSettings(); err != nil || st.LocalSubscriptionURL != f.server.URL+"/good" || st.SelectedNode != "chosen" {
+		t.Error("failed takeover committed the replacement subscription or selection", err)
+	}
+	if got, _, err := key.GetStringValue("ProxyServer"); err != nil || got != "previous.invalid:3128" || s.hasProxyOwnershipRecord() {
+		t.Fatal("failed takeover did not restore the previous server", err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	f.forward(t, s)
 }
 
 func TestWindowsNetworkNotificationsAreReleased(t *testing.T) {

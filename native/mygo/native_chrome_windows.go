@@ -373,9 +373,19 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 		scMaximize        = 0xf030
 		wmNCLButtonDblClk = 0x00a3
 		htCaption         = 2
+		wmSettingChange   = 0x001a
+		spiSetWorkArea    = 0x002f
 	)
 	if (msg == wmSysCommand && wp&0xfff0 == scMaximize) || (msg == wmNCLButtonDblClk && wp == htCaption) {
 		return 0
+	}
+	// Taskbar changes need not produce WM_DISPLAYCHANGE.
+	if msg == wmSettingChange && wp == spiSetWorkArea {
+		desktop.action(func() {
+			if desktop.main != nil && desktop.main.NativeHandle() == hwnd {
+				desktop.refreshMainDisplay()
+			}
+		})
 	}
 	if msg == 0x0082 {
 		removeWindowSubclass.Call(hwnd, data, id)
@@ -442,7 +452,11 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		return
 	}
 	mainChromeMu.Lock()
-	st := getOrCreateMainChromeState(w)
+	st := mainChromeStates[w]
+	if st == nil {
+		mainChromeMu.Unlock()
+		return
+	}
 	if minContentW > 0 && minContentH > 0 {
 		st.minContentW, st.minContentH = minContentW, minContentH
 	}
@@ -494,11 +508,11 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		if !w.IsVisible() || w.IsMinimized() || mainWindowSnapped(w) {
 			return
 		}
-		content := w.ContentBounds()
-		screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", content)
+		content := mainContentBounds(w)
+		screen := chooseDisplay(desktopDisplays(), windowMonitor(w), "", content)
 		corrected := calcDPICorrectedContentBounds(content, minW, minH, screen.WorkArea)
 		if corrected != content {
-			w.SetContentBounds(corrected)
+			setMainContentBounds(w, corrected)
 			applyMin()
 		}
 	})
@@ -550,7 +564,13 @@ func positionBeforeRestore(w *mygo.Window, screen mygo.Display, target mygo.Rect
 func positionWindow(w *mygo.Window, b mygo.Rectangle, scale float64) {
 	px := func(v int) uintptr { return uintptr(int(math.Round(float64(v) * scale))) }
 	mygo.RunOnMain(func() {
-		setWindowPos.Call(w.NativeHandle(), 0, px(b.X), px(b.Y), px(b.Width), px(b.Height), 0x14) // keep z order and focus
+		flags := uintptr(0x14) // SWP_NOZORDER | SWP_NOACTIVATE
+		if !w.IsMovable() {
+			// MyGo's WM_WINDOWPOSCHANGING blocks programmatic moves of
+			// the fixed pet menu too. Bypass it only for explicit placement.
+			flags |= 0x0400 // SWP_NOSENDCHANGING
+		}
+		setWindowPos.Call(w.NativeHandle(), 0, px(b.X), px(b.Y), px(b.Width), px(b.Height), flags)
 	})
 }
 

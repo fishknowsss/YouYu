@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -11,7 +13,40 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Read only default routes. No DNS query, socket or connectivity probe is made.
+// A DHCP change can keep the NIC, network GUID and gateway unchanged.
+func uplinkAddresses(luid uint64, rows []windows.MibUnicastIpAddressRow) []string {
+	var addresses []string
+	for _, row := range rows {
+		if row.InterfaceLuid != luid || row.SkipAsSource != 0 || row.DadState != windows.IpDadStatePreferred {
+			continue
+		}
+		var ip netip.Addr
+		switch row.Address.Family {
+		case windows.AF_INET:
+			// Address is a SOCKADDR_INET union, exposed as its largest member.
+			ip = netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)).Addr)
+		case windows.AF_INET6:
+			ip = netip.AddrFrom16(row.Address.Addr)
+		default:
+			continue
+		}
+		if !ip.IsGlobalUnicast() {
+			continue
+		}
+		prefix := netip.PrefixFrom(ip, int(row.OnLinkPrefixLength))
+		if ip.Is6() && row.SuffixOrigin == windows.IpSuffixOriginRandom {
+			// Rotating privacy addresses on the same prefix are not a handoff.
+			prefix = prefix.Masked()
+		}
+		if prefix.IsValid() {
+			addresses = append(addresses, prefix.String())
+		}
+	}
+	slices.Sort(addresses)
+	return slices.Compact(addresses)
+}
+
+// Read local routing and address tables without a connectivity probe.
 func defaultUplink() (name, signature string, err error) {
 	var table *windows.MibIpForwardTable2
 	if err = windows.GetIpForwardTable2(windows.AF_UNSPEC, &table); err != nil {
@@ -19,6 +54,7 @@ func defaultUplink() (name, signature string, err error) {
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
 	best := ^uint64(0)
+	var luid uint64
 	for _, route := range table.Rows() {
 		if route.Loopback != 0 || route.DestinationPrefix.PrefixLength != 0 || route.ValidLifetime == 0 {
 			continue
@@ -57,11 +93,16 @@ func defaultUplink() (name, signature string, err error) {
 		if score >= best {
 			continue
 		}
-		name, best = alias, score
+		name, best, luid = alias, score, route.InterfaceLuid
 		signature = fmt.Sprintf("%d/%v/%v", route.InterfaceLuid, nic.NetworkGuid, route.NextHop)
 	}
 	if name == "" {
 		return "", "[]", errors.New("请先连接可用的物理网络")
+	}
+	var addresses *windows.MibUnicastIpAddressTable
+	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addresses) == nil {
+		defer windows.FreeMibTable(unsafe.Pointer(addresses))
+		signature += fmt.Sprint(uplinkAddresses(luid, unsafe.Slice(&addresses.Table[0], addresses.NumEntries)))
 	}
 	return
 }
@@ -83,7 +124,7 @@ func (*windowsPlatformAdapter) WatchNetwork(ctx context.Context, _ string, emit 
 	events := make(chan struct{}, 1)
 	networkListeners.Store(events, true)
 	defer networkListeners.Delete(events)
-	var routes, interfaces windows.Handle
+	var routes, interfaces, addresses windows.Handle
 	if err := windows.NotifyRouteChange2(windows.AF_UNSPEC, networkChanged, nil, false, &routes); err != nil {
 		return err
 	}
@@ -92,6 +133,10 @@ func (*windowsPlatformAdapter) WatchNetwork(ctx context.Context, _ string, emit 
 		return err
 	}
 	defer windows.CancelMibChangeNotify2(interfaces)
+	if err := windows.NotifyUnicastIpAddressChange(windows.AF_UNSPEC, networkChanged, nil, false, &addresses); err != nil {
+		return err
+	}
+	defer windows.CancelMibChangeNotify2(addresses)
 	sample := func() {
 		name, signature, err := defaultUplink()
 		if err != nil {
@@ -101,26 +146,27 @@ func (*windowsPlatformAdapter) WatchNetwork(ctx context.Context, _ string, emit 
 		emit(fmt.Sprintf(`{"uplink":%q,"route":%q}`, name, signature))
 	}
 	sample()
-	var timer *time.Timer
-	var stable <-chan time.Time
-	defer func() {
-		if timer != nil {
-			timer.Stop()
-		}
-	}()
+	sampleNetworkChanges(ctx, events, sample)
+	return nil
+}
+
+func sampleNetworkChanges(ctx context.Context, events <-chan struct{}, sample func()) {
+	var stable, limit <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-events:
-			if timer == nil {
-				timer = time.NewTimer(750 * time.Millisecond)
-			} else {
-				timer.Reset(750 * time.Millisecond)
+			if limit == nil {
+				limit = time.After(3 * time.Second)
 			}
-			stable = timer.C
+			stable = time.After(750 * time.Millisecond)
+			continue
 		case <-stable:
-			stable = nil
+		case <-limit:
+		}
+		stable, limit = nil, nil
+		if ctx.Err() == nil {
 			sample()
 		}
 	}

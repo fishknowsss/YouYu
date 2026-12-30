@@ -82,10 +82,7 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	area := screen.WorkArea
 	m := d.mainMetrics
-	last := d.lastMainBounds
-	if d.mode == "advanced" {
-		last = d.advancedBounds
-	} else {
+	if d.mode != "advanced" {
 		d.mode = "easy"
 	}
 	width, height := d.mainModeSize(d.mode)
@@ -98,12 +95,8 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	w := newMainWindow(m)
 	d.mainTheme = currentThemePreference()
 	applyNativeWindowAppearance(w, d.mainTheme)
-	if last.Width > 0 {
-		target := centeredFrame(last, m.Width, m.Height, area)
-		positionBeforeRestore(w, screen, target)
-		if w.ContentBounds() != target {
-			w.SetContentBounds(target)
-		}
+	if d.lastMainBounds.Width > 0 {
+		d.restoreMainPosition(w, screen, m.Width, m.Height)
 	}
 	setMainMinimumContentSize(w, m.MinWidth, m.MinHeight)
 	syncMainWindowDPI(w, m.MinWidth, m.MinHeight)
@@ -125,14 +118,78 @@ func (d *Desktop) currentPetBounds() mygo.Rectangle {
 }
 
 func (d *Desktop) rememberMainBounds() {
-	if d.frame != nil || d.main.IsMinimized() || mainWindowSnapped(d.main) {
+	if d.main.IsMinimized() || mainWindowSnapped(d.main) {
 		return
 	}
-	d.lastMainBounds = d.main.ContentBounds()
-	d.lastMonitor = windowMonitor(d.main)
-	if d.mode == "advanced" {
-		d.advancedBounds = d.lastMainBounds
+	b := mainContentBounds(d.main)
+	if d.frame != nil {
+		b = d.frame.target
 	}
+	screen := chooseDisplay(desktopDisplays(), windowMonitor(d.main), "", b)
+	if b.Width <= 0 || b.Height <= 0 || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+		return
+	}
+	d.lastMainBounds = b
+	d.lastMainDisplay = identifyScreen(screen)
+	if d.mode == "advanced" {
+		d.rememberAdvancedSize(b)
+	}
+}
+
+func (d *Desktop) restoreMainScreen() mygo.Display {
+	if d.lastMainBounds.Width > 0 {
+		if screens := availableScreens(desktopDisplays()); len(screens) > 0 {
+			last := d.lastMainDisplay
+			screen, _ := restoreScreen(screens, last.key, last.Label, d.lastMainBounds)
+			return screen.Display
+		}
+	}
+	return mygo.Screen.PrimaryDisplay()
+}
+
+func (d *Desktop) restoreMainPosition(w *mygo.Window, screen mygo.Display, width, height int) {
+	area := screen.WorkArea
+	target := projectPosition(d.lastMainBounds, d.lastMainDisplay.WorkArea, area, min(width, area.Width), min(height, area.Height))
+	positionBeforeRestore(w, screen, target)
+	if mainContentBounds(w) != target {
+		setMainContentBounds(w, target)
+	}
+}
+
+func (d *Desktop) updateMainMetrics(screen mygo.Display) bool {
+	if screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+		return false
+	}
+	m, err := nativeMetrics(screen)
+	if err != nil {
+		return false
+	}
+	d.mainMetrics = m
+	return true
+}
+
+func (d *Desktop) refreshMainDisplay() {
+	w := d.main
+	if w == nil || !w.IsVisible() || w.IsMinimized() || mainWindowSnapped(w) {
+		return
+	}
+	current := mainContentBounds(w)
+	screen := chooseDisplay(desktopDisplays(), windowMonitor(w), "", current)
+	area := screen.WorkArea
+	if !d.updateMainMetrics(screen) {
+		return
+	}
+	target := current
+	if f := d.frame; f != nil {
+		target = f.target
+		d.frame = nil
+		defer func() { f.done <- true }()
+	}
+	target = centeredFrame(target, target.Width, target.Height, area)
+	if target != current {
+		setMainContentBounds(w, target)
+	}
+	d.finishMode(d.mode, target)
 }
 
 func (d *Desktop) closeOrHideMainLocked() {
@@ -247,6 +304,7 @@ func (d *Desktop) setPetVisibleLocked(visible, persistPosition, syncSetting bool
 		if d.openPetWindowFn != nil {
 			d.openPetWindowFn(d)
 		} else {
+			d.refreshPetDisplay()
 			d.createPetWindowLocked()
 		}
 	} else if d.petReady {
@@ -280,16 +338,9 @@ func (d *Desktop) showMain() {
 		d.retireMain()
 	}
 	if d.main == nil {
-		var screen mygo.Display
-		if d.lastMainBounds.Width > 0 {
-			screen = chooseDisplay(mygo.Screen.Displays(), d.lastMonitor, "", d.lastMainBounds)
-		} else {
-			screen = mygo.Screen.PrimaryDisplay()
-		}
-		if d.mainGen == 0 {
-			if m, err := nativeMetrics(screen); err == nil {
-				d.mainMetrics = m
-			}
+		screen := d.restoreMainScreen()
+		if !d.updateMainMetrics(screen) {
+			return
 		}
 		d.createMainWindowLocked(screen)
 		d.mainShowPending = true
@@ -304,6 +355,17 @@ func (d *Desktop) showMain() {
 	if !d.mainReady {
 		d.mainShowPending = true
 		return
+	}
+	if runtime.GOOS == "windows" && !d.main.IsVisible() && d.lastMainBounds.Width > 0 && d.frame == nil && !d.main.IsMinimized() && !mainWindowSnapped(d.main) {
+		screen := d.restoreMainScreen()
+		if d.updateMainMetrics(screen) {
+			width, height := d.mainModeSize(d.mode)
+			if d.mode == "easy" {
+				width, height = d.lastMainBounds.Width, d.lastMainBounds.Height
+			}
+			d.restoreMainPosition(d.main, screen, width, height)
+			d.finishMode(d.mode, mainContentBounds(d.main))
+		}
 	}
 	d.presentMainLocked()
 	d.scheduleTrayRefresh()

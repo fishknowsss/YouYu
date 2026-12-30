@@ -36,7 +36,8 @@
   font-size: 13px;
   line-height: 18px;
 }
-:where(.settings-panel, .settings-modal-dialog, .advanced-board) strong {
+:where(.settings-panel, .settings-modal-dialog, .advanced-board) strong,
+.subscription-empty p {
   font-weight: 600;
 }
 .settings-top-bar {
@@ -216,8 +217,8 @@
   grid-template-rows: 18px 20px;
   align-items: center;
 }
-.settings-item-copy > span {
-  font-weight: 400;
+.settings-item-copy > span,
+.subscription-empty span {
   color: var(--muted);
   font-weight: 500;
 }
@@ -242,9 +243,10 @@
 .settings-switch {
   position: relative;
   flex: none;
+  display: grid;
+  place-items: center;
   width: 42px;
   height: 24px;
-  padding: 2px;
   border: 1px solid var(--mac-track-border, var(--line-strong));
   border-radius: var(--radius-full);
   background: var(--mac-track-bg, var(--line));
@@ -260,6 +262,7 @@
   display: block;
   width: 18px;
   height: 18px;
+  transform: translateX(-50%);
   border-radius: var(--radius-full);
   background: #fff;
   box-shadow: 0 1px 2px rgb(20 12 36 / 22%);
@@ -270,7 +273,7 @@
   }
 }
 .settings-switch.is-on .settings-switch-thumb {
-  transform: translateX(18px);
+  transform: translateX(50%);
 }
 
 .settings-workspace[data-applying]
@@ -320,7 +323,6 @@
   border-radius: var(--radius-pill);
   background: var(--panel);
   color: var(--ink);
-  font-family: var(--font-mono);
 }
 .settings-lan-extra,
 .update-copy-meta {
@@ -438,10 +440,6 @@
 .subscription-empty {
   gap: 4px;
   padding: 20px var(--settings-row-padding-x);
-}
-.subscription-empty span {
-  color: var(--muted);
-  font-weight: 400;
 }
 .subscription-list,
 .subscription-editor {
@@ -879,14 +877,13 @@
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: baseline;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .rule-matcher-result-row > span:first-child {
   color: var(--muted);
   font-weight: 600;
 }
 .rule-matcher-result-row code {
-  font-family: var(--font-mono);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -921,7 +918,7 @@
   border-radius: var(--radius-card);
   background: var(--surface-raised);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.45;
 }
@@ -966,7 +963,8 @@
 .kernel-logs-empty {
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 500;
 }
 .kernel-log-line {
   display: grid;

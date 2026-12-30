@@ -201,7 +201,7 @@
 
 /* 6x4 single-screen pet preview gallery (top aligns with Home; bottom locked). */
 .pet-preview-page {
-  width: min(100%, 940px);
+  width: min(100%, var(--workspace-max-width));
   min-width: 0;
   grid-template-rows: 0 minmax(0, 1fr);
   gap: 0;

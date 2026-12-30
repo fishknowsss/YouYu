@@ -19,24 +19,23 @@ const surfaceOrder = pet.BGRA
 // A single per-pixel-alpha tool window. UpdateLayeredWindow uses
 // premultiplied BGRA. Do not mix it with SetLayeredWindowAttributes.
 var (
-	petGDI         = windows.NewLazySystemDLL("gdi32.dll")
-	petRegister    = desktopUser32.NewProc("RegisterClassExW")
-	petCreate      = desktopUser32.NewProc("CreateWindowExW")
-	petDefProc     = desktopUser32.NewProc("DefWindowProcW")
-	petUpdate      = desktopUser32.NewProc("UpdateLayeredWindow")
-	petShow        = desktopUser32.NewProc("ShowWindow")
-	petDestroy     = desktopUser32.NewProc("DestroyWindow")
-	petScreenPoint = desktopUser32.NewProc("ClientToScreen")
-	petMonitor     = desktopUser32.NewProc("MonitorFromPoint")
-	petCapture     = desktopUser32.NewProc("SetCapture")
-	petRelease     = desktopUser32.NewProc("ReleaseCapture")
-	petPref        = desktopUser32.NewProc("SystemParametersInfoW")
-	petNewDC       = petGDI.NewProc("CreateCompatibleDC")
-	petBitmap      = petGDI.NewProc("CreateDIBSection")
-	petSelect      = petGDI.NewProc("SelectObject")
-	petFreeBitmap  = petGDI.NewProc("DeleteObject")
-	petFreeDC      = petGDI.NewProc("DeleteDC")
-	petClass       = sync.OnceValues(registerPetClass)
+	petGDI        = windows.NewLazySystemDLL("gdi32.dll")
+	petRegister   = desktopUser32.NewProc("RegisterClassExW")
+	petCreate     = desktopUser32.NewProc("CreateWindowExW")
+	petDefProc    = desktopUser32.NewProc("DefWindowProcW")
+	petUpdate     = desktopUser32.NewProc("UpdateLayeredWindow")
+	petShow       = desktopUser32.NewProc("ShowWindow")
+	petDestroy    = desktopUser32.NewProc("DestroyWindow")
+	petMonitor    = desktopUser32.NewProc("MonitorFromPoint")
+	petCapture    = desktopUser32.NewProc("SetCapture")
+	petRelease    = desktopUser32.NewProc("ReleaseCapture")
+	petPref       = desktopUser32.NewProc("SystemParametersInfoW")
+	petNewDC      = petGDI.NewProc("CreateCompatibleDC")
+	petBitmap     = petGDI.NewProc("CreateDIBSection")
+	petSelect     = petGDI.NewProc("SelectObject")
+	petFreeBitmap = petGDI.NewProc("DeleteObject")
+	petFreeDC     = petGDI.NewProc("DeleteDC")
+	petClass      = sync.OnceValues(registerPetClass)
 )
 
 type petClassInfo struct {
@@ -72,8 +71,40 @@ type petSurface struct {
 	dc, bmp, old uintptr
 	pixels       []byte
 	size         petPoint
+	work         physicalRect
 	pressed      bool
 	cursor       atomic.Uint64
+}
+
+func (s *petSurface) setDisplay(display mygo.Display) {
+	info, _ := monitorGeometry(uintptr(display.ID))
+	s.work = info.Work
+}
+
+func (s *petSurface) cancelCapture() {
+	if s.pressed {
+		s.pressed = false
+		petRelease.Call()
+	}
+}
+
+// At fractional DPI the bitmap and its origin can both round up. Dock
+// against the physical work area so no pixel spills onto the next screen.
+func petPixelOrigin(b mygo.Rectangle, dpi float64, work physicalRect) (int, int) {
+	area := logicalRect(work, dpi)
+	axis := func(v, length, start, size int, first, last int32) int {
+		if size > 0 {
+			if v == start {
+				return int(first)
+			}
+			if v+length == start+size {
+				return int(last) - int(math.Round(float64(length)*dpi))
+			}
+		}
+		return int(math.Round(float64(v) * dpi))
+	}
+	return axis(b.X, b.Width, area.X, area.Width, work.Left, work.Right),
+		axis(b.Y, b.Height, area.Y, area.Height, work.Top, work.Bottom)
 }
 
 func (s *petSurface) open(bounds mygo.Rectangle, dpi float64) error {
@@ -83,8 +114,9 @@ func (s *petSurface) open(bounds mygo.Rectangle, dpi float64) error {
 	}
 	title, _ := windows.UTF16PtrFromString("YouYu 桌宠")
 	px := func(x int) uintptr { return uintptr(int(math.Round(float64(x) * dpi))) }
+	x, y := petPixelOrigin(bounds, dpi, s.work)
 	// WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP
-	s.handle, _, err = petCreate.Call(0x80088, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(title)), 0x80000000, px(bounds.X), px(bounds.Y), px(bounds.Width), px(bounds.Height), 0, 0, class.instance, 0)
+	s.handle, _, err = petCreate.Call(0x80088, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(title)), 0x80000000, uintptr(x), uintptr(y), px(bounds.Width), px(bounds.Height), 0, 0, class.instance, 0)
 	if s.handle == 0 {
 		return err
 	}
@@ -135,8 +167,7 @@ func (s *petSurface) show(visible bool) {
 func (s *petSurface) ignore(bool) {}
 
 func (s *petSurface) move(bounds mygo.Rectangle, dpi float64) {
-	x := int(math.Round(float64(bounds.X) * dpi))
-	y := int(math.Round(float64(bounds.Y) * dpi))
+	x, y := petPixelOrigin(bounds, dpi, s.work)
 	// Size comes from the bitmap, including when the monitor changes.
 	setWindowPos.Call(s.handle, 0, uintptr(x), uintptr(y), 0, 0, 0x15)
 }
@@ -182,7 +213,7 @@ func (s *petSurface) present(frame *image.RGBA) error {
 // or synchronously calls the MyGo event loop from the drawing worker.
 func (s *petSurface) capturePoint(info uintptr) bool {
 	p := petPoint{int32(int16(info)), int32(int16(info >> 16))}
-	if ok, _, _ := petScreenPoint.Call(s.handle, uintptr(unsafe.Pointer(&p))); ok == 0 {
+	if ok, _, _ := clientToScreen.Call(s.handle, uintptr(unsafe.Pointer(&p))); ok == 0 {
 		return false
 	}
 	s.cursor.Store(uint64(uint32(p.X)) | uint64(uint32(p.Y))<<32)
@@ -242,7 +273,18 @@ func petWindowProc(hwnd uintptr, msg uint32, key, info uintptr) uintptr {
 				petEvent("cancel")
 			}
 		case 0x7b: // WM_CONTEXTMENU
-			petEvent("petMenu")
+			// The pointer can move before dispatch. Keyboard requests have no click point.
+			x, y := int32(int16(info)), int32(int16(info>>16))
+			if x == -1 && y == -1 {
+				var r physicalRect
+				if ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
+					return 0
+				}
+				x, y = (r.Left+r.Right)/2, (r.Top+r.Bottom)/2
+			}
+			scale := float64(windowDPI(hwnd)) / 96
+			at := mygo.Point{X: int(math.Round(float64(x) / scale)), Y: int(math.Round(float64(y) / scale))}
+			queuePetInput(petInput{owner: w, op: "petMenu", cursor: at})
 			return 0
 		case 0x100:
 			if info&(1<<30) == 0 {

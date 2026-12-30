@@ -49,9 +49,8 @@ func fullscreenOnPetDisplay(pet uintptr) bool {
 	if monitor == 0 {
 		return false
 	}
-	var info monitorInfo
-	info.Size = uint32(unsafe.Sizeof(info))
-	if ok, _, _ := getMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&info))); ok == 0 {
+	info, ok := monitorGeometry(monitor)
+	if !ok {
 		return false
 	}
 	shell, _, _ := getShellWindow.Call()

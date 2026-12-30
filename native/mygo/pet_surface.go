@@ -39,7 +39,7 @@ var shownPet *petWindow
 
 func petEvent(op string) {
 	w := shownPet
-	if w == nil || desktop.stopping.Load() {
+	if w == nil {
 		return
 	}
 	event := petInput{owner: w, op: op}
@@ -48,12 +48,19 @@ func petEvent(op string) {
 	} else if op == "startDrag" || op == "stopDrag" {
 		event.cursor = w.surface.pointer()
 	}
+	queuePetInput(event)
+}
+
+func queuePetInput(event petInput) {
+	if desktop.stopping.Load() {
+		return
+	}
 	select {
 	case desktop.petEvents <- event:
 	default:
 		// A native delegate must never block the UI on a synchronous repaint.
 		desktop.action(func() {
-			if desktop.pet == w {
+			if desktop.pet == event.owner {
 				desktop.cancelPetDrag()
 			}
 		})
@@ -70,6 +77,7 @@ func (d *Desktop) createPetWindowLocked() *petWindow {
 			err = errors.New("桌宠已打开")
 			return
 		}
+		w.surface.setDisplay(d.petDisplay)
 		if err = w.surface.open(w.bounds, w.dpi); err == nil {
 			shownPet = w
 			w.reduced = w.surface.reducedMotion()
@@ -161,18 +169,16 @@ func (d *Desktop) closePet() {
 }
 
 func (d *Desktop) refreshPetDisplay() {
-	screens := mygo.Screen.Displays()
-	available := petScreens(screens)
+	screens := desktopDisplays()
+	available := availableScreens(screens)
 	if len(available) == 0 {
 		return
 	}
 	dragInterrupted := d.drag != nil
 	if d.drag != nil {
 		d.drag.screens = screens
-		for _, screen := range available {
-			if screen.ID == d.petDisplay.ID && screen.WorkArea == d.petDisplay.WorkArea && screen.ScaleFactor == d.petDisplay.ScaleFactor {
-				return
-			}
+		if dragScreenPresent(screens, d.drag.screen) && dragScreenPresent(screens, d.petDisplay) {
+			return
 		}
 		d.drag = nil
 	}
@@ -191,6 +197,10 @@ func (d *Desktop) refreshPetDisplay() {
 	}
 	before := w.reduced
 	mygo.RunOnMain(func() {
+		if dragInterrupted {
+			w.surface.cancelCapture()
+		}
+		w.surface.setDisplay(screen.Display)
 		if changed {
 			w.closeMenu()
 			w.dpi, w.bounds = screen.ScaleFactor, b

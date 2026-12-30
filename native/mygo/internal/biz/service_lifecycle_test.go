@@ -94,6 +94,41 @@ func TestLiveUpdateCanceledDuringOwnershipCheckPreservesWatch(t *testing.T) {
 	}
 }
 
+func TestLiveResumeRetriesOnSameNetwork(t *testing.T) {
+	s, f := localDelivery(t)
+	network := s.platform.(*privateNetwork)
+	callSnapshot(t, s, "start", "[]")
+	port := s.MixedPort()
+	emit := s.networkEvents(t.Context())
+	const route = `{"uplink":"Wi-Fi","route":"same"}`
+	emit(route)
+	for _, newer := range []bool{false, true} {
+		callSnapshot(t, s, "prepareSleep", "[]")
+		network.failRebind.Store(true)
+		callSnapshot(t, s, "resumeNetwork", "[]")
+		if network.failRebind.Load() || callSnapshot(t, s, "getSnapshot", "[]").Diagnostics.LastError == "" {
+			t.Fatal("missing transient wake failure")
+		}
+		want := ""
+		if newer {
+			want = "订阅更新失败"
+			s.recordError(errors.New(want))
+		}
+		emit(route)
+		if network.rebound.Swap(0) != int32(port) || network.claims.Load() != 1 {
+			t.Error("same route after failed wake skipped recovery or reclaimed the proxy")
+		}
+		if got := callSnapshot(t, s, "getSnapshot", "[]").Diagnostics.LastError; got != want {
+			t.Errorf("unexpected diagnostic after recovery: got %q, want %q", got, want)
+		}
+		emit(route)
+		if network.rebound.Load() != 0 {
+			t.Error("repeated successful recovery")
+		}
+		f.forward(t, s)
+	}
+}
+
 func TestLiveUnexpectedExitAllowsRetry(t *testing.T) {
 	t.Parallel()
 	s, _ := localDelivery(t)

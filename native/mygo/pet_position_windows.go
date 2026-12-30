@@ -10,7 +10,7 @@ import (
 
 var enumPetDevices = desktopUser32.NewProc("EnumDisplayDevicesW")
 
-func petDeviceID(display mygo.Display) string {
+func displayDeviceID(display mygo.Display) string {
 	name, err := windows.UTF16PtrFromString(display.Label)
 	if err != nil || display.Label == "" {
 		return ""

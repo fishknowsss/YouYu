@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"encoding/xml"
 	"errors"
 	"os"
 	"os/exec"
@@ -121,7 +118,7 @@ func hasLegacyLoginTask() bool {
 	sid := user.User.Sid.String()
 	for _, name := range legacyLoginTaskNames(sid) {
 		data, err := runSchtasks(dir, "/Query", "/TN", name, "/XML")
-		if err == nil && legacyLoginTask(data, sid) {
+		if err == nil && install.IsLegacyLoginTaskXML(data, sid) {
 			return true
 		}
 	}
@@ -162,7 +159,7 @@ func disableLegacyLogin() string {
 		if errors.Is(queryErr, context.DeadlineExceeded) {
 			return "无法关闭旧版 YouYu 的开机启动，请在任务计划程序中停用对应的 YouYu 任务。"
 		}
-		if queryErr != nil || !legacyLoginTask(data, sid) {
+		if queryErr != nil || !install.IsLegacyLoginTaskXML(data, sid) {
 			continue
 		}
 		if _, delErr := runSchtasks(dir, "/Delete", "/TN", name, "/F"); delErr != nil {
@@ -204,36 +201,4 @@ func disableLegacyRunValues() error {
 		}
 	}
 	return nil
-}
-
-func legacyLoginTask(data []byte, sid string) bool {
-	// schtasks emits UTF-16LE, with or without a byte order mark.
-	if len(data) > 1 && (data[1] == 0 || bytes.HasPrefix(data, []byte{0xff, 0xfe})) {
-		units := make([]uint16, len(data)/2)
-		for i := range units {
-			units[i] = binary.LittleEndian.Uint16(data[i*2:])
-		}
-		data = []byte(windows.UTF16ToString(units))
-	}
-	start := bytes.Index(data, []byte("<Task"))
-	if start < 0 {
-		return false
-	}
-	var task struct {
-		Owner   string `xml:"Principals>Principal>UserId"`
-		Enabled *bool  `xml:"Settings>Enabled"`
-		Logon   *struct {
-			Enabled *bool  `xml:"Enabled"`
-			User    string `xml:"UserId"`
-		} `xml:"Triggers>LogonTrigger"`
-		Command   string `xml:"Actions>Exec>Command"`
-		Arguments string `xml:"Actions>Exec>Arguments"`
-	}
-	if xml.Unmarshal(data[start:], &task) != nil || task.Logon == nil ||
-		task.Enabled != nil && !*task.Enabled || task.Logon.Enabled != nil && !*task.Logon.Enabled ||
-		!strings.EqualFold(strings.TrimSpace(task.Owner), sid) || task.Logon.User != "" && !strings.EqualFold(strings.TrimSpace(task.Logon.User), sid) {
-		return false
-	}
-	path := strings.Trim(strings.TrimSpace(task.Command), `"`)
-	return strings.EqualFold(filepath.Base(path), "YouYu.exe") && backgroundRequest([]string{strings.TrimSpace(task.Arguments)})
 }

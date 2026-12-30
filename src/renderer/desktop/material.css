@@ -74,15 +74,9 @@ html.youyu-desktop {
   --mac-panel-radius: var(--radius-panel);
   --mac-control-radius: var(--radius-control);
   --mac-inner-radius: var(--radius-pill);
-  --font-sans:
-    'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI',
-    system-ui, sans-serif;
   --font-weight-bold: 600;
   color-scheme: light;
   accent-color: var(--accent);
-}
-html[data-platform='windows'].youyu-desktop {
-  --font-sans: 'Inter', 'YouYuSansSC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
 }
 html.youyu-desktop .mac-material {
   position: absolute;

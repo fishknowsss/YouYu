@@ -21,15 +21,10 @@ import (
 
 // Keep the packaged MyGo socket and args envelope so previous launchers
 // (including the updater) can still contact the running app.
-func instanceSocket() string {
+func instanceSocket(cache string) (string, error) {
 	sum := sha256.Sum256([]byte(instanceIdentifier() + "\nYouYu"))
 	file := fmt.Sprintf("mygo-%d-%x.sock", os.Getuid(), sum[:6])
-	for _, dir := range []string{os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), "/tmp"} {
-		if dir != "" && len(filepath.Join(dir, file)) < 100 {
-			return filepath.Join(dir, file)
-		}
-	}
-	return filepath.Join("/tmp", file)
+	return instanceSocketPath(cache, file)
 }
 
 type instanceRequest struct {
@@ -229,12 +224,16 @@ func startInstance() (*instanceServer, error) {
 	if err != nil {
 		return nil, err
 	}
+	socket, err := instanceSocket(cache)
+	if err != nil {
+		return nil, err
+	}
 	// MyGo consumes the login flag before main. Preserve that intent across handoff.
 	args := os.Args[1:]
 	if mygo.App.WasOpenedAtLogin() {
 		args = append(slices.Clone(args), "--mygo-opened-at-login")
 	}
-	s, err := openInstance(filepath.Join(cache, "YouYu"), instanceSocket(), args, desktop.handleInstance)
+	s, err := openInstance(filepath.Join(cache, "YouYu"), socket, args, desktop.handleInstance)
 	if s != nil {
 		mygo.App.OnQuit(s.close)
 	}

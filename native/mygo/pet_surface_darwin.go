@@ -27,7 +27,7 @@ import (
 
 const surfaceOrder = pet.RGBA
 
-func petDeviceID(display mygo.Display) string {
+func displayDeviceID(display mygo.Display) string {
 	var id [37]C.char
 	C.YYPetDisplayID(C.uint32_t(display.ID), &id[0], C.int(len(id)))
 	return C.GoString(&id[0])
@@ -35,6 +35,9 @@ func petDeviceID(display mygo.Display) string {
 
 // The panel owns a copy of its last frame. AppKit never retains a Go pointer.
 type petSurface struct{ handle uintptr }
+
+func (*petSurface) setDisplay(mygo.Display) {}
+func (*petSurface) cancelCapture()          {}
 
 func (s *petSurface) open(b mygo.Rectangle, _ float64) error {
 	s.handle = uintptr(C.YYPetOpen(C.int(b.X), C.int(b.Y), C.int(b.Width), C.int(b.Height)))

@@ -36,7 +36,7 @@ func (d *Desktop) handlePetInput(event petInput) {
 		d.steps = nil
 		d.drag = &dragStart{
 			cursor: event.cursor, bounds: w.bounds, last: event.cursor, since: now,
-			screen: d.petDisplay, screens: mygo.Screen.Displays(),
+			screen: d.petDisplay, screens: desktopDisplays(),
 		}
 		w.nextAmbient = time.Time{}
 		w.focus = false
@@ -127,6 +127,15 @@ func (d *Desktop) landPet(now time.Time, lifted bool) {
 	d.steps = []stateStep{{"bottomDizzy", first}, {"bottomAngry", second}, {"idle", third}}
 }
 
+func dragScreenPresent(screens []mygo.Display, want mygo.Display) bool {
+	for _, s := range screens {
+		if s.ID == want.ID && s.WorkArea == want.WorkArea && s.ScaleFactor == want.ScaleFactor {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Desktop) cancelPetDrag() {
 	if d.drag == nil || d.pet == nil {
 		return
@@ -183,13 +192,17 @@ func (d *Desktop) movePet(now time.Time, p mygo.Point) {
 
 func (d *Desktop) placePet(b mygo.Rectangle, display mygo.Display, now time.Time) {
 	w := d.pet
+	changed := display.ID != d.petDisplay.ID || w.dpi != display.ScaleFactor
 	d.petDisplay = display
 	d.petBounds = b
-	if w.dpi != display.ScaleFactor {
+	if changed {
 		w.dpi = display.ScaleFactor
 		w.nextFrame = now
 		w.bounds = b
-		mygo.RunOnMain(func() { w.surface.move(b, w.dpi) })
+		mygo.RunOnMain(func() {
+			w.surface.setDisplay(display)
+			w.surface.move(b, w.dpi)
+		})
 	} else if w.bounds != b {
 		w.SetBounds(b)
 	}

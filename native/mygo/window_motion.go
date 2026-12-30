@@ -76,6 +76,15 @@ func (d *Desktop) mainModeSize(mode string) (int, int) {
 	return d.mainMetrics.Width, d.mainMetrics.Height
 }
 
+func (d *Desktop) rememberAdvancedSize(b mygo.Rectangle) {
+	// A small screen's automatic fit should not become a manual size on a larger one.
+	if b.Width == d.mainMetrics.Width && b.Height == d.mainMetrics.Height {
+		d.advancedBounds = mygo.Rectangle{}
+	} else {
+		d.advancedBounds = b
+	}
+}
+
 // ResizeMain is main-only. The spring keeps velocity when a new mode interrupts
 // the current movement. A stale request returns false without committing UI.
 func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (bool, error) {
@@ -99,7 +108,7 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		if mainWindowSnapped(w) {
 			// Changing the frame would detach the window from its Snap group.
 			d.frame = nil
-			d.finishMode(mode, w.ContentBounds())
+			d.finishMode(mode, mainContentBounds(w))
 		} else {
 			done = d.applyWindowMode(w, previous, animated)
 		}
@@ -119,20 +128,25 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 }
 
 func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool) chan bool {
-	current := w.ContentBounds()
+	current := mainContentBounds(w)
 	old := d.frame
 	// An interrupted spring leaves an intermediate frame, never a saved size.
 	if old == nil && previous == "advanced" && d.mode == "easy" {
-		d.advancedBounds = current
+		d.rememberAdvancedSize(current)
+	}
+	screen := chooseDisplay(desktopDisplays(), windowMonitor(w), "", current)
+	if !d.updateMainMetrics(screen) {
+		d.frame = nil
+		d.finishMode(d.mode, current)
+		return nil
 	}
 	width, height := d.mainModeSize(d.mode)
-	screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
 	target := centeredFrame(current, width, height, screen.WorkArea)
 	setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
 	if !animated || current == target || !w.IsVisible() || w.IsMinimized() {
 		setMainTrafficLightsAlpha(w, 1, false)
 		if current != target {
-			w.SetContentBounds(target)
+			setMainContentBounds(w, target)
 		}
 		d.frame = nil
 		d.finishMode(d.mode, target)
@@ -181,11 +195,11 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 		mygo.RunOnMain(func() {
 			snapped = mainWindowSnapped(w)
 			if !snapped {
-				w.SetContentBounds(b)
+				setMainContentBounds(w, b)
 			}
 		})
 		if snapped {
-			d.finishMode(d.mode, w.ContentBounds())
+			d.finishMode(d.mode, mainContentBounds(w))
 			d.frame.done <- true
 			d.frame = nil
 			return

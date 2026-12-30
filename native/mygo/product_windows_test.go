@@ -388,6 +388,15 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	for _, key := range []string{"APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR"} {
 		t.Setenv(key, base)
 	}
+	if loginArg == "--hidden" {
+		long := filepath.Join(base, strings.Repeat("临时目录 ", 8)+"Temp")
+		if err = os.Mkdir(long, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"TEMP", "TMP", "XDG_RUNTIME_DIR"} {
+			t.Setenv(key, long)
+		}
+	}
 	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(base, "webview"))
 	t.Setenv("MYGO_GENERATE", "")
 	legacy := filepath.Join(base, "YouYu")
@@ -501,6 +510,9 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		started = time.Now()
 		first := exec.CommandContext(ctx, exe)
 		first.Dir = dist
+		if loginArg == "--hidden" {
+			first.Env = append(os.Environ(), "TEMP="+base, "TMP="+base, "XDG_RUNTIME_DIR=")
+		}
 		if err = first.Run(); err != nil {
 			t.Fatal(err)
 		}

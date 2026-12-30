@@ -136,6 +136,15 @@ return true;`, dark))
 		if err := screenshot(d.main, "appearance-"+string(source)+"-home"); err != nil {
 			return err
 		}
+		if _, err := nativeEval(d.main, `document.querySelector('.pro-utility-trigger.is-diagnostics').click();return true;`); err != nil {
+			return err
+		}
+		if err := captureTypography(d, string(source)+"-diagnostics", ".pro-diagnostics-popover:not([hidden]) .diagnostics-log span", ".runtime-subscription-title"); err != nil {
+			return err
+		}
+		if _, err := nativeEval(d.main, `document.querySelector('.pro-diagnostics-popover .pro-popover-close').click();return true;`); err != nil {
+			return err
+		}
 		if !dark {
 			for _, pair := range [][2]string{{"节点", "appearance-light-nodes"}, {"连接", "appearance-light-connections"}, {"测试", "appearance-light-test"}, {"桌宠", "appearance-light-pet"}, {"设置", "appearance-light-settings"}} {
 				if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent.trim()==='%s').click();return true;`, pair[0])); err != nil {
@@ -549,6 +558,35 @@ return !!bar && (bar.getAttribute('aria-valuenow')==='50')===%t;`, state.Status 
 		}
 	}
 	return nil
+}
+
+// Compare actual glyphs at a common size without a machine-specific baseline.
+func captureTypography(d *Desktop, name string, selectors ...string) error {
+	if err := settlePresentation(d); err != nil {
+		return err
+	}
+	for _, selector := range selectors {
+		_, err := nativeEval(d.main, fmt.Sprintf(`
+await document.fonts.ready;
+const el=document.querySelector(%q);
+if(!el?.getClientRects().length)throw new Error("Missing text sample");
+if(window.mygo.platform!=="win32")return true;
+const canvas=document.createElement("canvas");
+const ctx=canvas.getContext("2d");
+function render(style){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.font="500 16px "+style.fontFamily;
+  ctx.fillText("未配置订阅网络诊断",0,24);
+  return canvas.toDataURL();
+}
+const style=getComputedStyle(el,el.matches("input,textarea")?"::placeholder":null);
+if(render(style)!==render(getComputedStyle(document.documentElement)))throw new Error("Inconsistent Chinese glyphs in "+style.fontFamily);
+return true;`, selector))
+		if err != nil {
+			return fmt.Errorf("%s typography: %w", selector, err)
+		}
+	}
+	return screenshot(d.main, "appearance-"+name)
 }
 
 func settlePresentation(d *Desktop) error {

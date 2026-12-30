@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"sync/atomic"
 	"time"
@@ -92,8 +93,42 @@ func checkLayeredPet() error {
 	if err := send(0x203, 0, func() bool { return desktop.main.IsVisible() && desktop.state == "jump" }); err != nil {
 		return fmt.Errorf("double click: %w", err)
 	}
+	x := moved.Left + (moved.Right-moved.Left)*2/5
+	y := moved.Top + (moved.Bottom-moved.Top)*3/5
+	if err := checkPetContextMenu(pet, x, y, uintptr(uint16(x))|uintptr(uint16(y))<<16); err != nil {
+		return err
+	}
+	if err := checkPetContextMenu(pet, (moved.Left+moved.Right)/2, (moved.Top+moved.Bottom)/2, ^uintptr(0)); err != nil {
+		return err
+	}
 	fmt.Println("Native pet: transparent corner to underlay, body to sprite, Enter and double click passed")
 	mygo.RunOnMain(func() { p.window.Destroy() })
+	return nil
+}
+
+// Deliver pointer and keyboard menu requests without moving the user's cursor.
+func checkPetContextMenu(pet uintptr, x, y int32, info uintptr) error {
+	screen := pointerScreen(mygo.Point{X: int(x), Y: int(y)}, mygo.Screen.Displays(), mygo.Screen.PrimaryDisplay())
+	scale := screen.ScaleFactor
+	atClick := mygo.Point{X: int(math.Round(float64(x) / scale)), Y: int(math.Round(float64(y) / scale))}
+	sendMessageW.Call(pet, 0x7b, pet, info)
+	var actual mygo.Rectangle
+	if err := nativeUntil(func() bool {
+		mygo.RunOnMain(func() {
+			if shownPet != nil && shownPet.quick != nil {
+				actual = shownPet.quick.Bounds()
+				shownPet.closeMenu()
+			}
+		})
+		return actual.Width > 0
+	}); err != nil {
+		return fmt.Errorf("pet context menu missing: %w", err)
+	}
+	expected := petMenuBounds(screen.WorkArea, atClick, actual.Height, 1)
+	if abs(actual.X-expected.X) > 1 || abs(actual.Y-expected.Y) > 1 {
+		return fmt.Errorf("context menu at %+v opened at %+v, want %+v", atClick, actual, expected)
+	}
+	fmt.Printf("Native context menu at %+v opened at %+v\n", atClick, actual)
 	return nil
 }
 
@@ -113,8 +148,8 @@ func checkNativeWindowControls(w *mygo.Window) error {
 }
 
 func checkPlatformLayout(w *mygo.Window) error {
-	original := w.ContentBounds()
-	area := mygo.Screen.DisplayMatching(original).WorkArea
+	original := mainContentBounds(w)
+	area := chooseDisplay(desktopDisplays(), windowMonitor(w), "", original).WorkArea
 	var expanded atomic.Bool
 	defer w.OnMaximize(func() { expanded.Store(true) })()
 	defer w.OnEnterFullScreen(func() { expanded.Store(true) })()
@@ -122,9 +157,16 @@ func checkPlatformLayout(w *mygo.Window) error {
 		return abs(actual.X-want.X) <= 1 && abs(actual.Y-want.Y) <= 1 && abs(actual.Width-want.Width) <= 1 && abs(actual.Height-want.Height) <= 1
 	}
 	fit := func(ctx context.Context) bool {
-		b := w.ContentBounds()
+		b := mainContentBounds(w)
 		ok, err := nativeEvalContext(ctx, w, fmt.Sprintf(`const surface=document.querySelector('.advanced-shell .main-surface')?.getBoundingClientRect();
-  return !!surface && !document.fullscreenElement && !document.documentElement.dataset.youyuTransition &&
+  const brand=document.querySelector('.mac-titlebar-brand')?.getBoundingClientRect();
+  const workspace=document.querySelector('.main-surface .workspace')?.getBoundingClientRect();
+  const button=document.querySelector('.mac-mode-button')?.getBoundingClientRect();
+  const inset=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mygo-titlebar-inset-right'))||138;
+  const zoom=Number(getComputedStyle(document.querySelector('.advanced-shell')).zoom);
+  return !!surface && !!brand && !!button && brand.right<=button.left && button.right<=innerWidth-inset &&
+   !!workspace && Math.abs(brand.left-workspace.left)<=2 && surface.height>=548*zoom-1 &&
+   !document.fullscreenElement && !document.documentElement.dataset.youyuTransition &&
    Math.abs(innerWidth-%d)<=1 && Math.abs(innerHeight-%d)<=1 &&
    Math.abs(surface.right-innerWidth)<=1 && Math.abs(surface.bottom-innerHeight)<=1 &&
    Number(getComputedStyle(document.getElementById('root')).opacity)>=.99;`, b.Width, b.Height))
@@ -132,13 +174,18 @@ func checkPlatformLayout(w *mygo.Window) error {
 	}
 	narrow := original
 	narrow.Width = max(380, min(original.Width-32, area.Width/2))
-	for _, bounds := range []mygo.Rectangle{narrow, original} {
-		w.SetContentBounds(bounds)
-		if err := nativePageUntil(func(ctx context.Context) bool { return matches(w.ContentBounds(), bounds) && fit(ctx) }); err != nil {
-			return fmt.Errorf("Windows resize to %+v: got %+v: %w", bounds, w.ContentBounds(), err)
+	minimum := centeredFrame(original, 380, 420, area)
+	short := centeredFrame(original, original.Width, 420, area)
+	for _, bounds := range []mygo.Rectangle{narrow, minimum, short, original} {
+		setMainContentBounds(w, bounds)
+		if err := nativePageUntil(func(ctx context.Context) bool { return matches(mainContentBounds(w), bounds) && fit(ctx) }); err != nil {
+			return fmt.Errorf("Windows resize to %+v: got %+v: %w", bounds, mainContentBounds(w), err)
 		}
 	}
-	fmt.Printf("Windows professional resize %d -> %d -> %d passed\n", original.Width, narrow.Width, original.Width)
+	fmt.Printf("Windows professional resize and caption clearance passed at widths %d, %d, %d and height %d\n", original.Width, narrow.Width, minimum.Width, short.Height)
+	if err := checkWindowsPetMenu(); err != nil {
+		return err
+	}
 	// Only a disposable GitHub-hosted desktop exercises the real shell hotkeys.
 	if os.Getenv("YOUYU_VERIFY_WIN_SNAP") != "1" {
 		return nil
@@ -182,8 +229,8 @@ func checkPlatformLayout(w *mygo.Window) error {
 		if err := press(code, code == 0x26); err != nil {
 			return err
 		}
-		if expanded.Load() || w.IsFullScreen() || w.IsMaximized() || !matches(w.ContentBounds(), original) || !fit(context.Background()) {
-			return fmt.Errorf("expanded after key %#x: %+v", code, w.ContentBounds())
+		if expanded.Load() || w.IsFullScreen() || w.IsMaximized() || !matches(mainContentBounds(w), original) || !fit(context.Background()) {
+			return fmt.Errorf("expanded after key %#x: %+v", code, mainContentBounds(w))
 		}
 	}
 	const left, right = 0x25, 0x27
@@ -202,12 +249,12 @@ func checkPlatformLayout(w *mygo.Window) error {
 	if err := press(0x0d, false); err != nil {
 		return err
 	}
-	if err := nativePageUntil(func(ctx context.Context) bool { return w.ContentBounds().Width < original.Width && fit(ctx) }); err != nil {
-		return fmt.Errorf("manual size failed %v: %w", w.ContentBounds(), err)
+	if err := nativePageUntil(func(ctx context.Context) bool { return mainContentBounds(w).Width < original.Width && fit(ctx) }); err != nil {
+		return fmt.Errorf("manual size failed %v: %w", mainContentBounds(w), err)
 	}
-	fmt.Printf("Interactive right border resize %+v -> %+v passed\n", original, w.ContentBounds())
-	w.SetContentBounds(original)
-	if err := nativePageUntil(func(ctx context.Context) bool { return matches(w.ContentBounds(), original) && fit(ctx) }); err != nil {
+	fmt.Printf("Interactive right border resize %+v -> %+v passed\n", original, mainContentBounds(w))
+	setMainContentBounds(w, original)
+	if err := nativePageUntil(func(ctx context.Context) bool { return matches(mainContentBounds(w), original) && fit(ctx) }); err != nil {
 		return err
 	}
 	for _, side := range []uintptr{left, right} {
@@ -215,16 +262,16 @@ func checkPlatformLayout(w *mygo.Window) error {
 			return err
 		}
 		if err := nativePageUntil(func(ctx context.Context) bool {
-			b := w.ContentBounds()
+			b := mainContentBounds(w)
 			edge := b.X - area.X
 			if side == right {
 				edge = b.X + b.Width - area.X - area.Width
 			}
 			return mainWindowSnapped(w) && abs(edge) <= 16 && abs(b.Width-area.Width/2) <= 16 && fit(ctx)
 		}); err != nil {
-			return fmt.Errorf("Win+%#x snap: work=%+v content=%+v arranged=%t: %w", side, area, w.ContentBounds(), mainWindowSnapped(w), err)
+			return fmt.Errorf("Win+%#x snap: work=%+v content=%+v arranged=%t: %w", side, area, mainContentBounds(w), mainWindowSnapped(w), err)
 		}
-		snapped := w.ContentBounds()
+		snapped := mainContentBounds(w)
 		for _, mode := range []string{"easy", "advanced"} {
 			if _, err := nativeEval(w, `document.querySelector('.mac-mode-button').click();return true;`); err != nil {
 				return err
@@ -232,15 +279,15 @@ func checkPlatformLayout(w *mygo.Window) error {
 			if err := nativePageUntil(func(ctx context.Context) bool {
 				ready, err := nativeEvalContext(ctx, w, fmt.Sprintf(`return !document.documentElement.dataset.youyuTransition && document.documentElement.dataset.youyuMode===%q;`, mode))
 				return err == nil && ready == true
-			}); err != nil || !mainWindowSnapped(w) || !matches(w.ContentBounds(), snapped) {
-				return fmt.Errorf("lost snap changing to %s: %+v -> %+v (%v)", mode, snapped, w.ContentBounds(), err)
+			}); err != nil || !mainWindowSnapped(w) || !matches(mainContentBounds(w), snapped) {
+				return fmt.Errorf("lost snap changing to %s: %+v -> %+v (%v)", mode, snapped, mainContentBounds(w), err)
 			}
 		}
 		if err := press(left+right-side, true); err != nil {
 			return err
 		}
 		if err := nativePageUntil(func(ctx context.Context) bool {
-			if mainWindowSnapped(w) || !matches(w.ContentBounds(), original) || !fit(ctx) {
+			if mainWindowSnapped(w) || !matches(mainContentBounds(w), original) || !fit(ctx) {
 				return false
 			}
 			// WebView2 may still be presenting the snapped surface after the HWND
@@ -252,11 +299,39 @@ func checkPlatformLayout(w *mygo.Window) error {
 					if (document.hidden || innerWidth !== size[0] || innerHeight !== size[1]) return false;
 				}
 				return true;`)
-			return err == nil && stable == true && !mainWindowSnapped(w) && matches(w.ContentBounds(), original) && fit(ctx)
+			return err == nil && stable == true && !mainWindowSnapped(w) && matches(mainContentBounds(w), original) && fit(ctx)
 		}); err != nil || expanded.Load() {
-			return fmt.Errorf("restore after Win+%#x: %+v -> %+v (%v)", side, original, w.ContentBounds(), err)
+			return fmt.Errorf("restore after Win+%#x: %+v -> %+v (%v)", side, original, mainContentBounds(w), err)
 		}
 		fmt.Printf("Windows snap key %#x, bounds %+v: both modes and restore passed\n", side, snapped)
 	}
 	return nil
+}
+
+func checkWindowsPetMenu() error {
+	screen := mygo.Screen.PrimaryDisplay()
+	work := screen.WorkArea
+	at := mygo.Point{X: work.X + work.Width - 16, Y: work.Y + work.Height - 16}
+	d := &Desktop{petVisible: true, petDisplay: screen, pet: &petWindow{bounds: work}}
+	var problem error
+	mygo.RunOnMain(func() {
+		d.openPetMenu(at)
+		defer d.pet.closeMenu()
+		menu := d.pet.quick
+		parent := menu.Bounds()
+		wantX := max(work.X+6, at.X-6-parent.Width)
+		wantY := max(work.Y+6, at.Y-6-parent.Height)
+		if menu.IsMovable() || abs(parent.X-wantX) > 1 || abs(parent.Y-wantY) > 1 {
+			problem = fmt.Errorf("pet menu at %+v opened at %+v", at, parent)
+			return
+		}
+		fmt.Printf("Windows pet menu at %+v opened at %+v\n", at, parent)
+		if expanded, ok, _ := petCascadeBounds(work, parent); ok {
+			positionWindow(menu, expanded, screen.ScaleFactor)
+			if got := menu.Bounds(); menu.IsMovable() || abs(got.X-expanded.X) > 1 || abs(got.Width-expanded.Width) > 1 {
+				problem = fmt.Errorf("pet submenu expected %+v, got %+v", expanded, got)
+			}
+		}
+	})
+	return problem
 }

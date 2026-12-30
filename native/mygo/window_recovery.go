@@ -99,7 +99,9 @@ func (d *Desktop) rendererReady(mounted bool) {
 
 func (d *Desktop) retireMain() {
 	d.cancelProbe()
-	d.rememberMainBounds()
+	if d.main.IsVisible() || d.lastMainBounds.Width == 0 {
+		d.rememberMainBounds()
+	}
 	old := d.main
 	d.clearWindowRole(old, "main")
 	d.mainReady, d.mainShowPending, d.mainPassive = false, false, false
@@ -122,7 +124,7 @@ func (d *Desktop) recoverWindow(source *mygo.Window, browser bool) {
 		return
 	}
 	if f := d.frame; f != nil {
-		w.SetContentBounds(f.target)
+		setMainContentBounds(w, f.target)
 		d.finishMode(f.mode, f.target)
 		d.frame = nil
 		f.done <- false

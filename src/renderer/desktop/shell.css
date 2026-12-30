@@ -85,9 +85,13 @@ html.youyu-desktop {
   }
   &[data-youyu-mode='advanced'] .mac-titlebar {
     justify-content: space-between;
+    --workspace-start: max(
+      var(--mac-rail-width) + var(--mac-workspace-gutter) + 1px,
+      (var(--mac-layout-width) + var(--mac-rail-width) + 1px - var(--workspace-max-width)) / 2
+    );
     padding-inline-start: max(
       calc(var(--mygo-titlebar-inset-left, 72px) + 14px),
-      calc((var(--mac-rail-width) + var(--mac-workspace-gutter) + 1px) * var(--mac-professional-scale, 1))
+      calc(var(--workspace-start) * var(--mac-professional-scale, 1))
     );
   }
   &[data-platform='windows'] .mac-titlebar {

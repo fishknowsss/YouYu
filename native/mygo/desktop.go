@@ -109,7 +109,7 @@ type Desktop struct {
 	mainMetrics          metrics
 	advancedBounds       mygo.Rectangle
 	lastMainBounds       mygo.Rectangle
-	lastMonitor          int64
+	lastMainDisplay      desktopScreen
 	mode                 string
 	frame                *frameMotion
 	mainReady            bool
@@ -384,7 +384,7 @@ func (d *Desktop) autoConnectOnStartup() {
 }
 
 func initDesktop(d *Desktop) error {
-	screens := mygo.Screen.Displays()
+	screens := desktopDisplays()
 	if len(screens) == 0 {
 		return errors.New("当前没有可用的显示器")
 	}
@@ -418,13 +418,13 @@ func initDesktop(d *Desktop) error {
 	configureMacMenu()
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
 	prefs, readErr := d.petSettings.Load(dataDir)
-	d.petPreference = petPreference(newPetScreen(primary), b)
+	d.petPreference = petPreference(identifyScreen(primary), b)
 	if readErr != nil {
 		d.petVisible = false
 		log.Print("桌宠偏好读取失败，已保留原件并暂时关闭桌宠")
 	} else if prefs != nil {
 		d.petPreference = *prefs
-		if available := petScreens(screens); len(available) > 0 {
+		if available := availableScreens(screens); len(available) > 0 {
 			screen, placed, temporary := locatePet(available, *prefs)
 			d.petDisplay, b, d.petTemporary = screen.Display, placed, temporary
 			if !temporary && (prefs.WorkWidth == 0 || prefs.WorkHeight == 0 || prefs.ScreenKey == "") {
@@ -493,6 +493,7 @@ func initDesktop(d *Desktop) error {
 	d.watchPower()
 	mygo.Screen.OnDisplaysChanged(func() {
 		d.action(func() {
+			d.refreshMainDisplay()
 			d.refreshPetDisplay()
 			d.syncTrayDisplayLocked()
 		})
