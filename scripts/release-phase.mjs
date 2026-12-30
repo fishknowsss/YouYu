@@ -1,3 +1,4 @@
+import { stagedFiles } from './stage-bundle.mjs';
 import { promisify } from 'node:util';
 import { execFileSync, execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
@@ -170,7 +171,11 @@ export async function runPhase(mode, root = process.cwd()) {
   if (mode === 'deploy' || staging) checkMain();
   matchRelease(latest(), active);
   matchRelease(gh('/releases/tags/v' + retained.version), retained);
-  if (mode === 'stage') return preparePatches(options);
+  if (mode === 'stage') {
+    const source = process.argv[3];
+    if (source) options.rebuild = stagedFiles(resolve(source));
+    return preparePatches(options);
+  }
   if (mode === 'deploy') {
     if (pending) await inspectSite(root, { version, next: await candidate(options) });
     return;

@@ -84,7 +84,7 @@ export async function transfer(record, cache, fetch = range) {
   return { zip, dir };
 }
 
-export async function downloadBuild(build, name, dest) {
+export async function downloadBuild(build, name, dest, patches = false) {
   if (process.env.GITHUB_ACTIONS === 'true' || process.platform === 'win32') {
     execFileSync('gh', ['run', 'download', build, '--repo', repository, '--name', name, '--dir', dest], {
       stdio: 'inherit'
@@ -107,7 +107,11 @@ export async function downloadBuild(build, name, dest) {
   const { zip, dir } = await transfer(records[0], '.cache/release-transfer');
   try {
     const files = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trimEnd().split('\n');
-    if (files.length !== 7 || new Set(files).size !== 7 || files.some((f) => !/^[a-z0-9][a-z0-9._-]+$/i.test(f)))
+    if (
+      (patches ? !files.length || files.some((f) => !f.endsWith('.yyd')) : files.length !== 7) ||
+      new Set(files).size !== files.length ||
+      files.some((f) => !/^[a-z0-9][a-z0-9._-]+$/i.test(f))
+    )
       throw new Error('封存包条目无效');
     execFileSync('unzip', ['-q', zip, '-d', dest]);
   } finally {
