@@ -1,0 +1,58 @@
+name: Verify full promoted release
+on:
+  push:
+    branches: [fix/verify-253-c42c]
+permissions:
+  contents: read
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Wait for the matching website and both new deployments
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          patch=0c23ca7980b895fb6caf74e4c7fc584e1875680698c1ee5bbde738d3bd2ff96b-39744.yyd
+          pin() {
+            curl -fsS --max-time 10 -D - -o /dev/null "https://$1/updates/$patch" | tr -d '\r' | awk 'tolower($1)=="x-youyu-version:"{print $2}'
+          }
+          for i in $(seq 1 100); do
+            if curl --max-time 10 -fsS https://youyu.fishknowsss.com/demo/version.json | jq -e '.version=="2.5.3"' >/dev/null &&
+               curl --max-time 10 -fsS https://youyu.fishknowsss.com/ | grep -F 'v2.5.3/YouYu-2.5.3-arm64.dmg' >/dev/null &&
+               site=$(pin youyu.fishknowsss.com) && download=$(pin dl.fishknowsss.com) &&
+               [[ "$site" =~ ^[a-f0-9-]{36}$ && "$download" =~ ^[a-f0-9-]{36}$ && "$site" != 'd685284e-6f5b-4ec7-9c3b-20154b5e501b' && "$download" != '914748e5-dad1-4058-bc56-d42eb4f9cf2d' ]]; then
+              echo "YOUYU_SITE_VERSION=$site" >> "$GITHUB_ENV"
+              echo "YOUYU_DOWNLOAD_VERSION=$download" >> "$GITHUB_ENV"
+              echo "Check deployment $site and $download"
+              exit 0
+            fi
+            sleep 12
+          done
+          exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify seven exact release files, mirror, feeds and all live patches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'v2.5.3^{commit}')" = 55ccf1b77aab7f3f5f778e09ba744c807cd17c9f
+          test "$(git rev-parse HEAD)" = "$(gh api repos/fishknowsss/YouYu/commits/main --jq .sha)"
+          git diff --exit-code v2.5.3 HEAD -- scripts/ package.json package-lock.json
+          test "$(jq -r .version site/published.json)" = 2.5.3
+          echo "Verified site commit $(git rev-parse HEAD)"
+          npm ci --ignore-scripts
+          gh release download v2.5.3 --dir release
+          echo 'b0334ebdd2d1ea4fbde4a9b35491d0159861cac1cb32aadd4213e221ffe5f275  release/SHA256SUMS.txt' | sha256sum -c -
+          npm run release:verify
+          npm run release:verify:remote -- --site
