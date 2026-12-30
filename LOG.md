@@ -1,6 +1,6 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.0](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.0)。正在准备 2.5.2，官网和更新入口仍保留 2.5.0。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.2](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.2)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
 ## 下一轮产品设计
 
@@ -8,11 +8,11 @@
 - 保留「复制终端命令」，支持仅本地端口用户。终端兼容性按实际客户端验证，不能从没有遥测推断无人使用。
 - 保留多源下载、增量与整包回退。旧补丁格式退场前先核对仍在使用的基底和历史升级，商业签名与补丁存储迁移另行决策。
 
-## 2.5.2 待发布改动
+## 2.5.2 客户端改动
 
 - 冷启动接管失败时保留上次可用的订阅和端口。关闭 TUN 后重载失败，仅在旧配置、网卡和系统代理归属仍可信时无交互恢复，否则停机。慢采样不能拖住切线或倒写流量。
 - 节点改名时同步维护内联节点与外部提供方的中转引用。公告节点仅在仍被引用时作为隐藏依赖保留。保留自托管订阅与外部提供方各自的访问限制。
-- Mac TUN 支持从已识别的中断安装恢复，连续回退时保留实际运行版本。新版助手身份有变化，首次手动启用可能需要重新授权。实际系统隧道验收按发布流程在主干运行。
+- Mac TUN 支持从已识别的中断安装恢复，连续回退时保留实际运行版本。新版助手身份有变化，首次手动启用可能需要重新授权。实际系统隧道已在一次性托管 Mac 上验证。
 - 更新下载处理临时目录别名和空读。Windows 保留未知文件，构建时用实际安装树核对卸载范围。支持名称中带 &、方括号或加号的 Windows 网卡。
 - 设置提前说明恢复条件，Mac 终端命令同时提供大小写变量。官网演示与桌面共用订阅地址和自定义规则校验，网段按网络地址去重。
 - 刷新订阅不会启动已断开的代理。订阅内容和线路不变时保留测试结果，离线拿不到完整节点时，等内核加载后再比较增减。节点地址相同但 TLS 等实际配置变化时，清除旧出口和测量。
@@ -35,9 +35,10 @@
 
 ## 最近发布
 
+- [2.5.2](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.2)（2026-12-30，`85a0330`）通过[双端 12 项检查](https://github.com/fishknowsss/YouYu/actions/runs/52734654295)和[真实 Mac TUN](https://github.com/fishknowsss/YouYu/actions/runs/52735194645)。[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52735575093)后预部署七个补丁，18 个新旧补丁在三源连续两轮完整与续传验收通过后公开。
+- [发布工作流](https://github.com/fishknowsss/YouYu/actions/runs/52739235971)公开后，加速源的 Windows 更新描述在 75 秒内仍指向 2.5.0。七项公开文件与封存原件逐字节相同。待两端描述与签名原件相同后，在本机和[独立托管任务](https://github.com/fishknowsss/YouYu/actions/runs/52740098748/job/163230864815)用原门禁复验通过，未重发。[双端安装、跨版更新、回退、续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52739638375)通过。保留 2.5.0 补丁。
 - [2.5.0](docs/archive/LOG-2.5.0.md)（2026-12-29，`c54a6b9`）更新首页航线、节点与连接列表、设置和官网。[七项资产发布](https://github.com/fishknowsss/YouYu/actions/runs/52386723090)后，已核对[双端升级、回退、断点续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52387186778)。保留 2.4.13 补丁。
 - [2.4.13](docs/archive/LOG-2.4.13.md)（2026-12-28，`491b710`）为检查更新和安装前复核增加错峰备用请求，仅代理模式保持原限制。这次发布后，补丁改为先预部署，三源连续两轮验收后再公开。[公开包回验](https://github.com/fishknowsss/YouYu/actions/runs/52216634982)通过。
-- [2.4.12](docs/archive/LOG-2.4.12.md)（2026-12-28，`a6cc27b`）Windows 卸载只清理已确认归属的文件。更早版本升级须使用完整安装包，避免旧助手误删同目录文件。[卸载与回退验收](https://github.com/fishknowsss/YouYu/actions/runs/52208007303)通过。
 
 ## 历史入口
 
