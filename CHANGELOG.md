@@ -2,7 +2,7 @@
 
 本文件记录 YouYu 的重要版本变化。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)，分类参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [2.5.1] - 2026-12-30
+## [2.5.2] - 2026-12-30
 
 ### 订阅和节点
 
