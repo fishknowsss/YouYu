@@ -1,8 +1,8 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.3](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.3)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.4](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.4)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.5.4 待发布
+## 2.5.4 客户端改动
 
 - 首次自动监听优先 7890，已有自动端口按合法范围复用。固定当前端口和转回自动只改偏好。自建自动组有双向 TCP 连接时保留健康出口，手动选择和失效切换优先。深度诊断按活动连接与内核错误分别统计。
 - TUN 排除组播和有限广播，Windows 仅降低已核验的 YouYu 虚拟网卡上系统自动发现路由的优先级。仍需在有授权的 Windows TUN 和拓竹真机上复核。
@@ -58,6 +58,8 @@
 - Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
+
+- [2.5.4](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.4) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52767704530)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52771084991)。
 
 - [2.5.3](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.3)（2026-12-30，`55ccf1b`）通过双端 12 项检查和[托管 Mac TUN](https://github.com/fishknowsss/YouYu/actions/runs/52743477843)。[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52743805119)后按 37 段取回封存包，整体摘要匹配。预部署新增七个补丁。本机两次探测因连接及传输超时未连续通过，未放宽检查。[托管双端](https://github.com/fishknowsss/YouYu/actions/runs/52747132259)和[发布工作流](https://github.com/fishknowsss/YouYu/actions/runs/52747884360)在相同部署上各自完成 20 个补丁的三源完整与续传连续两轮检查。
 - 公开七项文件与封存原件逐字节一致。[双端公开安装、跨版升级、回退、续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52748307248)通过。保留 2.5.2 补丁。[官方渠道与 Chrome 下载验收](https://github.com/fishknowsss/YouYu/actions/runs/52748366333)覆盖两端的首屏和下载区。

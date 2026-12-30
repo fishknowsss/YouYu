@@ -1,37 +1,37 @@
 {
-  "version": "2.5.2",
+  "version": "2.5.3",
   "target": "windows-x64",
-  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.2/YouYu-2.5.2-x64.exe",
-  "size": 29817344,
-  "sha256": "2154361ac04d782e2f5e409c15ea3e4cb17737d124d85a1b376d4cfe72c2b2a2",
-  "metadataSignature": "SweP+FGgBsfQc0TjnGrJdiBN1Xme7cDZA2MyHsZMUdzRxnQ5JrHllDfb516V3qhy2KxOzTtPGk4cJIlEMQVIBQ==",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.3/YouYu-2.5.3-x64.exe",
+  "size": 29821440,
+  "sha256": "14b20e647b3eac7ab1108effea9322636ced1a90cc9875cc195c373b587fe09e",
+  "metadataSignature": "13veoDvE4n+70nBUU9H1JyO+5VnyliZUnWUaqPq4e3Q8EVyGsJx1KWeYm8RJicpl+LQNW8EF8PCtIY6fqVw1CQ==",
   "deltas": [
     {
-      "from": "2.5.0",
-      "size": 1933766,
-      "sha256": "9f441b4132f5763e541fb1171aff5602c0b669d0cdbe34bac5cc0630eb05580b",
-      "contentSize": 71676928,
-      "contentSHA256": "9b1f76e266c4d43a2e9a4bac3f9d2ed9508b9c66719c521e7e293231d45aaee8",
+      "from": "2.5.2",
+      "size": 34426,
+      "sha256": "e6e7004c66ac4d00643e113e487fcfc3e2298d55f1176d833cbc5b0e8c215292",
+      "contentSize": 71695872,
+      "contentSHA256": "0632d882771f45b555653abc47dba7faec672266119340ab9906d9f0f149a1de",
       "algorithm": "add",
-      "signature": "q3I1VWK52WkLtNstplrBjg824oIBfOOOVCLZf9PODQjSqDAhhZlbop/IzmH5dvONyWZsZGxkTTC1EPMUEpv1AQ=="
+      "signature": "huFjQZfVXq6SomgZG7ZGbloItPQiaqC70Tuhltq6NyOPoUiwokY3VuV3IvIpgxumw95/fK+VdfOZ6g4eCLNpDg=="
+    },
+    {
+      "from": "2.5.0",
+      "size": 1950347,
+      "sha256": "4d15008e041e1cc1733390dd7c1f93263e8b6409c16651420681c2b3012e12e5",
+      "contentSize": 71695872,
+      "contentSHA256": "0632d882771f45b555653abc47dba7faec672266119340ab9906d9f0f149a1de",
+      "algorithm": "add",
+      "signature": "cIEHV2kIrtxJxfCf1E/talLBUFPp7PO2YlrVVuEetGE7IJgXbGh5WLiMTsE8lMobFUqQOYyxBPqGA2K6EFNdDQ=="
     },
     {
       "from": "2.4.13",
-      "size": 2004981,
-      "sha256": "cedc43834c096532f9b39cb3cdd0ddb7f3932ccda896bef5cce4913b6092b64c",
-      "contentSize": 71676928,
-      "contentSHA256": "9b1f76e266c4d43a2e9a4bac3f9d2ed9508b9c66719c521e7e293231d45aaee8",
+      "size": 2014935,
+      "sha256": "cba8ab7320f7e47317e4236c8a66d5e848dfc4fde62ecafb91db1717650a5cd5",
+      "contentSize": 71695872,
+      "contentSHA256": "0632d882771f45b555653abc47dba7faec672266119340ab9906d9f0f149a1de",
       "algorithm": "add",
-      "signature": "SAGxW2uK+ombgFAQBFShnGF/tfneNhR5Kg4ekM+tdUpBX29CCHJE2VA+Zx6ThZ/4PkdfflkxIN5CflWoHxiOCA=="
-    },
-    {
-      "from": "2.4.12",
-      "size": 2185712,
-      "sha256": "6bd2a210ec36f040682a205fac65fe516e07206e75711c6ac9d7851a9f19e738",
-      "contentSize": 71676928,
-      "contentSHA256": "9b1f76e266c4d43a2e9a4bac3f9d2ed9508b9c66719c521e7e293231d45aaee8",
-      "algorithm": "add",
-      "signature": "Y4mkWY29Vvnqr/BMj4Jfgl9Ggb+Xmp2jSOm7kDw2wAgVfOFut0d5obfgWJ+nj/6MwfE2OndI8Srp4FsNTKZvBg=="
+      "signature": "+loxYQtCuevvTL5dT1fRL3kS49TkVTicJByoXqs+jHjfPRyROxazMNlbZgNYA9vfGSmLYVNVvMlkDBO/jpUeCQ=="
     }
   ]
 }
