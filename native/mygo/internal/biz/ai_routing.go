@@ -117,14 +117,6 @@ func managedAI(groups map[string]mihomoProxyItem) (selector, backup string) {
 	return "", ""
 }
 
-func eligibleAIAlternative(name string) bool {
-	if IsBlockedSelectableNodeName(name) || builtInProxyNames[name] {
-		return false
-	}
-	code := MatchNodeRegion(name).Code
-	return code != "" && !aiRestrictedRegion(name, code)
-}
-
 func aiTarget(groups map[string]mihomoProxyItem, node string, st AppSettings) (name, target string) {
 	if st.RuleProfile == "subscription" {
 		return "", ""
@@ -158,7 +150,7 @@ func aiTarget(groups map[string]mihomoProxyItem, node string, st AppSettings) (n
 		}
 		// A provider may reject or empty the optional URL-test group.
 		for _, candidate := range options {
-			if _, group := groups[candidate]; !group && eligibleAIAlternative(candidate) {
+			if _, group := groups[candidate]; !group && !IsBlockedSelectableNodeName(candidate) && !builtInProxyNames[candidate] && MatchNodeRegion(candidate).Code != "" && !IsAIRestrictedNode(candidate) {
 				return selector, candidate
 			}
 		}
@@ -278,9 +270,5 @@ func (s *Service) needsServiceSync(selected map[string]string, node string) bool
 	}
 	wantBackup := st.AIExit != "follow" && IsAIRestrictedNode(node)
 	viaBackup := current == aiFallbackGroupName || current == aiFallbackAlias
-	// An empty provider group can leave aiTarget pointing straight at an eligible leaf.
-	if !viaBackup && selected[current] == "" && (selected[aiFallbackGroupName] == "COMPATIBLE" || selected[aiFallbackAlias] == "COMPATIBLE") {
-		viaBackup = eligibleAIAlternative(current)
-	}
 	return wantBackup != viaBackup && (selected[aiFallbackGroupName] != "" || selected[aiFallbackAlias] != "")
 }

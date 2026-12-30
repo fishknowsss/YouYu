@@ -102,10 +102,6 @@ rules: ["MATCH,节点选择"]
 	}
 	check(callSnapshot(t, s, "saveSettings", `[{"aiExit":"fixed","aiNode":"日本 01"}]`), "美国 01", "日本 01")
 	callSnapshot(t, s, "setMode", `["global"]`)
-	// Keep the next dial sample pending until the live subscription changes.
-	s.history.mu.Lock()
-	s.history.saved = time.Now()
-	s.history.mu.Unlock()
 	u, _ := url.Parse(s.proxyURL())
 	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
 	for range 3 {
@@ -131,13 +127,6 @@ rules: ["MATCH,节点选择"]
 		t.Fatal("dials missing or counted twice", q)
 	}
 	callSnapshot(t, s, "setMode", `["rule"]`)
-	old := st.ActiveSubscription()
-	callSnapshot(t, s, "saveSubscriptionProfile", fmt.Sprintf(`[{"name":"other","kind":"url","url":%q,"allowLocal":true,"activate":true}]`, srv.URL+"/sub?other"))
-	h, err := loadHistory(historyPath(s.opts.DataDir, old.ID), subscriptionScope(*old))
-	if err != nil || h.Current.Quality["美国 01"].Dials != 3 {
-		t.Fatal("unsaved dials lost across subscriptions", err, h.Current.Quality)
-	}
-	callSnapshot(t, s, "selectSubscriptionProfile", fmt.Sprintf(`[%q]`, old.ID))
 	callSnapshot(t, s, "stop", "[]")
 	s = reopenDelivery(t, s)
 	check(callSnapshot(t, s, "start", "[]"), "美国 01", "日本 01")

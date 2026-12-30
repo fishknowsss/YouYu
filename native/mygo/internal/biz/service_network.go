@@ -384,23 +384,6 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	s.checkNetworkHealthLocked(ctx, afterWake)
 }
 
-// A failed cache operation alone cannot establish that the controller is down.
-// Manual repair also needs a confirmed flush before reporting success.
-func (m *MihomoProcess) flushDNSAndCheck(ctx context.Context, retry bool) (flushed bool, healthErr error) {
-	if err := m.FlushDNSCache(ctx); err == nil || ctx.Err() != nil {
-		return err == nil, err
-	}
-	if retry {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-	}
-	if _, err := m.readStats(ctx, false); err != nil || !retry {
-		return false, err
-	}
-	return m.FlushDNSCache(ctx) == nil, nil
-}
-
 func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) error {
 	s.stateMu.Lock()
 	installing, recovering := s.installing, s.recoveryNeeded
@@ -422,7 +405,9 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		s.cancelAutomatic()
 		s.mihomo.resetNodes()
 		s.invalidateNetwork(true)
-		_, err = s.mihomo.flushDNSAndCheck(ctx, false)
+		if err = s.mihomo.FlushDNSCache(ctx); err != nil && ctx.Err() == nil {
+			_, err = s.mihomo.readStats(ctx, false)
+		}
 	}
 	if err == nil && tunActive {
 		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())

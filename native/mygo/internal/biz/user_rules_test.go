@@ -16,25 +16,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestImportedRulesAreNormalizedBeforePreferenceChanges(t *testing.T) {
-	raw := []UserRule{{Type: "domain-suffix", Value: "*.Example.com.", Action: "direct"}}
-	st := fromPersisted(persistedSettings{UserRules: raw}, currentSettingsVersion)
-	backup, err := (portableSettings{Rules: raw}).settings()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, original := range []AppSettings{st, backup} {
-		changed, err := applySettings(original, AppSettingsInput{ThemePreference: new("dark")})
-		if err != nil || len(changed.UserRules) != 1 || !slices.Equal(changed.UserRules, original.UserRules) ||
-			changed.UserRules[0].ID == "" || changed.UserRules[0].Value != "example.com" || changed.UserRules[0].Action != "DIRECT" {
-			t.Fatal("rules changed with theme or were not normalized on import", changed.UserRules, err)
-		}
-	}
-	if _, err := (portableSettings{Rules: append(raw, raw[0])}).settings(); err == nil {
-		t.Fatal("accepted duplicate backup rules")
-	}
-}
-
 func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 	// 1. Normalization and injection checks.
 	if val, err := normalizeUserRuleValue("DOMAIN-SUFFIX", "*.Example.COM."); err != nil || val != "example.com" {

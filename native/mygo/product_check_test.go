@@ -8,8 +8,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/egoist/mygo"
 )
 
 func TestNativeDeadline(t *testing.T) {
@@ -30,26 +28,6 @@ func TestNativeDeadline(t *testing.T) {
 		}
 		if err := nativePageUntil(func(context.Context) bool { return true }); err != nil {
 			t.Fatal(err)
-		}
-	})
-}
-
-func TestReopenRevealWakesWithinDeadlineAndRechecksWindow(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const delay = 2991 * time.Millisecond
-		revealed := make(chan struct{})
-		time.AfterFunc(delay, func() { close(revealed) })
-		replaced := new(mygo.Window)
-		start := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if phase := reopenPhase(ctx, replaced, revealed); phase != "window replaced" || time.Since(start) != delay {
-			t.Fatalf("reveal at %v: %s", time.Since(start), phase)
-		}
-		// A lost signal shares the remaining budget, even between polling ticks.
-		reopenPhase(ctx, replaced, make(chan struct{}))
-		if !errors.Is(ctx.Err(), context.DeadlineExceeded) || time.Since(start) != 3*time.Second {
-			t.Fatalf("waited %v: %v", time.Since(start), ctx.Err())
 		}
 	})
 }

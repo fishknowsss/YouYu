@@ -693,7 +693,7 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		SubscriptionPreferences: p.SubscriptionPreferences,
 		ActiveSubscriptionID:    strings.TrimSpace(p.ActiveSubscriptionID),
 		FavoriteNodes:           p.FavoriteNodes,
-		UserRules:               normalizeUserRules(p.UserRules),
+		UserRules:               p.UserRules,
 		ControllerSecret:        p.ControllerSecret,
 		Mode:                    p.Mode,
 		Strategy:                p.Strategy,
@@ -863,7 +863,6 @@ func defaultSettings() AppSettings {
 		Strategy:        "auto",
 		RuleProfile:     "ruleset",
 		FeatureSettings: defaultFeatureSettings(),
-		UserRules:       []UserRule{},
 	}, currentSettingsVersion)
 }
 
@@ -1110,7 +1109,7 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 		SubscriptionPreferences: v.SubscriptionPreferences,
 		ActiveSubscriptionID:    activeID,
 		FavoriteNodes:           normalizeFavoriteNodes(v.FavoriteNodes),
-		UserRules:               v.UserRules,
+		UserRules:               normalizeUserRules(v.UserRules),
 		ControllerSecret:        secret,
 		Mode:                    mode,
 		Strategy:                strategy,
