@@ -1,19 +1,28 @@
 {
-  "version": "2.4.13",
+  "version": "2.5.0",
   "target": "windows-x64",
-  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-x64.exe",
-  "size": 29801472,
-  "sha256": "443cf56fcbef046b65a12397331cc577d515d10ef6a7c37e0ec9879920b84d9f",
-  "metadataSignature": "n6aWOWkRvZjEMH5mkr58GfWt1KciPPZ1g7CbN/Wz8CVXQvW64+qr6P4Ov516YBbD38cJiIAFoG+W1OiKaIa8BQ==",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.0/YouYu-2.5.0-x64.exe",
+  "size": 29813248,
+  "sha256": "896e2d847e9e96ef7bd58026d4ffb82c043b243c7d0a5ab13f49fd4ff555b937",
+  "metadataSignature": "+q5ak81tFER/bDF6k3gesu/rfEYSjz209p7xiTOdEgdLjEoLXb4E0R9qbuOUwJKgs56O4CLjL5qSUtkwyT3zBg==",
   "deltas": [
     {
-      "from": "2.4.12",
-      "size": 771189,
-      "sha256": "3599abd57605cea7a6c1f8fb39abc5853b5e204450c1febb562765ab5c56e4fd",
-      "contentSize": 71632384,
-      "contentSHA256": "6626f419ccc4b1b4e21e48f83af5c38278bc02cd87d8f06942f27e61b5805646",
+      "from": "2.4.13",
+      "size": 687349,
+      "sha256": "2eaa23b3fc1e14da5c657970bf783bdbdb81b11f46c63930fcf9112daef9aea0",
+      "contentSize": 71665152,
+      "contentSHA256": "f79a74e0716b25e1d01c651b9fe63002ef0db572aa0393dcdd2f5d4af8e1c235",
       "algorithm": "add",
-      "signature": "yTvpr1tTg+Z1WbBRIMxd2epdD87ACC03QbjNmYa8Fujjf8Ia60ofvm8jUfeQrD3G6o/2sg0Zg7A55ncIHg37CA=="
+      "signature": "qkB6Qf2+NlL41Mmhp5jKXYRNnfy7uZ+sUR4l0ynOoOOVLIxPUxPEwVLqvTKjyLASsFo2K2tfXZjDUquEpcxcBg=="
+    },
+    {
+      "from": "2.4.12",
+      "size": 847030,
+      "sha256": "b414c904ef788e32bdd6bf6f969e023df889e5cff80a6d11c9aacfb4d4248601",
+      "contentSize": 71665152,
+      "contentSHA256": "f79a74e0716b25e1d01c651b9fe63002ef0db572aa0393dcdd2f5d4af8e1c235",
+      "algorithm": "add",
+      "signature": "PAr3WHA+nwZQvO2GQJ603a7ln1ffojSEIwYEkEeV0jXs+BcB09vBzIfbykjMdde58O8XGm/ls4qf1Xi3RvKTDw=="
     }
   ]
 }
