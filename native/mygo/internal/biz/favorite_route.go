@@ -173,7 +173,7 @@ func (m *MihomoProcess) restoreFavorite(ctx context.Context, st AppSettings, pre
 }
 
 func (s *Service) replaceFavoritePolicyLocked(ctx context.Context, prev, next AppSettings, commit func(string) error) error {
-	plan := buildSettingsPlan(prev, next, AppSettingsInput{}, "", true)
+	plan := buildSettingsPlan(prev, next, AppSettingsInput{}, "", true, s.mihomo.Ports().MixedPort)
 	return s.executeSettingsPlanLocked(ctx, &plan, nil, func() error {
 		leaf, err := s.mihomo.fullCurrentNode(ctx)
 		if err != nil {

@@ -308,7 +308,7 @@ export function createDevYouYuApi(
     featuresOverride: AppSnapshot['features'] = snapshot.features
   ) {
     const dnsMode = featuresOverride.dnsEnhanced ? '增强 DNS' : '真实 IP';
-    const mixedPort = running ? featuresOverride.customMixedPort || 17890 : undefined;
+    const mixedPort = running ? featuresOverride.customMixedPort || snapshot.network?.mixedPort || 7890 : undefined;
     const lanAddresses = running && featuresOverride.allowLan ? ['192.168.1.24'] : undefined;
     if (!running || nodeName === '直连') {
       return {

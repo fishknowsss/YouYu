@@ -673,6 +673,28 @@ textarea {
   background: var(--surface);
   -webkit-app-region: no-drag;
 }
+.port-change-notice {
+  position: fixed;
+  z-index: 20;
+  inset: auto 16px 16px;
+  margin: auto;
+  max-width: 460px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+}
+
+.port-change-notice button {
+  flex: none;
+}
+
 .renderer-snapshot-state p {
   min-height: 1.5em;
 }

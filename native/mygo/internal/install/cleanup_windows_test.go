@@ -219,6 +219,7 @@ func holdCleanupReader(t *testing.T, root, mode string) *os.File {
 }
 
 func testUninstallRollback(t *testing.T, root string) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	w := tempLocation(t)
 	w.dir = filepath.Join(root, "YouYu")
 	w.link = filepath.Join(root, "menu.lnk")

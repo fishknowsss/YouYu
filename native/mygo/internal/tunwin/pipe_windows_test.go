@@ -82,6 +82,8 @@ func runPipeHelperFixture(t *testing.T, id string) {
 				status = respErr
 			case 49998:
 				status = 0xff // unrecognized acknowledgement
+			case 49997:
+				status = respDiscoveryWarning
 			}
 			if err = pipeIO(ctx, pipe, send, []byte{status}); err != nil {
 				t.Fatal(err)
@@ -281,6 +283,13 @@ func TestTunnelFirstStartRecovery(t *testing.T) {
 	target.MixedPort = 40019
 	if err := c.start(ctx, target, launch); err != nil || c.process != process || !c.active || launches != 1 {
 		t.Fatal("retry lost authorization", err, launches)
+	}
+	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
+		t.Fatal(err)
+	}
+	target.MixedPort = 49997
+	if err := c.start(ctx, target, launch); !errors.Is(err, biz.ErrTunnelDiscovery) || c.Call(ctx, "status", target) != nil || c.process != process {
+		t.Fatal("discovery warning must preserve the active tunnel", err)
 	}
 	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
 		t.Fatal(err)

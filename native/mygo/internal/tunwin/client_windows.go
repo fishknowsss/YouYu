@@ -101,7 +101,7 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 	handshake, done := context.WithTimeout(ctx, handshakeTimeout)
 	ack, ioErr := exchangeCommand(handshake, c.pipe, frame[:])
 	done()
-	if ioErr != nil || !alive(c.process) || (ack != respOK && ack != respErr) {
+	if ioErr != nil || !alive(c.process) || (ack != respOK && ack != respErr && ack != respDiscoveryWarning) {
 		return errors.Join(errNotReady, ctx.Err(), c.closeLocked())
 	}
 	if ack == respErr {
@@ -110,6 +110,9 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 	c.active, c.target = true, target
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, c.stop(context.Background()))
+	}
+	if ack == respDiscoveryWarning {
+		return biz.ErrTunnelDiscovery
 	}
 	return nil
 }

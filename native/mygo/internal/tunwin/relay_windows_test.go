@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,19 @@ func TestRestrictedRelayConfiguration(t *testing.T) {
 	}
 	if parsed["allow-lan"] != false || !strings.Contains(config, "udp://127.0.0.1:20002") || !strings.Contains(config, "server: 127.0.0.1, port: 20001") {
 		t.Fatal("relay escaped loopback")
+	}
+	tun := parsed["tun"].(map[string]any)
+	if tun["strict-route"] != true || tun["auto-route"] != true || len(tun["dns-hijack"].([]any)) != 2 {
+		t.Fatal("lost DNS or route protection")
+	}
+	for addr, want := range map[string]bool{"239.255.255.250": true, "224.0.0.251": true, "255.255.255.255": true, "ff02::fb": true, "203.0.113.1": false, "2001:db8::1": false, "198.18.0.1": false} {
+		var excluded bool
+		for _, prefix := range tun["route-exclude-address"].([]any) {
+			excluded = excluded || netip.MustParsePrefix(prefix.(string)).Contains(netip.MustParseAddr(addr))
+		}
+		if excluded != want {
+			t.Fatal("incorrect discovery route for", addr)
+		}
 	}
 }
 

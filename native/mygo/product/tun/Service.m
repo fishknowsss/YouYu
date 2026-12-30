@@ -385,6 +385,7 @@ static NSString *configForPorts(int mixedPort, int dnsPort, NSString *device) {
            "external-controller-unix: control.sock\ntun:\n  device: %@\n  "
            "enable: true\n  stack: system\n  auto-route: true\n  "
            "auto-detect-interface: true\n  strict-route: true\n  "
+           "route-exclude-address: [\"224.0.0.0/4\", \"255.255.255.255/32\", \"ff00::/8\"]\n  "
            "dns-hijack: [\"any:53\", \"tcp://any:53\"]\n"
            "dns:\n  enable: true\n  enhanced-mode: redir-host\n  "
            "nameserver: [\"udp://127.0.0.1:%d\"]\n"

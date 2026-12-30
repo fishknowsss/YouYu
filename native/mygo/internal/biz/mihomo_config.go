@@ -259,7 +259,7 @@ func buildRuntimeOptions(in MihomoConfigInput) mihomoRuntimeOptions {
 	}
 	mixedPort := in.Ports.MixedPort
 	if mixedPort <= 0 {
-		mixedPort = 7890
+		mixedPort = firstMixedPort
 	}
 	ctrlPort := in.Ports.ControllerPort
 	if ctrlPort <= 0 {
@@ -813,14 +813,15 @@ func buildProviderProxyGroups() []any {
 			"proxies": []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"], StrategyTargets["direct"]},
 		},
 		map[string]any{
-			"name":            StrategyTargets["auto"],
-			"type":            "url-test",
-			"use":             []string{"airport"},
-			"url":             secureHealthCheckURL,
-			"expected-status": healthCheckExpectedStatus,
-			"interval":        nodeHealthCheckIntervalSec,
-			"tolerance":       autoSelectToleranceMs,
-			"lazy":            true,
+			"name":              StrategyTargets["auto"],
+			"type":              "url-test",
+			"youyu-keep-active": true,
+			"use":               []string{"airport"},
+			"url":               secureHealthCheckURL,
+			"expected-status":   healthCheckExpectedStatus,
+			"interval":          nodeHealthCheckIntervalSec,
+			"tolerance":         autoSelectToleranceMs,
+			"lazy":              true,
 		},
 		map[string]any{
 			"name":            StrategyTargets["fallback"],
@@ -852,7 +853,8 @@ func buildInlineProxyGroups(ordered []string) []any {
 		map[string]any{"name": SelectorName, "type": "select", "proxies": selProxies},
 		map[string]any{
 			"name": StrategyTargets["auto"], "type": "url-test", "proxies": ordered,
-			"url": secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
+			"youyu-keep-active": true,
+			"url":               secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
 			"interval": nodeHealthCheckIntervalSec, "tolerance": autoSelectToleranceMs, "lazy": true,
 		},
 		map[string]any{

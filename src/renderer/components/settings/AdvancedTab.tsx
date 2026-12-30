@@ -40,7 +40,7 @@ export function AdvancedTab({ snapshot, busy, onSave }: AdvancedTabProps) {
   const [portError, setPortError] = useState('');
   const portMode: PortMode =
     pendingPort === 0 || (!savedPort && draft === undefined && !pendingPort) ? 'auto' : 'custom';
-  const portDraft = draft ?? String(pendingPort || savedPort || 17890);
+  const portDraft = draft ?? String(pendingPort || savedPort || mixedPort || 7890);
   const portDirty = savedPort === 0 || portDraft.trim() !== String(savedPort);
 
   useEffect(() => {
@@ -163,6 +163,17 @@ export function AdvancedTab({ snapshot, busy, onSave }: AdvancedTabProps) {
                       ? `当前端口 ${mixedPort}`
                       : '自动分配可用端口'}
                 </span>
+                {portMode === 'auto' && running && mixedPort ? (
+                  <button
+                    type="button"
+                    className="settings-inline-copy"
+                    disabled={busy}
+                    title="固定当前端口，不中断连接"
+                    onClick={() => onSave({ customMixedPort: mixedPort })}
+                  >
+                    固定
+                  </button>
+                ) : null}
               </span>
             )}
           </div>
@@ -189,7 +200,7 @@ export function AdvancedTab({ snapshot, busy, onSave }: AdvancedTabProps) {
                   value={portDraft}
                   disabled={busy}
                   maxLength={5}
-                  placeholder="17890"
+                  placeholder="7890"
                   onChange={(event) => {
                     setPortError('');
                     setDraft(event.target.value);

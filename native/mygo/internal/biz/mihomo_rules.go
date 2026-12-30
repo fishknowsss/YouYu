@@ -147,7 +147,7 @@ var lanPrivateCIDRs = []string{
 }
 
 var lanPrivateCIDR6s = []string{
-	"::1/128", "fc00::/7", "fe80::/10",
+	"::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
 }
 
 var chinaDirectCIDRs = lanPrivateCIDRs

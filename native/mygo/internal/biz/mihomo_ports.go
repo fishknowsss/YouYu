@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	firstMixedPort   = 7890
 	preferredPortMin = 10240
 	preferredPortMax = 32000
 )
@@ -84,6 +85,12 @@ func probePortPair(ip net.IP, tcpNet, udpNet string, port int, allowUnsupported 
 	return nil
 }
 
+type occupiedPort int
+
+func (p occupiedPort) Error() string {
+	return fmt.Sprintf("端口 %d 已被占用，请更换其他端口", int(p))
+}
+
 func checkMixedPortAvailable(port int, allowLan bool) error {
 	if port == 0 {
 		return nil
@@ -91,7 +98,7 @@ func checkMixedPortAvailable(port int, allowLan bool) error {
 	if !validCustomPort(port) {
 		return errors.New("自定义端口须为 0（自动）或 1024-65535")
 	}
-	occupiedErr := fmt.Errorf("端口 %d 已被占用，请更换其他端口", port)
+	occupiedErr := occupiedPort(port)
 	if err := probePortPair(net.IPv4(127, 0, 0, 1), "tcp4", "udp4", port, false); err != nil {
 		return occupiedErr
 	}
@@ -215,6 +222,15 @@ func (lease *startPortLease) allocate(custom int, lan bool) (RuntimePorts, error
 	return ports, err
 }
 
+func (lease *startPortLease) automatic(preferred int, lan bool) (RuntimePorts, error) {
+	ports, err := lease.allocate(preferred, lan)
+	// A controller or DNS allocation failure is not a reason to move the client port.
+	if errors.Is(err, occupiedPort(preferred)) {
+		return lease.allocate(0, lan)
+	}
+	return ports, err
+}
+
 func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, error) {
 	var lease startPortLease
 	defer lease.release()
@@ -226,7 +242,7 @@ func allocateAvailablePorts(customMixedPort int, allowLan bool, used ...int) (Ru
 		return allocateRuntimePorts(runtime.GOOS == "windows", listenRuntimePort, listenRuntimePort, used...)
 	}
 	if slices.Contains(used, customMixedPort) {
-		return RuntimePorts{}, fmt.Errorf("端口 %d 已被占用，请更换其他端口", customMixedPort)
+		return RuntimePorts{}, occupiedPort(customMixedPort)
 	}
 	if err := checkMixedPortAvailable(customMixedPort, allowLan); err != nil {
 		return RuntimePorts{}, err
@@ -237,12 +253,12 @@ func allocateAvailablePorts(customMixedPort int, allowLan bool, used ...int) (Ru
 	}
 	tcpL, _, err := listenRuntimePortOn(ip, "tcp4", customMixedPort)
 	if err != nil {
-		return RuntimePorts{}, fmt.Errorf("端口 %d 已被占用，请更换其他端口", customMixedPort)
+		return RuntimePorts{}, occupiedPort(customMixedPort)
 	}
 	defer tcpL.Close()
 	udpL, _, err := listenRuntimePortOn(ip, "udp4", customMixedPort)
 	if err != nil {
-		return RuntimePorts{}, fmt.Errorf("端口 %d 已被占用，请更换其他端口", customMixedPort)
+		return RuntimePorts{}, occupiedPort(customMixedPort)
 	}
 	defer udpL.Close()
 

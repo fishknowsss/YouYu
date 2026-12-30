@@ -11,8 +11,9 @@ const (
 	opStart byte = 1
 	opStop  byte = 2
 
-	respErr byte = 0
-	respOK  byte = 1
+	respErr              byte = 0
+	respOK               byte = 1
+	respDiscoveryWarning byte = 2
 
 	targetFrameSize = 12
 	startFrameSize  = 1 + targetFrameSize

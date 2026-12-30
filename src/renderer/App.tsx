@@ -1,5 +1,6 @@
 import { scrollViewport } from './desktop/scrollbar';
-import { useEffect, useRef, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
+import type { PortChange } from '../shared/ipc';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { BandwidthResults } from './desktop/NodeBandwidth';
 import { DesktopTitlebar } from './desktop/shell';
@@ -53,6 +54,7 @@ export function App({
     );
   }
 
+  const { portChange, mixedPort } = controller.snapshot.network ?? {};
   return (
     <>
       <Titlebar
@@ -149,8 +151,47 @@ export function App({
           />
         )}
       </AppShell>
+      {controller.snapshot.status === 'running' && portChange && mixedPort ? (
+        <PortChangeNotice
+          key={portChange.id}
+          change={portChange}
+          current={mixedPort}
+          hidden={controller.blockingOverlay}
+        />
+      ) : null}
       {controller.blockingOverlay && <RepairDialog controller={controller} />}
     </>
+  );
+}
+
+const acknowledgedPortChange = 'youyu:acknowledged-port-change';
+
+function PortChangeNotice({ change, current, hidden }: { change: PortChange; current: number; hidden: boolean }) {
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(acknowledgedPortChange) === String(change.id);
+    } catch {
+      return false;
+    }
+  });
+  if (dismissed || hidden) return null;
+  function dismiss() {
+    setDismissed(true);
+    try {
+      localStorage.setItem(acknowledgedPortChange, String(change.id));
+    } catch {
+      // The current window can still dismiss the notice with storage disabled.
+    }
+  }
+  return (
+    <div className="port-change-notice" role="status">
+      <span>
+        端口 {change.previous} 被占用，已改用 {current}。请同步更新手动设置代理的应用。
+      </span>
+      <button className="secondary-button" type="button" onClick={dismiss}>
+        知道了
+      </button>
+    </div>
   );
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,60 @@ func (s *Service) endDiagnosticSession() {
 	r.until.Store(0)
 }
 
+func openAIHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	return host == "openai.com" || strings.HasSuffix(host, ".openai.com") ||
+		host == "chatgpt.com" || strings.HasSuffix(host, ".chatgpt.com")
+}
+
+func streamSummary(rows []ActiveConnection) string {
+	var duplex, waiting, other int
+	for _, row := range rows {
+		proc := strings.ToLower(filepath.Base(row.Process))
+		if !strings.EqualFold(row.Network, "tcp") || (!openAIHost(row.Host) && proc != "codex" && proc != "codex.exe") {
+			continue
+		}
+		switch {
+		case row.Upload > 0 && row.Download > 0:
+			duplex++
+		case row.Upload > 0:
+			waiting++
+		default:
+			other++
+		}
+	}
+	if duplex+waiting+other == 0 {
+		return "当前未观察到 Codex 或 OpenAI 的 TCP 连接。若正重连，请核对应用设置的代理端口。\r\n"
+	}
+	return fmt.Sprintf("Codex 或 OpenAI 活动 TCP 连接  双向有数据 %d  仅发出 %d  其他 %d（无法据此确认握手或请求成功）\r\n", duplex, waiting, other)
+}
+
+type upstreamErrors struct{ tls, timeout, reset int }
+
+func (e *upstreamErrors) observe(line string) {
+	_, tail, ok := strings.Cut(line, "--> ")
+	if !ok {
+		return
+	}
+	addr, detail, ok := strings.Cut(tail, " error: ")
+	if !ok {
+		return
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || !openAIHost(host) {
+		return
+	}
+	detail = strings.ToLower(detail)
+	switch {
+	case strings.Contains(detail, "tls:"), strings.Contains(detail, "tls handshake"), strings.Contains(detail, "x509:"):
+		e.tls++
+	case strings.Contains(detail, "timeout"), strings.Contains(detail, "deadline exceeded"):
+		e.timeout++
+	case strings.Contains(detail, "connection reset"), strings.Contains(detail, "forcibly closed"):
+		e.reset++
+	}
+}
+
 func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, includeConnections bool) string {
 	var buf strings.Builder
 	var meta struct {
@@ -153,13 +208,17 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 			}
 		}
 	}
-	if includeConnections && s.isRunning() {
+	if (deep || includeConnections) && s.isRunning() {
+		fmt.Fprintf(&buf, "当前本地代理端口 %d\r\n", s.MixedPort())
 		read, cancel := context.WithTimeout(ctx, 2*time.Second)
 		snapshot, err := s.mihomo.ReadConnections(read)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(&buf, "活动连接读取失败 %s\r\n", toSafeDiagnosticLine(err.Error()))
 		} else {
+			buf.WriteString(streamSummary(snapshot.Connections))
+		}
+		if err == nil && includeConnections {
 			rows := snapshot.Connections[:min(len(snapshot.Connections), kernelLogBufferCapacity)]
 			fmt.Fprintf(&buf, "活动连接（共 %d 条，列出 %d 条）\r\n", len(snapshot.Connections), len(rows))
 			for _, row := range rows {
@@ -169,13 +228,18 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 		}
 	}
 	if includeConnections || deep {
+		var failures upstreamErrors
 		buf.WriteString("近期内核日志\r\n")
 		for _, line := range s.kernelLogs.Snapshot(0).Entries {
 			message := line.Message
+			failures.observe(message)
 			if !includeConnections {
 				message = toSafeExportDiagnosticLine(message)
 			}
 			fmt.Fprintf(&buf, "%s %s %s\r\n", line.At, line.Level, message)
+		}
+		if failures.tls+failures.timeout+failures.reset > 0 {
+			fmt.Fprintf(&buf, "近期访问 OpenAI 时内核报告的错误  TLS %d  超时 %d  连接重置 %d\r\n", failures.tls, failures.timeout, failures.reset)
 		}
 	}
 	if j := s.logs.journal; j != nil {
