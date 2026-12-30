@@ -52,6 +52,13 @@ describe('extractNodeRegion word-boundary matching', () => {
       ['深港 IPLC 01', 'hk', 'HK'],
       ['中国香港 01', 'hk', 'HK'],
       ['香港中转日本 01', 'jp', 'JP'],
+      ['香港中转日本 01 IPLC', 'jp', 'JP'],
+      ['香港中转日本 01 [IEPL]', 'jp', 'JP'],
+      ['香港中转日本 01 倍率1', 'jp', 'JP'],
+      ['香港中转日本 01 [IPLC] 倍率1.5', 'jp', 'JP'],
+      ['香港中转日本 01 [IEPL]中转新加坡', 'hk', 'HK'],
+      ['香港中转日本 01 [美国]', 'hk', 'HK'],
+      ['日本中转俄罗斯IEPL', 'other', 'RU'],
       ['日本中转香港 01', 'hk', 'HK'],
       ['東京 中轉 新加坡 02', 'sg', 'SG'],
       ['香港　中转　UK 01', 'eu', 'GB'],
@@ -106,7 +113,10 @@ describe('extractNodeRegion word-boundary matching', () => {
   });
 
   it('uses the relay destination on the map until a measured exit region is available', () => {
-    const name = '东京中转新加坡 01';
+    const name = '东京中转新加坡 01 [IEPL] 倍率1';
+    expect(resolveMapExit('', '', '香港中转日本 01 IPLC')?.iso).toBe('JPN');
+    expect(resolveMapExit('', '', '🇹🇼 ' + name)?.iso).toBe('TWN');
+    expect(resolveMapExit('', 'HKG', name)?.iso).toBe('HKG');
     expect(resolveMapExit('', '', name)?.iso).toBe('SGP');
     for (const [name, city] of [
       ['大阪中转东京', '东京'],

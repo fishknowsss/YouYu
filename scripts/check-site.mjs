@@ -11,11 +11,11 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || expression);
     return result.value;
   };
-  const wait = (expression) =>
+  const wait = (expression, details = "''") =>
     evaluate(`(async () => {
     const end = performance.now() + 5000;
     while (!(${expression})) {
-      if (performance.now() > end) throw new Error(${JSON.stringify(expression)});
+      if (performance.now() > end) throw new Error(${JSON.stringify(expression)} + (${details}));
       await new Promise(requestAnimationFrame);
     }
   })()`);
@@ -146,7 +146,20 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
   await visit('/index.html');
   await evaluate('document.querySelector("#features").scrollIntoView({behavior:"instant"})');
   await wait(
-    'document.querySelector(".tour-stage.is-interactive iframe")?.contentDocument?.querySelector(".advanced-shell")'
+    'document.querySelector(".tour-stage.is-interactive iframe")?.contentDocument?.querySelector(".advanced-shell")',
+    `(() => {
+      const stage = document.querySelector('#demo-stage');
+      const frame = stage?.querySelector('iframe');
+      const doc = frame?.contentDocument;
+      return ' ' + JSON.stringify({
+        top: stage && Math.round(stage.getBoundingClientRect().top),
+        frame: !!frame,
+        document: doc?.readyState,
+        root: !!doc?.getElementById('root'),
+        advanced: !!doc?.querySelector('.advanced-shell'),
+        interactive: stage?.classList.contains('is-interactive')
+      });
+    })()`
   );
   await wait(
     'Math.round(document.querySelector("#features").getBoundingClientRect().top) === parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)'

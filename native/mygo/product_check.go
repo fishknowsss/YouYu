@@ -276,11 +276,19 @@ func (doc reopenTiming) paintedInTime() bool {
 	return doc.Painted > 0 && doc.Painted <= doc.Now && doc.Painted < 3000
 }
 
-func (doc reopenTiming) canConfirm() bool {
-	// WebKit signals readiness after two animation frames. The first
-	// permits a bounded wait but cannot satisfy the final check.
-	return doc.Now < 3000 && (doc.paintedInTime() ||
-		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
+func (doc reopenTiming) canConfirm(phase string, awaitingReveal bool) bool {
+	if doc.Now >= 3000 {
+		return false
+	}
+	switch phase {
+	case "waiting for first paint":
+		// A first animation frame permits a bounded wait but cannot pass the final check.
+		return doc.paintedInTime() || doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now
+	case "deadline exceeded":
+		// AppKit restored opacity at the deadline, before the first document check.
+		return awaitingReveal && doc.paintedInTime()
+	}
+	return false
 }
 
 func reopenCheckWindow() (*mygo.Window, <-chan struct{}, error) {
@@ -333,13 +341,46 @@ func reopenPhase(ctx context.Context, w *mygo.Window, revealed <-chan struct{}) 
 
 func reopenDiagnostic(w *mygo.Window, started time.Time) string {
 	if w == nil || desktop.mainWindow() != w {
-		return ""
+		return "window unavailable"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	state, _ := w.Page().EvalContext(ctx, fmt.Sprintf("window.__youyuStartup?.(%d)", started.UnixMilli()))
+	return documentTiming(w.Page().EvalContext(ctx, fmt.Sprintf("window.__youyuStartup?.(%d)", started.UnixMilli())))
+}
+
+func documentTiming(state any, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "evaluation timed out"
+	}
+	if err != nil {
+		return "evaluation failed"
+	}
 	timing, _ := state.(string)
+	if timing == "" {
+		return "startup probe missing"
+	}
 	return timing
+}
+
+// WebView2 can report navigation even if the script evaluator never answers.
+func observeReload(page *mygo.Page, started time.Time) func() {
+	if runtime.GOOS != "windows" {
+		return func() {}
+	}
+	committed := page.OnDidNavigate(func(url string) {
+		fmt.Printf("WebView2 reload committed after %v, local file=%t\n", time.Since(started), strings.HasPrefix(url, "file:///"))
+	})
+	ready := page.OnDOMReady(func() {
+		fmt.Printf("WebView2 reload DOM ready after %v\n", time.Since(started))
+	})
+	failed := page.OnDidFailLoad(func(err *mygo.LoadError) {
+		fmt.Printf("WebView2 reload failed after %v, code=%d\n", time.Since(started), err.Code)
+	})
+	return func() {
+		committed()
+		ready()
+		failed()
+	}
 }
 
 func verifyHibernateCycles() error {
@@ -495,8 +536,8 @@ func verifyHibernateCycles() error {
 		if err := nativeBy(started.Add(3*time.Second), ready); err != nil {
 			timing := reopenDiagnostic(reopened, started)
 			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
-				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
-				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
+				readReopenTiming(timing).canConfirm(phase, revealed != nil && painted == 0) {
+				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch (%s), document (ms) %s\n", i+1, phase, timing)
 				confirming = true
 				err = nativeBy(started.Add(5*time.Second), ready)
 			}
@@ -728,6 +769,7 @@ func checkProductWindow() error {
 		// can hold WebView2's evaluation callback until the deadline.
 		started := time.Now()
 		deadline := started.Add(3 * time.Second)
+		stopObserving := observeReload(w.Page(), started)
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		_, err := desktop.perform(ctx, func() (DesktopReply, error) {
 			desktop.recoverWindow(w, false)
@@ -735,19 +777,23 @@ func checkProductWindow() error {
 		})
 		cancel()
 		if err != nil {
+			stopObserving()
 			return fmt.Errorf("professional reload dispatch: %w", err)
 		}
+		phase := "waiting for first paint"
 		err = nativeBy(deadline, func(ctx context.Context) bool {
 			if !mainPainted(ctx, w) {
 				return false
 			}
+			phase = "checking new document"
 			ok, e := nativeEvalContext(ctx, w, `return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`)
 			return e == nil && ok == true
 		})
+		stopObserving()
 		if err != nil || w.ContentBounds() != before {
-			return fmt.Errorf("professional reload failed: %v, %+v -> %+v, document (ms) %s", err, before, w.ContentBounds(), reopenDiagnostic(w, started))
+			return fmt.Errorf("professional reload failed: %v, %s, %+v -> %+v, document (ms) %s", err, phase, before, w.ContentBounds(), reopenDiagnostic(w, started))
 		}
-		fmt.Printf("Professional reload retained %+v\n", before)
+		fmt.Printf("Professional reload retained %+v after %v\n", before, time.Since(started))
 	}
 	if verifyDelivery() {
 		if err := until(`const totalRow=document.querySelector('.traffic-viz-row[data-traffic-scope="累计"]');const down=totalRow?.querySelector('.traffic-viz-value.is-down')?.textContent?.trim();const up=totalRow?.querySelector('.traffic-viz-value.is-up')?.textContent?.trim();return down==='↓ 49B'&&up==='↑ 37B';`); err != nil {

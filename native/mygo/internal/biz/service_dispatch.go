@@ -149,7 +149,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	var network NetworkOverview
 	if running {
 		s.stateMu.Lock()
-		direct := settings.Mode == "direct" || activeStrategy == "direct" || strings.EqualFold(currentNode, "DIRECT")
+		direct := settings.Mode == "direct" || activeStrategy == "direct" || currentNode == "DIRECT"
 		order := read.order
 		if !s.mihomo.catalogCurrent(read) || order < s.routeOrder && currentNode != s.lastNode && !nodeListUnavailable {
 			s.stateMu.Unlock()

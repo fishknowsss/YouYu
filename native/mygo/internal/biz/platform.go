@@ -37,7 +37,7 @@ type PlatformAdapter interface {
 	ResolvePhysicalUplink(ctx context.Context) (string, error)
 	EnableSystemProxy(ctx context.Context, recordPath string, mixedPort int) error
 	RestoreSystemProxy(ctx context.Context, recordPath string) error
-	WatchNetwork(ctx context.Context, emit func(string)) error
+	WatchNetwork(ctx context.Context, journal string, emit func(string)) error
 	MihomoEnv() []string
 	StartChildProcess(cmd *exec.Cmd) (release func(), err error)
 	TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{})

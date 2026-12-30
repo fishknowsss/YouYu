@@ -13,6 +13,7 @@ import {
   WorldRouteMap
 } from '../../src/renderer/components/WorldRouteMap';
 import { formatBytes, formatTransferRate } from '../../src/renderer/desktop/updatePresentation';
+import { CONNECTIONS_POLL_TIMEOUT_MS } from '../../src/renderer/hooks/useConnections';
 import { EasyHome } from '../../src/renderer/pages/EasyHome';
 import { validSubscriptionURL } from '../../src/shared/subscription';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
@@ -22,7 +23,7 @@ import {
   formatSubscriptionInfo,
   inferSubscriptionCycleDays
 } from '../../src/renderer/utils/subscriptionInfo';
-import type { ActiveConnection, AppSnapshot, RateSample } from '../../src/shared/ipc';
+import type { ActiveConnection, AppSnapshot, ConnectionsSnapshot, RateSample } from '../../src/shared/ipc';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -992,7 +993,7 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
       process: 'git',
       rule: 'RULE-SET',
       rulePayload: 'proxy',
-      chains: ['自动节点', '日本 01'],
+      chains: ['Telegram', '日本线路'],
       upload: 24 * 1024,
       download: 420 * 1024,
       start: new Date().toISOString()
@@ -1016,12 +1017,44 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
       network: 'tcp',
       rule: 'RULE-SET',
       rulePayload: 'proxy',
-      chains: ['自动选择', '新加坡 01'],
+      chains: ['新加坡 01', '自动选择'],
       upload: 8 * 1024,
       download: 96 * 1024,
       start: new Date().toISOString()
     }
   ];
+
+  it('recovers a stalled preview without applying a late result or fetching the full list', async () => {
+    vi.useFakeTimers();
+    const sample = { uploadTotal: 0, downloadTotal: 0, connections: sampleConnections, totalCount: 42 };
+    let finish!: (snapshot: ConnectionsSnapshot) => void;
+    const stalled = new Promise<ConnectionsSnapshot>((resolve) => {
+      finish = resolve;
+    });
+    const getConnections = vi
+      .fn<(view?: 'preview') => Promise<ConnectionsSnapshot>>()
+      .mockReturnValueOnce(stalled)
+      .mockResolvedValue(sample);
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+    const snapshot = await createBaseSnapshot();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<ProHome {...createProHomeProps(snapshot)} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('.pro-utility-trigger.is-connections')!.click());
+    const panel = container.querySelector('.pro-connections-popover')!;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONNECTIONS_POLL_TIMEOUT_MS);
+    });
+    expect(panel.textContent).toContain('超时');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(getConnections.mock.calls).toEqual([['preview'], ['preview']]);
+    expect(panel.textContent).toContain('42 条');
+    await act(async () => finish({ ...sample, connections: [], totalCount: 0 }));
+    expect(panel.textContent).toContain('api.github.com:443');
+  });
 
   it('opens Active Connections popover in place with live polling, switches cleanly to Diagnostics, and dismisses via Escape/outside/close', async () => {
     vi.useFakeTimers();
@@ -1072,7 +1105,9 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
     expect(getConnections).toHaveBeenCalledTimes(1);
     expect(getConnections).toHaveBeenCalledWith('preview');
     expect(connPopover.textContent).toContain('api.github.com:443');
-    expect(connPopover.textContent).toContain('日本 01');
+    const exit = connPopover.querySelector('.pro-connection-exit');
+    expect(exit?.textContent).toBe('Telegram');
+    expect(exit?.getAttribute('title')).toBe('日本线路 → Telegram');
     expect(connPopover.textContent).toContain('bilibili.com:443');
     expect(connPopover.textContent).toContain('新加坡 01');
 

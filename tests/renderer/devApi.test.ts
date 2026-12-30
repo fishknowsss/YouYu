@@ -158,7 +158,7 @@ describe('createDevYouYuApi', () => {
     for (const result of connectivity) {
       expect(result.ip).toMatch(/^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/);
       expect(result.region).toBe('演示区域');
-      expect(result.chains).toEqual(['DEMO', '日本 01']);
+      expect(result.chains).toEqual([snapshot.currentNode, 'DEMO']);
     }
 
     const installing = await createDevYouYuApi({ preset: 'readme', updateStatus: 'installing' }).getSnapshot();
@@ -183,6 +183,7 @@ describe('createDevYouYuApi', () => {
     const switched = await api.selectNode('新加坡 01');
     expect(switched.network).toMatchObject({ region: '新加坡', colo: 'SIN' });
     expect(switched.network?.publicIP).not.toBe(initial.network?.publicIP);
+    expect((await api.testConnectivity('steam')).chains).toEqual([switched.currentNode, 'DEMO']);
 
     const stopped = await api.stop();
     expect(stopped.network?.publicIP).toBeUndefined();

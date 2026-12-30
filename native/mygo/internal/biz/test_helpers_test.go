@@ -48,7 +48,7 @@ func (p *privateNetwork) RebindSystemProxy(_ context.Context, _ string, port int
 }
 
 func (*privateNetwork) RestoreSystemProxy(context.Context, string) error { return nil }
-func (*privateNetwork) WatchNetwork(ctx context.Context, _ func(string)) error {
+func (*privateNetwork) WatchNetwork(ctx context.Context, _ string, _ func(string)) error {
 	<-ctx.Done()
 	return nil
 }

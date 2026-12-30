@@ -1,16 +1,18 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ActiveConnection, ConnectionsSnapshot, YouYuApi } from '../../shared/ipc';
-import { getActionErrorMessage } from '../appActions';
+import { ActionTimeoutError, getActionErrorMessage, withTimeout } from '../appActions';
 
 const intervalMs = 1200;
 const maxGapMs = intervalMs * 3;
 export const CONNECTIONS_POLL_TIMEOUT_MS = maxGapMs;
 
 type Rates = { upload: number; download: number };
-const requests = new WeakMap<YouYuApi, Promise<void>>();
+const listRequests = new WeakMap<YouYuApi, Promise<void>>();
+const previewRequests = new WeakMap<YouYuApi, Promise<void>>();
 export type ConnectionsFrame = {
   at: number;
   rows: ActiveConnection[];
+  totalCount?: number;
   previous?: Map<string, ActiveConnection>;
   cursor?: ConnectionsSnapshot['cursor'];
   seconds: number;
@@ -74,7 +76,7 @@ type Session = {
   hasSnapshot: boolean;
 };
 
-export function useConnections(scope?: string) {
+export function useConnections(scope?: string, view: 'list' | 'preview' = 'list') {
   const [frame, setFrame] = useState(empty);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -92,7 +94,8 @@ export function useConnections(scope?: string) {
     let hidden = document.hidden;
     let waiting = false;
     let timer: number | undefined;
-    let timeoutTimer: number | undefined;
+    const preview = view === 'preview';
+    const requests = preview ? previewRequests : listRequests;
 
     function handleTransientFailure(message: string, isTimeout: boolean) {
       session.previous = undefined;
@@ -111,19 +114,13 @@ export function useConnections(scope?: string) {
       const epoch = session.epoch;
       const valid = () => current.current === session && session.epoch === epoch && !hidden;
       const start = Date.now();
-      let timedOut = false;
       try {
-        const result = await Promise.race([
-          session.previous?.cursor ? api.getConnections(session.previous.cursor) : api.getConnections(),
-          new Promise<never>((_resolve, reject) => {
-            timeoutTimer = window.setTimeout(() => {
-              timedOut = true;
-              reject(new Error('connections poll timed out'));
-            }, CONNECTIONS_POLL_TIMEOUT_MS);
-          })
-        ]);
-        window.clearTimeout(timeoutTimer);
-        timeoutTimer = undefined;
+        const query = preview ? 'preview' : session.previous?.cursor;
+        const result = await withTimeout(
+          query ? api.getConnections(query) : api.getConnections(),
+          CONNECTIONS_POLL_TIMEOUT_MS,
+          '连接列表刷新'
+        );
         if (!valid()) return;
         const end = Date.now();
         if (end < start || end - start > maxGapMs) {
@@ -131,23 +128,22 @@ export function useConnections(scope?: string) {
           return;
         }
         // Estimate the counter sample time separately from the response delivery.
-        const sample = measure(result, (start + end) / 2, session.previous);
+        const sample = preview
+          ? { ...empty, at: end, rows: result.connections, totalCount: result.totalCount ?? result.connections.length }
+          : measure(result, (start + end) / 2, session.previous);
         session.previous = sample;
         session.hasSnapshot = sample.rows.length > 0;
         setFrame(sample);
         setError('');
         setNotice('');
       } catch (cause) {
-        window.clearTimeout(timeoutTimer);
-        timeoutTimer = undefined;
         if (!valid()) return;
-        const message = timedOut ? '连接列表刷新超时' : getActionErrorMessage(cause);
-        handleTransientFailure(message, timedOut);
+        handleTransientFailure(getActionErrorMessage(cause), cause instanceof ActionTimeoutError);
       }
     }
 
     function schedule() {
-      if (current.current === session && !hidden) timer = window.setTimeout(poll, intervalMs);
+      if (current.current === session && !hidden) timer = window.setTimeout(poll, preview ? 1500 : intervalMs);
     }
 
     function poll() {
@@ -206,7 +202,7 @@ export function useConnections(scope?: string) {
       window.removeEventListener('pagehide', suspend);
       window.removeEventListener('pageshow', visibility);
     };
-  }, [scope]);
+  }, [scope, view]);
 
   async function close(id?: string) {
     const session = current.current;

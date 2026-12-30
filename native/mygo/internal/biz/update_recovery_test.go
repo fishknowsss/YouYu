@@ -13,7 +13,7 @@ type recoveryPlatform struct {
 	ready, stopped chan struct{}
 }
 
-func (p *recoveryPlatform) WatchNetwork(ctx context.Context, emit func(string)) error {
+func (p *recoveryPlatform) WatchNetwork(ctx context.Context, _ string, emit func(string)) error {
 	defer close(p.stopped)
 	close(p.ready)
 	for {

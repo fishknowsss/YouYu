@@ -1,10 +1,11 @@
 import { scrollViewport, useScrollRef } from '../../desktop/scrollbar';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ActiveConnection, AppSnapshot } from '../../../shared/ipc';
+import type { AppSnapshot } from '../../../shared/ipc';
 import { toVisibleDiagnosticText } from '../../../shared/userFacingCopy';
 import { toDiagnosticActionMessage, type ActionMessage } from '../../actionMessages';
 import { DesktopMaterial } from '../../desktop/Material';
 import { formatBytes } from '../../desktop/updatePresentation';
+import { useConnections } from '../../hooks/useConnections';
 import { nodeScope } from '../../nodeMeasurements';
 import {
   formatConnectionRule,
@@ -16,61 +17,6 @@ import { NodeNameWithFlag } from '../FlagIcon';
 import { KernelToolsDialog } from '../settings/KernelToolsDialog';
 
 type UtilityPopoverKind = 'connections' | 'diagnostics' | null;
-
-const CONNECTIONS_PREVIEW_POLL_MS = 1500;
-
-type Preview = {
-  connections: ActiveConnection[];
-  count: number;
-  loading: boolean;
-  error: string;
-};
-
-const emptyPreview: Preview = { connections: [], count: 0, loading: false, error: '' };
-
-function useConnectionsPreview(scope?: string) {
-  const [preview, setPreview] = useState(emptyPreview);
-  useEffect(() => {
-    const read = window.youyu?.getConnections;
-    if (!scope || !read) {
-      setPreview(emptyPreview);
-      return;
-    }
-
-    let epoch = 0;
-    let timer: number | undefined;
-    const poll = async (token: number) => {
-      try {
-        const result = await read('preview');
-        if (epoch !== token) return;
-        const { connections, totalCount = connections.length } = result;
-        setPreview({ connections, count: totalCount, loading: false, error: '' });
-      } catch (error) {
-        if (epoch !== token) return;
-        setPreview((current) => ({
-          ...current,
-          loading: false,
-          error: error instanceof Error && error.message ? error.message : '连接列表获取失败'
-        }));
-      }
-      if (!document.hidden) timer = window.setTimeout(() => void poll(token), CONNECTIONS_PREVIEW_POLL_MS);
-    };
-    const refresh = () => {
-      window.clearTimeout(timer);
-      epoch++;
-      if (!document.hidden) void poll(epoch);
-    };
-    setPreview({ ...emptyPreview, loading: true });
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      epoch++;
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [scope]);
-  return preview;
-}
 
 type ProUtilityPopoversProps = {
   snapshot: AppSnapshot;
@@ -117,18 +63,15 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
   const connectionsOpen = activePopover === 'connections';
   const diagnosticsOpen = activePopover === 'diagnostics';
 
-  const {
-    connections: previewConnections,
-    count: previewCount,
-    loading: previewLoading,
-    error: previewError
-  } = useConnectionsPreview(connectionsOpen && running ? nodeScope(snapshot) : undefined);
-
+  const { frame, error, notice } = useConnections(
+    connectionsOpen && running ? nodeScope(snapshot) : undefined,
+    'preview'
+  );
+  const previewConnections = frame.rows;
+  const previewError = error || notice;
+  const previewLoading = frame.totalCount === undefined && !previewError;
   const snapshotConnectionsCount = running ? (snapshot.runtime?.activeConnections ?? 0) : 0;
-  const displayConnectionsCount =
-    connectionsOpen && running && !previewLoading && (!previewError || previewConnections.length > 0)
-      ? previewCount
-      : snapshotConnectionsCount;
+  const displayConnectionsCount = frame.totalCount ?? snapshotConnectionsCount;
 
   useEffect(() => {
     const diagnosticsLog = diagnosticsLogRef.current;

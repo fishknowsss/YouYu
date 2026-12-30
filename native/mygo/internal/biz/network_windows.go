@@ -79,7 +79,7 @@ var networkChanged = windows.NewCallback(func(_, _, _ uintptr) uintptr {
 	return 0
 })
 
-func (*windowsPlatformAdapter) WatchNetwork(ctx context.Context, emit func(string)) error {
+func (*windowsPlatformAdapter) WatchNetwork(ctx context.Context, _ string, emit func(string)) error {
 	events := make(chan struct{}, 1)
 	networkListeners.Store(events, true)
 	defer networkListeners.Delete(events)

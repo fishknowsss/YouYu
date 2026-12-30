@@ -28,10 +28,21 @@ type subscriptionHistory struct {
 	Diff     *SubscriptionDiff   `json:"diff,omitempty"`
 }
 type historyStore struct {
+	writer sync.Mutex
 	saved  time.Time
 	dirty  *subscriptionHistory
 	mu     sync.Mutex
 	active *subscriptionHistory
+}
+
+func (h *historyStore) lockWriter() {
+	h.writer.Lock()
+	h.mu.Lock()
+}
+
+func (h *historyStore) unlockWriter() {
+	h.mu.Unlock()
+	h.writer.Unlock()
 }
 
 func subscriptionScope(p SubscriptionProfile) string {
@@ -56,18 +67,22 @@ func loadHistory(path, scope string) (*subscriptionHistory, error) {
 	return &h, nil
 }
 
-func (s *Service) historyLocked(p SubscriptionProfile) *subscriptionHistory {
+func (s *Service) historyLocked(p SubscriptionProfile, activate bool) *subscriptionHistory {
 	scope := subscriptionScope(p)
-	if s.history.active == nil || s.history.active.Scope != scope {
-		h, err := loadHistory(historyPath(s.opts.DataDir, p.ID), scope)
-		if err != nil {
-			s.logs.Append(err.Error())
-			h.Version = 0
-		}
-		h.id = p.ID
+	if h := s.history.active; h != nil && h.Scope == scope {
+		return h
+	}
+	h, err := loadHistory(historyPath(s.opts.DataDir, p.ID), scope)
+	if err != nil {
+		s.logs.Append(err.Error())
+		h.Version = 0
+	}
+	h.id = p.ID
+	// A late reader must not evict the live profile during a write.
+	if activate || s.history.active == nil {
 		s.history.active = h
 	}
-	return s.history.active
+	return h
 }
 
 func (h *subscriptionHistory) pendingSource(p SubscriptionProfile) bool {
@@ -97,7 +112,7 @@ func (s *Service) subscriptionView(st AppSettings, offline bool) ([]ProxyNode, *
 	}
 	s.history.mu.Lock()
 	defer s.history.mu.Unlock()
-	h := s.historyLocked(*p)
+	h := s.historyLocked(*p, false)
 	var nodes []ProxyNode
 	if offline {
 		nodes = slices.Clone(h.Current.Nodes)
@@ -139,10 +154,10 @@ func (s *Service) rememberSubscription(st AppSettings, meta *subscriptionAccepte
 		return nil
 	}
 	running := s.isRunning()
-	s.history.mu.Lock()
-	h := s.historyLocked(*p)
+	s.history.lockWriter()
+	h := s.historyLocked(*p, true)
 	if h.Version == 0 {
-		s.history.mu.Unlock()
+		s.history.unlockWriter()
 		return errors.New("订阅历史版本无法读取")
 	}
 	unchanged := h.Current.Hash == meta.hash && len(h.Current.Nodes) > 0
@@ -154,12 +169,12 @@ func (s *Service) rememberSubscription(st AppSettings, meta *subscriptionAccepte
 		updated := *h
 		updated.Pending = pending
 		if err := writeJSONAtomic(historyPath(s.opts.DataDir, p.ID), &updated); err != nil {
-			s.history.mu.Unlock()
+			s.history.unlockWriter()
 			return err
 		}
 		h.Pending = pending
 	}
-	s.history.mu.Unlock()
+	s.history.unlockWriter()
 	if pending || unchanged && (!running || !meta.hasProviders) {
 		return nil
 	}
@@ -197,9 +212,9 @@ func (s *Service) rememberSubscription(st AppSettings, meta *subscriptionAccepte
 	if err := saveSubscriptionYAML(s.opts.DataDir, *p, meta.body); err != nil {
 		return err
 	}
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
-	h = s.historyLocked(*p)
+	s.history.lockWriter()
+	defer s.history.unlockWriter()
+	h = s.historyLocked(*p, true)
 	result := *h
 	result.Pending = false
 	if knownPrevious && h.Current.Hash != next.Hash && (!running || h.Previous.Provider == next.Provider) {
@@ -240,8 +255,8 @@ func (s *Service) providerChanged(identity, selected string, nodes []ProxyNode) 
 	s.invalidateNetwork(true)
 	s.queueServiceRoutes()
 	defer s.notifyDesktop()
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
+	s.history.lockWriter()
+	defer s.history.unlockWriter()
 	if current, known := s.mihomo.providerIdentity(); !known || current != identity {
 		return
 	}
@@ -269,15 +284,15 @@ func (s *Service) rememberMeasurements(ctx context.Context, delays []NodeDelayRe
 		return
 	}
 	p := st.ActiveSubscription()
-	if p == nil || !s.isRunning() || s.mihomo.profileChanged(p.ID) || s.mihomo.LoadedSubscriptionURL() != st.EffectiveSourceKey() {
+	if p == nil {
 		return
 	}
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
-	if ctx.Err() != nil {
+	s.history.lockWriter()
+	defer s.history.unlockWriter()
+	if ctx.Err() != nil || !s.isRunning() || s.mihomo.profileChanged(p.ID) || s.mihomo.LoadedSubscriptionURL() != st.EffectiveSourceKey() {
 		return
 	}
-	h := s.historyLocked(*p)
+	h := s.historyLocked(*p, true)
 	if h.Current.Hash == "" {
 		return
 	}
@@ -307,7 +322,7 @@ func (s *Service) rememberMeasurements(ctx context.Context, delays []NodeDelayRe
 			changed = true
 		}
 	}
-	if changed && writeJSONAtomic(historyPath(s.opts.DataDir, p.ID), h) != nil {
+	if changed && s.writeQualityLocked(h) != nil {
 		s.logs.Append("历史测速成绩暂未保存")
 	}
 }
@@ -353,7 +368,7 @@ func (s *Service) restoreSubscription(ctx context.Context, id string) (AppSnapsh
 	p := st.Subscriptions[i]
 	offline := !s.isRunning()
 	s.history.mu.Lock()
-	h := s.historyLocked(p)
+	h := s.historyLocked(p, false)
 	target := h.Previous
 	if offline && h.pendingSource(p) {
 		target = h.Current

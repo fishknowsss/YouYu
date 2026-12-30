@@ -101,7 +101,7 @@ func (change *routeSwitch) affectedIDs(after map[string]mihomoProxyItem) []strin
 	}
 	var ids []string
 	for _, conn := range change.sessions {
-		if len(conn.Chains) < 2 || isDirectOrBuiltInChain(conn.Chains) || !connectionIDPattern.MatchString(conn.ID) || conn.ID == "." || conn.ID == ".." {
+		if len(conn.Chains) < 2 || builtInProxyNames[conn.Chains[0]] || !connectionIDPattern.MatchString(conn.ID) || conn.ID == "." || conn.ID == ".." {
 			continue
 		}
 		// A service can stop following the main selector but stay on the same

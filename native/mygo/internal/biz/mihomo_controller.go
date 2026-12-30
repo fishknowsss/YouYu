@@ -251,19 +251,6 @@ func (m *MihomoProcess) connectionFrame(ctx context.Context, preview bool, curso
 	return result, nil
 }
 
-func isDirectOrBuiltInChain(chains []string) bool {
-	if len(chains) == 0 {
-		return true
-	}
-	for _, item := range chains {
-		upper := strings.ToUpper(strings.TrimSpace(item))
-		if upper == "DIRECT" || builtInProxyNames[upper] {
-			return true
-		}
-	}
-	return false
-}
-
 func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {
 	return m.ctrlRequest(ctx, http.MethodPost, "/cache/dns/flush", nil, nil)
 }

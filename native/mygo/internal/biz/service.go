@@ -473,10 +473,8 @@ func networkOverviewFrom(result ConnectivityResult) (NetworkOverview, bool) {
 	if (result.Key != "cloudflare" && result.Key != "ip") || result.Status != "available" || len(result.Chains) == 0 {
 		return NetworkOverview{}, false
 	}
-	for _, hop := range result.Chains {
-		if strings.EqualFold(strings.TrimSpace(hop), "DIRECT") {
-			return NetworkOverview{}, false
-		}
+	if result.Chains[0] == "DIRECT" {
+		return NetworkOverview{}, false
 	}
 	ip, err := netip.ParseAddr(strings.TrimSpace(result.IP))
 	if err != nil || ip.Zone() != "" || isNonPublicAddr(ip) {

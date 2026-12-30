@@ -144,7 +144,7 @@ func (p *blockingRebindPlatform) RebindSystemProxy(ctx context.Context, _ string
 	return ctx.Err()
 }
 
-func (p *blockingRebindPlatform) WatchNetwork(ctx context.Context, _ func(string)) error {
+func (p *blockingRebindPlatform) WatchNetwork(ctx context.Context, _ string, _ func(string)) error {
 	select {
 	case p.watchEntered <- struct{}{}:
 	default:

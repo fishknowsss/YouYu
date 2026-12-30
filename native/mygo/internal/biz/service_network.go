@@ -145,16 +145,21 @@ func (s *Service) resetNetworkWatchLocked() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	var journal string
+	if s.sessionWatch {
+		// The proxy may be enabled before the watcher's first network event.
+		journal = s.proxyRec
+	}
 	s.watchStop = cancel
-	go s.watchNetwork(ctx)
+	go s.watchNetwork(ctx, journal)
 }
 
-func (s *Service) watchNetwork(ctx context.Context) {
+func (s *Service) watchNetwork(ctx context.Context, journal string) {
 	emit := s.networkEvents(ctx)
 	delay := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := s.platform.WatchNetwork(ctx, emit)
+		err := s.platform.WatchNetwork(ctx, journal, emit)
 		if ctx.Err() != nil {
 			return
 		}

@@ -19,10 +19,11 @@ import (
 )
 
 func TestSwitchExcludesIndependentAndUnchangedRoutes(t *testing.T) {
+	const oldNode = "direct"
 	before := map[string]mihomoProxyItem{
-		SelectorName:  {Type: "Selector", All: []string{"A", "B"}, Now: "A"},
-		"Independent": {Type: "Selector", All: []string{"A", "B"}, Now: "A"},
-		aiGroupName:   {Type: "Selector", All: []string{SelectorName, "A"}, Now: SelectorName},
+		SelectorName:  {Type: "Selector", All: []string{oldNode, "B"}, Now: oldNode},
+		"Independent": {Type: "Selector", All: []string{oldNode, "B"}, Now: oldNode},
+		aiGroupName:   {Type: "Selector", All: []string{SelectorName, oldNode}, Now: SelectorName},
 	}
 	steps, err := nodeSelectionSteps(before, SelectorName, "B")
 	if err != nil || len(steps) != 1 || steps[0].group != SelectorName {
@@ -30,15 +31,15 @@ func TestSwitchExcludesIndependentAndUnchangedRoutes(t *testing.T) {
 	}
 	change := routeSwitch{before: before, sessions: []switchConnection{
 		{"direct", []string{"DIRECT", SelectorName}},
-		{"independent", []string{"A", "Independent"}},
-		{"pinned", []string{"A", SelectorName, aiGroupName}},
+		{"independent", []string{oldNode, "Independent"}},
+		{"pinned", []string{oldNode, SelectorName, aiGroupName}},
 		{"healthy", []string{"B", SelectorName}},
-		{"replaced", []string{"A", SelectorName}},
+		{"replaced", []string{oldNode, SelectorName}},
 	}}
 	if ids := change.affectedIDs(before); len(ids) != 0 {
 		t.Fatal("no-op disconnected streams", ids)
 	}
-	after := map[string]mihomoProxyItem{SelectorName: {Now: "B"}, aiGroupName: {Now: "A"}}
+	after := map[string]mihomoProxyItem{SelectorName: {Now: "B"}, aiGroupName: {Now: oldNode}}
 	if ids := change.affectedIDs(after); !slices.Equal(ids, []string{"replaced"}) {
 		t.Fatal("scope escaped", ids)
 	}
