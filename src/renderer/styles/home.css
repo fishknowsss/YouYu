@@ -660,6 +660,7 @@ button.world-map-chip:hover {
   user-select: none;
 }
 .telemetry-y-axis,
+.telemetry-plot,
 .runtime-nodes-section,
 .pro-utility-trigger,
 .traffic-ring {
@@ -678,7 +679,8 @@ button.world-map-chip:hover {
   text-align: left;
 }
 .telemetry-chart {
-  min-height: 0;
+  position: absolute;
+  inset: 0;
   overflow: visible;
 }
 .telemetry-chart path {

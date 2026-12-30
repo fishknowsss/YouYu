@@ -132,31 +132,38 @@ const ThroughputChart = memo(function ThroughputChart({
           </span>
         ))}
       </div>
-      <svg className="telemetry-chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
-        <path
-          className="sparkline-guide"
-          d={`M0 ${PAD}H${WIDTH} M0 50H${WIDTH} M60 ${PAD}V${BASE} M120 ${PAD}V${BASE} M180 ${PAD}V${BASE}`}
-        />
-        <path className="sparkline-baseline" d={`M0 ${BASE}H${WIDTH}`} />
-        {peak > 0 &&
-          (['down', 'up'] as const).map((direction) => {
-            const { area, line, x, y } = seriesPaths(samples, now, ceiling, direction);
-            const id = `${uid}-${direction}`;
-            return (
-              <g className={`is-${direction}`} key={direction}>
-                <defs>
-                  <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="currentColor" stopOpacity="0.2" />
-                    <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-                  </linearGradient>
-                </defs>
-                <path className="sparkline-area" d={area} fill={`url(#${id})`} />
-                <path className={`sparkline-line sparkline-${direction}`} d={line} />
-                {y < BASE && <circle className="sparkline-tip" cx={x} cy={y} r="2.5" />}
-              </g>
-            );
-          })}
-      </svg>
+      <div className="telemetry-plot">
+        <svg
+          className="telemetry-chart"
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path
+            className="sparkline-guide"
+            d={`M0 ${PAD}H${WIDTH} M0 50H${WIDTH} M60 ${PAD}V${BASE} M120 ${PAD}V${BASE} M180 ${PAD}V${BASE}`}
+          />
+          <path className="sparkline-baseline" d={`M0 ${BASE}H${WIDTH}`} />
+          {peak > 0 &&
+            (['down', 'up'] as const).map((direction) => {
+              const { area, line, x, y } = seriesPaths(samples, now, ceiling, direction);
+              const id = `${uid}-${direction}`;
+              return (
+                <g className={`is-${direction}`} key={direction}>
+                  <defs>
+                    <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="currentColor" stopOpacity="0.2" />
+                      <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <path className="sparkline-area" d={area} fill={`url(#${id})`} />
+                  <path className={`sparkline-line sparkline-${direction}`} d={line} />
+                  {y < BASE && <circle className="sparkline-tip" cx={x} cy={y} r="2.5" />}
+                </g>
+              );
+            })}
+        </svg>
+      </div>
       <span className="telemetry-unit" aria-hidden="true">
         {unit}/s
       </span>

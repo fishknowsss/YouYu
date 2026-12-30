@@ -97,22 +97,41 @@ if (release) {
   copyFileSync(join(native, '.cache/runtime/mihomo-source.tar.gz'), join(output, sourceAsset(version)));
   copyFileSync(join(res, 'YouYu.json'), join(output, 'YouYu.json'));
 } else if (!verify) verifyProduct(dist, version);
-if (verify) {
+
+function checkWindow(arg, flags) {
   // MyGo can load the runtime directly and derive its folder from LOCALAPPDATA.
   // Keep both loader paths inside the same disposable profile on the test volume.
   const profile = mkdtempSync(join(tmpdir(), 'youyu-web-'));
-  run(exe, ['-verify-window'], {
+  run(exe, [arg], {
     timeout: 90000,
     env: {
       ...process.env,
       APPDATA: profile,
       LOCALAPPDATA: profile,
       WEBVIEW2_USER_DATA_FOLDER: join(profile, 'YouYu Check', 'WebView2'),
-      YOUYU_VERIFY_HIBERNATE: command === 'hibernate' || process.env.YOUYU_VERIFY_HIBERNATE === '1' ? '1' : '0',
+      ...flags,
       YOUYU_MAIN_HIBERNATE_MS: '150'
     }
   });
   // A failed shutdown can still own the profile. Only remove it on success.
   rmSync(profile, { recursive: true });
+}
+
+if (verify) {
+  checkWindow('-verify-window', {
+    YOUYU_VERIFY_HIBERNATE: command === 'hibernate' || process.env.YOUYU_VERIFY_HIBERNATE === '1' ? '1' : '0'
+  });
+  if (command === 'check' && process.env.GITHUB_WORKFLOW === 'Validate' && process.env.YOUYU_FULL_CHECK === 'true') {
+    const standalone = {
+      YOUYU_VERIFY_HIBERNATE: '0',
+      YOUYU_VERIFY_DELIVERY: '0',
+      YOUYU_VERIFY_EXPANDED: '0',
+      YOUYU_VERIFY_WIN_SNAP: '0'
+    };
+    console.log('Windows appearance with 4096 nodes');
+    checkWindow('-verify-window', { ...standalone, YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: '1' });
+    console.log('Native Windows pet input');
+    checkWindow('-interaction', { ...standalone, YOUYU_VERIFY_PET_INPUT: '1' });
+  }
 }
 if (command === 'run') run(exe, [], { windowsHide: false });

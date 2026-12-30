@@ -112,6 +112,11 @@ if(!brand || brand.getBoundingClientRect().width<30 || sidebar.querySelector('.b
 if(getComputedStyle(sidebar).backgroundColor!=='rgba(0, 0, 0, 0)' || getComputedStyle(brand.closest('header')).backgroundColor!=='rgba(0, 0, 0, 0)') throw new Error('Titlebar and sidebar must show the same window surface');
 if(Math.abs(main.getBoundingClientRect().top-bar.bottom)>1 || parseFloat(style.borderTopLeftRadius)<12) throw new Error('Workspace is not inset below the titlebar');
 if(Math.abs(brand.getBoundingClientRect().left-document.querySelector('.connection-card').getBoundingClientRect().left)>2) throw new Error('Window brand does not align with connection card');
+const baseline=document.querySelector('.sparkline-baseline').getBoundingClientRect();
+const zero=document.querySelector('.telemetry-y-tick:last-child').getBoundingClientRect();
+const labels=document.querySelector('.telemetry-x-axis').getBoundingClientRect();
+if(baseline.width<=0 || baseline.bottom>=labels.top || Math.abs(baseline.top-(zero.top+zero.bottom)/2)>1)
+  throw new Error('Throughput baseline '+baseline.top+' vs zero '+(zero.top+zero.bottom)/2+' and time labels '+labels.top);
 const version=sidebar.querySelector('.version-chip').getBoundingClientRect();
 const rail=sidebar.getBoundingClientRect();
 if(Math.abs((rail.left + rail.right) - (version.left + version.right))>2 || !(rail.bottom-version.bottom>=20 && rail.bottom-version.bottom<=40)) throw new Error('Version is not centered and inset at the bottom of the side rail');

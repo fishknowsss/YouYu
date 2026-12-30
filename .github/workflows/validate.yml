@@ -375,26 +375,12 @@ jobs:
           YOUYU_USE_BUILT: '1'
         run: node scripts/desktop.mjs mac-checks
 
-      - name: Windows appearance with 4096 nodes
-        if: github.event_name == 'workflow_dispatch' && matrix.lane == 'window' && runner.os == 'Windows'
-        run: npm run test:window
-        env:
-          YOUYU_USE_BUILT: '1'
-          YOUYU_VERIFY_APPEARANCE: '1'
-          YOUYU_VERIFY_LARGE_NODES: '1'
-      - name: Native pet input
-        if: github.event_name == 'workflow_dispatch' && matrix.lane == 'window'
+      - name: Native Mac pet input
+        if: github.event_name == 'workflow_dispatch' && matrix.lane == 'window' && runner.os == 'macOS'
         working-directory: native/mygo
-        shell: bash
         env:
           YOUYU_VERIFY_PET_INPUT: '1'
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            .cache/mac-check/YouYu.app/Contents/MacOS/YouYu -interaction
-          else
-            export APPDATA="$RUNNER_TEMP/pet-roaming" LOCALAPPDATA="$RUNNER_TEMP/pet-local" WEBVIEW2_USER_DATA_FOLDER="$RUNNER_TEMP/pet-web"
-            .cache/windows-check/YouYu.exe -interaction
-          fi
+        run: .cache/mac-check/YouYu.app/Contents/MacOS/YouYu -interaction
         timeout-minutes: 2
       - name: Keep isolated appearance samples
         if: always() && github.event_name == 'workflow_dispatch' && ((runner.os == 'macOS' && matrix.lane == 'product') || (runner.os == 'Windows' && matrix.lane == 'window'))
