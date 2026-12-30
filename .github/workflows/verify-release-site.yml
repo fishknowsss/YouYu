@@ -1,0 +1,93 @@
+name: Verify Release Site
+on:
+  workflow_dispatch:
+    inputs: &pins
+      site_version:
+        type: string
+        required: true
+      download_version:
+        type: string
+        required: true
+      manifest:
+        type: string
+        required: true
+  workflow_call:
+    inputs: *pins
+
+permissions:
+  contents: read
+
+env:
+  YOUYU_SITE_VERSION: ${{ inputs.site_version }}
+  YOUYU_DOWNLOAD_VERSION: ${{ inputs.download_version }}
+  MANIFEST: ${{ inputs.manifest }}
+
+jobs:
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      win: ${{ steps.pin.outputs.win }}
+      mac: ${{ steps.pin.outputs.mac }}
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - &fetch
+        name: Download and match the exact published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=v$(node -p "require('./site/published.json').version")
+          test "$(gh api repos/fishknowsss/YouYu/releases/latest --jq .tag_name)" = "$tag"
+          gh release download "$tag" --dir release
+          test "$(sha256sum release/SHA256SUMS.txt | cut -d ' ' -f1)" = "$MANIFEST"
+          npm run release:verify
+      - id: pin
+        run: node scripts/ready-delivery.mjs --installers
+  channels:
+    needs: ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *fetch
+      - run: npm ci --ignore-scripts
+      - name: Verify public origin, mirror, feeds and two full rounds on all patch origins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run release:verify:remote -- --site
+  interactions:
+    needs: ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - *checkout
+      - *node
+      - run: npm ci --ignore-scripts
+      - run: node scripts/capture-site-screenshots.mjs --official
+  chrome:
+    needs: ready
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+        entry: [hero, download]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - *checkout
+      - *node
+      - name: Download through a real click in stock Chrome
+        env:
+          ENTRY: ${{ matrix.entry }}
+          EXPECTED: ${{ runner.os == 'macOS' && needs.ready.outputs.mac || needs.ready.outputs.win }}
+        run: node scripts/check-chrome-download.mjs

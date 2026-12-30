@@ -222,7 +222,8 @@ async function run() {
     throw new Error('缺少 docs/demo/index.html，请先运行 npm run site:build。');
   }
   const chromePath = findChromeBinary();
-  const check = process.argv.includes('--check');
+  const live = process.argv.includes('--official');
+  const check = live || process.argv.includes('--check');
   const encoder = check ? null : findWebpEncoder();
   const workDir = await mkdtemp(join(tmpdir(), 'youyu-site-shots-'));
   let server, child, browserCdp;
@@ -242,7 +243,7 @@ async function run() {
       const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
       const cdp = await CdpClient.connect(`ws://${debugOrigin}/devtools/page/${targetId}`);
       try {
-        await checkSite(cdp, `http://127.0.0.1:${port}`, waitForDemoReady);
+        await checkSite(cdp, live ? 'https://youyu.fishknowsss.com' : `http://127.0.0.1:${port}`, waitForDemoReady);
       } finally {
         cdp.close();
       }

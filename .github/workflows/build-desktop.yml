@@ -92,6 +92,11 @@ jobs:
           YOUYU_DELTA_BASES: ${{ needs.ready.outputs.bases }}
         run: |
           set -euo pipefail
+          # MSYS tar treats the native drive letter as a remote host.
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="$(cygpath -u "$SYSTEMROOT")/System32:$PATH"
+            tar --version | grep -i bsdtar
+          fi
           npm run build:core & core=$!
           node scripts/update-deltas.mjs ${{ matrix.target }} --prefetch & bases=$!
           unset GH_TOKEN

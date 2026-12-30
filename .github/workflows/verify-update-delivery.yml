@@ -62,6 +62,7 @@ jobs:
           test -n "$YOUYU_SITE_VERSION"
           test -n "$YOUYU_DOWNLOAD_VERSION"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          node scripts/ready-delivery.mjs
           if [[ -n "$BUILD" ]]; then
             node scripts/signed-build.mjs "$BUILD"
             npm run release:verify:stage

@@ -280,6 +280,7 @@ export async function verifyPatchOrigins({
 
 // Exercise the exact newly deployed version before continuing with the other origins.
 export async function smokeDownload({
+  origin = mirror,
   directory,
   name,
   version,
@@ -290,7 +291,8 @@ export async function smokeDownload({
   if (!versionID.test(version)) throw new Error('Invalid deployment version');
   const jobs = await prepare(directory, name);
   const deadline = performance.now() + 90000;
-  const source = { origin: mirror, host: new URL(mirror).hostname, expected: version };
+  if (origin !== site && origin !== mirror) throw new Error('Invalid deployment origin');
+  const source = { origin, host: new URL(origin).hostname, expected: version };
   for (let attempt = 1; attempt <= 5; attempt++) {
     let failed = false;
     for (const job of jobs) {

@@ -96,3 +96,7 @@ jobs:
     with:
       tag: ${{ inputs.tag }}
       run_id: ${{ inputs.run_id }}
+
+  installers:
+    needs: publish
+    uses: ./.github/workflows/verify-installers.yml

@@ -65,7 +65,7 @@ export function diagnosticEnvironment(flags, env) {
   return direct;
 }
 
-async function verifyChannels(root, active, env = process.env) {
+export async function verifyChannels(root, active, env = process.env) {
   const feeds = ['feeds/latest-windows-x64.json', 'feeds/latest-mac-arm64.json'];
   const errors = [];
   await Promise.all(

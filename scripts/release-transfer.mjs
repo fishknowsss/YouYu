@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 
 const repository = 'fishknowsss/YouYu';
-const chunk = 2 * 1024 * 1024;
+const chunk = 1024 * 1024;
 
 export async function parallel(items, count, run) {
   const pending = [...items];
@@ -49,7 +49,7 @@ export async function transfer(record, cache, fetch = range) {
   const dir = join(cache, id + '-' + digest.slice(7));
   await mkdir(dir, { recursive: true });
   const parts = Array.from({ length: Math.ceil(size / chunk) }, (_, i) => join(dir, String(i)));
-  await parallel(parts, 10, async (file) => {
+  await parallel(parts, 16, async (file) => {
     const start = parts.indexOf(file) * chunk,
       end = Math.min(start + chunk, size) - 1;
     const length = end - start + 1;
