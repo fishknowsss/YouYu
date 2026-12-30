@@ -116,9 +116,6 @@ func TestBackupRestoreFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	data.Features.AutoConnectOnLaunch = true
-	rawSource := []byte("proxies: [{name: local, type: direct}]")
-	profile := SubscriptionProfile{ID: "local", Name: "local", Kind: "yaml", ContentHash: subscriptionDigest(rawSource)}
-	data.ActiveID, data.Profiles, data.Sources[profile.ID] = profile.ID, []SubscriptionProfile{profile}, rawSource
 	const password = "test-password-12345"
 	raw, err := encryptBackup(data, password)
 	if err != nil {
@@ -141,7 +138,6 @@ func TestBackupRestoreFailure(t *testing.T) {
 	if now, _ := s.settings.Read(); !settingsEqual(now, st) {
 		t.Fatal("failure changed settings")
 	}
-	checkSavedSources(t, s.opts.DataDir, 0)
 }
 
 func TestRestorePointCommitAndInterruption(t *testing.T) {

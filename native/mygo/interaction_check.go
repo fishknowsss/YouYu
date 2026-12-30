@@ -446,7 +446,6 @@ return s.userRules.some(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY"
 		return err
 	}
 	workspace := desktop.mainWindow()
-	var revealed <-chan struct{}
 	if os.Getenv("YOUYU_VERIFY_HIBERNATE") == "1" {
 		released := observeReopenRelease(workspace, false)
 		if err := hibernateCheckWindows(); err != nil {
@@ -456,7 +455,7 @@ return s.userRules.some(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY"
 			return err
 		}
 		var err error
-		workspace, revealed, err = reopenCheckWindow()
+		workspace, err = reopenCheckWindow()
 		if err != nil {
 			return err
 		}
@@ -464,7 +463,7 @@ return s.userRules.some(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY"
 	started := time.Now()
 	var phase string
 	if err := nativePageUntil(func(ctx context.Context) bool {
-		if phase = reopenPhase(ctx, workspace, revealed); phase != "" {
+		if phase = reopenPhase(workspace); phase != "" {
 			return false
 		}
 		phase = "waiting for navigation"

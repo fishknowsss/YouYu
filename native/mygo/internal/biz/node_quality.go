@@ -135,12 +135,7 @@ func (s *Service) observeDials(stats controllerStats) {
 		h.Current.Quality[name] = h.Current.Quality[name].observe(total, previous[name])
 		s.history.dirty = h
 	}
-}
-
-func (s *Service) checkpointQuality(force bool) {
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
-	if force || time.Since(s.history.saved) >= 2*time.Minute {
+	if s.history.dirty != nil && time.Since(s.history.saved) >= 2*time.Minute {
 		s.flushQualityLocked()
 	}
 }

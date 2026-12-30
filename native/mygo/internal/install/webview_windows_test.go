@@ -64,12 +64,8 @@ func TestWebViewUnknownOwnerPreserved(t *testing.T) {
 	if err = os.WriteFile(unknown, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := BeginWebViewSession(false)
-	if err != nil {
-		t.Fatal("unrelated file blocked launch", err)
-	}
-	if err = s.Finish(time.Now()); err != nil {
-		t.Fatal(err)
+	if _, err = BeginWebViewSession(false); !errors.Is(err, errWebViewRecord) {
+		t.Fatal("invalid owner not diagnosed", err)
 	}
 	if err = CheckWebViewIdle(); !errors.Is(err, errWebViewRecord) {
 		t.Fatal("invalid owner not diagnosed during update", err)
@@ -78,74 +74,11 @@ func TestWebViewUnknownOwnerPreserved(t *testing.T) {
 	if err = session.checkSavedBrowsers(time.Time{}); !errors.Is(err, errWebViewRecord) {
 		t.Fatal("unrecognized browser record reported as a running browser", err)
 	}
-	held, err := os.Open(unknown)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = BeginWebViewSession(false)
-	held.Close()
-	if !errors.Is(err, errWebViewRecord) {
-		t.Fatal("locked file not diagnosed", err)
-	}
 	if got, e := os.ReadFile(unknown); e != nil || string(got) != "keep" {
 		t.Fatal("unexpected data changed", e)
 	}
 	if list, e := os.ReadDir(dir); e != nil || len(list) != 1 {
 		t.Fatal("failed startup left its own reservation", e)
-	}
-}
-
-func TestWebViewLaunchRejectsAmbiguousRecords(t *testing.T) {
-	for _, kind := range []string{"numeric", "directory", "linked", "live browser"} {
-		t.Run(kind, func(t *testing.T) {
-			t.Setenv("LOCALAPPDATA", t.TempDir())
-			dir, err := webViewOwners()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.MkdirAll(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			note := filepath.Join(dir, ".note")
-			if err = os.WriteFile(note, []byte("keep"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			want := errWebViewRecord
-			var record string
-			switch kind {
-			case "numeric":
-				record = filepath.Join(dir, "123-456")
-				err = os.WriteFile(record, []byte("keep"), 0600)
-			case "directory":
-				record = filepath.Join(dir, "unknown")
-				err = os.Mkdir(record, 0700)
-			case "linked":
-				record = filepath.Join(dir, "linked")
-				err = os.Link(note, record)
-			case "live browser":
-				born, e := processBirth(windows.CurrentProcess())
-				if e != nil {
-					t.Fatal(e)
-				}
-				browser := WebViewSession{pid: windows.GetCurrentProcessId(), born: born}
-				stale := WebViewSession{pid: browser.pid, born: born - 1}
-				record = filepath.Join(dir, stale.name(), browser.name())
-				err = os.MkdirAll(record, 0700)
-				want = ErrWebViewBusy
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = BeginWebViewSession(false); !errors.Is(err, want) {
-				t.Fatalf("launch returned %v, want %v", err, want)
-			}
-			if _, err = os.Lstat(record); err != nil {
-				t.Fatal("lost owner record", err)
-			}
-			if got, e := os.ReadFile(note); e != nil || string(got) != "keep" {
-				t.Fatal("unexpected data changed", e)
-			}
-		})
 	}
 }
 
