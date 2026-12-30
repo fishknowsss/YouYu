@@ -10,8 +10,8 @@
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　首启直填订阅或一键识别剪贴板，已连接态轻量展示当前出口与延迟。</td>
-<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　深色外观跟随系统切换，悬停轻提示启停操作。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　首次打开可粘贴订阅或识别剪贴板。点击节点名称，直接搜索、换线或测延迟。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　点右下角的设置，切换代理模式、更新订阅或调整外观。</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/mac/home-light.webp" alt="浅色专业视图首页，显示连接路径、出口网络、代理模式、实时流量和诊断"><br><b>首页</b>　连接路径、出口网络、流量与诊断一屏呈现。</td>
@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 主下载 | 备用下载 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.5.2（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.5.2/YouYu-2.5.2-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.5.2/YouYu-2.5.2-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.2) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.5.2](https://dl.fishknowsss.com/v2.5.2/YouYu-2.5.2-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.5.2/YouYu-2.5.2-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.2) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.5.3（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.5.3/YouYu-2.5.3-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.5.3/YouYu-2.5.3-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.3) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.5.3](https://dl.fishknowsss.com/v2.5.3/YouYu-2.5.3-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.5.3/YouYu-2.5.3-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.3) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
@@ -75,10 +75,10 @@ xattr -dr com.apple.quarantine /Applications/YouYu.app
 
 ## 第一次连接
 
-1. 首次打开默认进入简洁视图。可粘贴 HTTPS 订阅地址后保存并连接，或点「识别剪贴板」。识别到节点链接时会填入编辑器，确认并保存后再连接。本机地址、多个订阅和本地 YAML 文件在「设置 → 订阅」管理。
+1. 首次打开默认进入简洁视图。可粘贴 HTTPS 订阅地址后保存并连接，或点「识别剪贴板」。识别到节点链接时会填入编辑器，确认并保存后再连接。本机地址、多个订阅和本地 YAML 文件在专业视图的「设置 → 订阅」管理。
 2. 默认使用智能规则。Mac 开启 TUN 另需授权。仅本地端口模式只供手动配置了该端口的应用使用。
 3. 节点切换默认保留原连接。需要立即换线时，到「设置 → 网络 → 节点切换」选择「立即」。升级时保留原有偏好。打开应用或重连会恢复原来的选择。
-4. 断开后可在节点页查看上次成功加载的节点和测速时间，搜索、收藏或预选下次使用的节点。每个订阅分别记忆所选节点、策略、AI 出口、收藏和新增用量。原有累计记录可在首页查看。
+4. 断开后也能在简洁视图点击节点名称，从上次加载的列表里预选下次连接的节点。在专业视图的「节点」页还可以收藏节点、查看上次测速时间。每个订阅分别记忆所选节点、策略、AI 出口、收藏和新增用量。原有累计记录可在首页查看。
 5. 在订阅页查看更新后的「变更」。恢复会使用上一份已验证的订阅原文，下一次更新时重新获取。外部节点提供方自行更改的内容可能无法随原文恢复。
 
 关闭窗口后，代理可以继续运行。用菜单栏或系统托盘切换节点、启停代理或隐藏桌宠。双击小鱿鱼可打开主窗口。
