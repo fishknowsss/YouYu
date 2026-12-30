@@ -1,0 +1,78 @@
+name: Rehearse unsigned desktop pipeline
+on:
+  push:
+    branches: [feature/pipeline-bench-c42c]
+permissions:
+  contents: read
+env:
+  YOUYU_NO_BUILD_CACHE: '1'
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: macos-15
+            target: mac-arm64
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+      YOUYU_PREFETCH_RELEASE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: native/mygo/go.mod
+          cache: false
+      - name: Build the clean core alongside dependency setup and pinned downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUYU_DELTA_BASES: 2.5.2,2.5.0,2.4.13
+        run: |
+          set -euo pipefail
+          npm run build:core & core=$!
+          node scripts/update-deltas.mjs ${{ matrix.target }} --prefetch & bases=$!
+          unset GH_TOKEN
+          go -C native/mygo mod download & modules=$!
+          npm ci
+          wait "$modules"
+          wait "$bases"
+          wait "$core"
+      - run: npm run dist:desktop
+      - name: Verify Windows release installer
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          set "TMP=%RUNNER_TEMP%"
+          set "TEMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-2.5.3-x64.exe"
+          if not exist "%YOUYU_TEST_SETUP%" exit /b 1
+          call npm run test:install
+      - name: Verify Mac release DMG and update archive
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
+          export YOUYU_TEST_MAC_VERSION="2.5.3"
+          node scripts/desktop.mjs mac-dist
+      - name: Reconstruct the signed content from each pinned public installation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUYU_DELTA_BASES: 2.5.2,2.5.0,2.4.13
+        run: node scripts/update-deltas.mjs ${{ matrix.target }}
+
+  acceptance:
+    uses: ./.github/workflows/verify-installers.yml
