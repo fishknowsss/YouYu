@@ -388,7 +388,17 @@ func verifyHibernateCycles() error {
 	w := desktop.mainWindow()
 	// A freshly centered window must not pass a position restoration check.
 	placement := mainContentBounds(w)
-	area := chooseDisplay(desktopDisplays(), windowMonitor(w), "", placement).WorkArea
+	screens := desktopDisplays()
+	area := chooseDisplay(screens, windowMonitor(w), "", placement).WorkArea
+	if runtime.GOOS == "darwin" {
+		for _, screen := range screens {
+			other := screen.WorkArea
+			if other != area && other.Width > placement.Width && other.Height > placement.Height {
+				area = other
+				break
+			}
+		}
+	}
 	placement.X = area.X + (area.Width-placement.Width)/4
 	placement.Y = area.Y + (area.Height-placement.Height)/3
 	setMainContentBounds(w, placement)

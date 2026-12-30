@@ -402,6 +402,7 @@ jobs:
         with:
           name: appearance-${{ matrix.os }}-${{ github.run_attempt }}
           path: native/mygo/.cache/appearance-*.png
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
