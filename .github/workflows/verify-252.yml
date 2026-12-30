@@ -1,8 +1,8 @@
 name: Verify published desktop packages
-run-name: Verify public v2.5.0 to v2.5.1 updates
+run-name: Verify public v2.5.0 to v2.5.2 updates
 on:
   push:
-    branches: [fix/verify-251-431e]
+    branches: [fix/verify-252-431e]
 permissions:
   contents: read
 
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: a89a3d155cef117d0a4d84c18bb15cc143949d41
+          ref: 85a0330de754f255b133c5a83f1a1fde172d5f06
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -37,13 +37,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = "$(gh api repos/fishknowsss/YouYu/commits/v2.5.1 --jq .sha)"
-          for v in 2.4.9 2.4.10 2.4.11 2.4.12 2.4.13 2.5.0 2.5.1; do
+          test "$(git rev-parse HEAD)" = "$(gh api repos/fishknowsss/YouYu/commits/v2.5.2 --jq .sha)"
+          for v in 2.4.9 2.4.10 2.4.11 2.4.12 2.4.13 2.5.0 2.5.2; do
             gh release download "v$v" --dir release
             npm run release:verify -- --version "$v"
             mkdir -p "qa/archive/$v"
             cp -R release/. "qa/archive/$v/"
-            if [ "$v" != 2.5.1 ]; then mv release "old$v"; fi
+            if [ "$v" != 2.5.2 ]; then mv release "old$v"; fi
           done
           cp -R old2.5.0 previous
           go -C native/mygo mod download
@@ -58,7 +58,7 @@ jobs:
           import {publicKey} from './scripts/desktop-release.mjs';
           import {syncSiteDeltas} from './scripts/update-deltas.mjs';
           const root = resolve('qa');
-          const version = '2.5.1';
+          const version = '2.5.2';
           await cp('release', resolve(root, 'current'), {recursive:true});
           await syncSiteDeltas({version, releaseDir:resolve(root,'current'),archiveRoot:resolve(root,'archive'),directory:resolve(root,'updates')});
           for(const from of ['2.5.0','2.4.13','2.4.12']){
@@ -95,7 +95,7 @@ jobs:
               subprocess.run(['node','--input-type=module','-e',"""
                 import {readFileSync,writeFileSync} from 'node:fs';
                 import {zstdDecompressSync} from 'node:zlib';
-                const b=readFileSync('release/YouYu-2.5.1-x64.exe');
+                const b=readFileSync('release/YouYu-2.5.2-x64.exe');
                 const m=Buffer.from('YouYuWinZstd1'+String.fromCharCode(10));let found=false;
                 for(let i=b.indexOf(m);i>=0;i=b.indexOf(m,i+1)){
                   const pos=i+m.length;
@@ -122,9 +122,9 @@ jobs:
                   first := imageInfo()
                   if _, err := bundle.Inspect(w.dir, bundle.Windows, "2.5.0"); err != nil { t.Fatal(err) }
                   payload = next
-                  meta.Version, plan.Version = "2.5.1", "2.5.1"
-                  t.Log("Windows 2.5.0 mounted and stopped, applying 2.5.1")'''),
-                  ('if os.SameFile(first, replaced) {', '''if _, err := bundle.Inspect(w.dir, bundle.Windows, "2.5.1"); err != nil { t.Fatal(err) }
+                  meta.Version, plan.Version = "2.5.2", "2.5.2"
+                  t.Log("Windows 2.5.0 mounted and stopped, applying 2.5.2")'''),
+                  ('if os.SameFile(first, replaced) {', '''if _, err := bundle.Inspect(w.dir, bundle.Windows, "2.5.2"); err != nil { t.Fatal(err) }
                   if os.SameFile(first, replaced) {''')
               ])
           else:
@@ -135,7 +135,7 @@ jobs:
                   if _, err := bundle.Inspect(app, bundle.Mac, "2.5.0"); err != nil { t.Fatal(err) }
                   if err := install.Launch(t.Context(), entry, "2.5.0"); err != nil {'''),
                   ('if err := os.Remove(data); err != nil {', '''if _, err := bundle.Inspect(app, bundle.Mac, "2.5.0"); err != nil { t.Fatal(err) }
-                  t.Log("Mac 2.5.0 restored after failed 2.5.1 launch, retrying update")
+                  t.Log("Mac 2.5.0 restored after failed 2.5.2 launch, retrying update")
                   if err := os.Remove(data); err != nil {''')
               ])
           PY
@@ -146,7 +146,7 @@ jobs:
           tar -xzf previous/YouYu-2.5.0-arm64-update.tar.gz -C "$RUNNER_TEMP"
           export PREVIOUS_BUNDLE="$RUNNER_TEMP/YouYu.app"
           export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/release"
-          export YOUYU_TEST_MAC_VERSION=2.5.1
+          export YOUYU_TEST_MAC_VERSION=2.5.2
           go -C native/mygo test -count=1 -v -run '^TestMacDistribution(Upgrade)?$' .
       - name: Public Windows installer and upgrade
         if: runner.os == 'Windows'
@@ -157,7 +157,7 @@ jobs:
           set "TEMP=%RUNNER_TEMP%"
           set "PREVIOUS_BUNDLE=%GITHUB_WORKSPACE%\previous\YouYu-2.5.0-x64.exe"
           set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
-          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\release\YouYu-2.5.1-x64.exe"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\release\YouYu-2.5.2-x64.exe"
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
           cd native\mygo
           go run ../../scripts/desktop-ci_windows.go install
@@ -200,10 +200,10 @@ jobs:
           set -eu
           test "$RUNNER_ENVIRONMENT" = github-hosted
           echo "5130f1ed1f220e989d9c7a971e31db4fd5638c345681d96990ab31e2c3303a56  gui-test/.github/lab/legacy.go" | sha256sum -c -
-          sed 's/2\.4\.13/2.5.1/g' gui-test/.github/lab/legacy.go > native/mygo/internal/install/legacy_probe_windows_test.go
+          sed 's/2\.4\.13/2.5.2/g' gui-test/.github/lab/legacy.go > native/mygo/internal/install/legacy_probe_windows_test.go
           mkdir samples
           for v in 2.4.9 2.4.10 2.4.11;do cp "old$v/YouYu-$v-x64.exe" samples/;done
-          cp release/YouYu-2.5.1-x64.exe samples/
+          cp release/YouYu-2.5.2-x64.exe samples/
           python3 -X utf8 - <<'PY'
           from pathlib import Path
           p=Path('scripts/desktop-ci_windows.go')
@@ -289,7 +289,7 @@ jobs:
             }
             reference, err := os.ReadFile("../../../../release/latest-" + target + ".json")
             var expected Release
-            if err != nil || json.Unmarshal(reference, &expected) != nil || !expected.Authentic(prod.PublicKey, target) || expected.Version != "2.5.1" {
+            if err != nil || json.Unmarshal(reference, &expected) != nil || !expected.Authentic(prod.PublicKey, target) || expected.Version != "2.5.2" {
               t.Fatal("untrusted expected version", err)
             }
             want := expected.SHA256
@@ -310,7 +310,7 @@ jobs:
                 c.http.Transport = trace
                 start := time.Now()
                 offer, err := c.Check(ctx, "2.5.0")
-                if err != nil || offer == nil || offer.Release().Version != "2.5.1" || offer.Release().SHA256 != want {
+                if err != nil || offer == nil || offer.Release().Version != "2.5.2" || offer.Release().SHA256 != want {
                   t.Fatal("public check", err)
                 }
                 fmt.Println("verified feed", target, mode, time.Since(start))
