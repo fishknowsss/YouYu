@@ -141,7 +141,7 @@ func TestHostedMacTunnel(t *testing.T) {
 	// Never route a probe to the Internet. The only accepted SOCKS request
 	// targets a documentation address and is answered entirely in memory.
 	const ip = "192.0.2.111"
-	route := func() string {
+	route := func(ip string) string {
 		out, err := exec.Command("/sbin/route", "-n", "get", "-inet", ip).Output()
 		if err == nil {
 			for _, line := range strings.Split(string(out), "\n") {
@@ -152,9 +152,25 @@ func TestHostedMacTunnel(t *testing.T) {
 		}
 		return ""
 	}
-	before := route()
+	before := route(ip)
 	if before == "" || strings.HasPrefix(before, "utun") {
 		t.Fatal("runner route is not isolated")
+	}
+	discovery := make(map[string]string)
+	for _, addr := range []string{"239.255.255.250", "224.0.0.251", "255.255.255.255"} {
+		nic := route(addr)
+		if nic == "" || strings.HasPrefix(nic, "utun") {
+			t.Fatalf("missing baseline LAN route for %s: %q", addr, nic)
+		}
+		discovery[addr] = nic
+	}
+	checkDiscovery := func() {
+		t.Helper()
+		for addr, nic := range discovery {
+			if got := route(addr); got != nic {
+				t.Fatalf("discovery route for %s changed from %s to %q", addr, nic, got)
+			}
+		}
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -234,7 +250,7 @@ rules:
 		if err := elevated(tunnelCheckCleanup(host)); err != nil || tunnelRegistration() != 0 {
 			t.Error("temporary service cleanup", err)
 		}
-		if route() != before {
+		if route(ip) != before {
 			t.Error("route not restored")
 		}
 	}()
@@ -265,14 +281,17 @@ rules:
 		if err = tunnelCall("status", biz.TunnelTarget{}); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(route(), "utun") {
+		if !strings.HasPrefix(route(ip), "utun") {
 			t.Fatal("test destination has no tunnel route")
 		}
+		checkDiscovery()
 		verifyTunnelRelay(t, ip)
-		if err = tunnelCall("stop", biz.TunnelTarget{}); err != nil || route() != before {
+		if err = tunnelCall("stop", biz.TunnelTarget{}); err != nil || route(ip) != before {
 			t.Fatal("tunnel stop or route restoration failed", err)
 		}
+		checkDiscovery()
 	}
+	t.Log("SSDP, mDNS and broadcast routes preserved on all three starts and stops")
 	checkHostedSuccessor(t, exe, host)
 	t.Log("one grant, three starts, launchd reload, relay and CDHash rotation verified")
 }

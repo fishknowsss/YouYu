@@ -89,6 +89,7 @@ type Service struct {
 	lastRuntime       RuntimeStats
 	tunWatchStop      context.CancelFunc // lifecycleMu
 	lastNetwork       NetworkOverview
+	portChange        *PortChange
 	exitNode          string
 	exitCancel        context.CancelFunc
 	exitContext       context.Context
@@ -1103,7 +1104,7 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 			if candidate.fetched {
 				if _, e := os.Lstat(candidate.cachePath); errors.Is(e, os.ErrNotExist) {
 					if saved, e := s.CurrentSettings(); e == nil && saved.EffectiveSourceKey() == candidate.sourceKey {
-						s.mihomo.rememberStart(candidate, false)
+						s.mihomo.rememberStart(candidate)
 					}
 				}
 			}
@@ -1150,7 +1151,15 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 	if err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
+	var portChange *PortChange
+	if settings.CustomMixedPort == 0 {
+		if previousPort := s.mihomo.rememberAutoPort(candidate.ports.MixedPort); previousPort != 0 {
+			portChange = &PortChange{Previous: previousPort, ID: time.Now().UnixMilli()}
+			s.logs.Append(fmt.Sprintf("原端口 %d 不可用，代理已改用 %d，请更新手动配置的应用", previousPort, candidate.ports.MixedPort))
+		}
+	}
 	s.stateMu.Lock()
+	s.portChange = portChange
 	s.status = "running"
 	if interactive && s.pendingStops == 0 {
 		s.stopRequested.Store(false)
@@ -1158,7 +1167,7 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 	s.lastError = ""
 	s.stateMu.Unlock()
 	admitted = true
-	s.mihomo.rememberStart(candidate, settings.CustomMixedPort == 0)
+	s.mihomo.rememberStart(candidate)
 	s.recordAcceptedSubscriptionMetadata(settings)
 	if draft != nil && commit == nil {
 		s.notifySettingsChanged(*draft)
@@ -1228,9 +1237,13 @@ func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
 	return s.applyTunnel(ctx, op, enable)
 }
 
+var ErrTunnelDiscovery = errors.New("已连接，局域网发现可能受限，请尝试用设备 IP 连接")
+
 func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) (retErr error) {
 	defer s.eventStep(ctx, "TUN", op, time.Now(), &retErr)
-	if err := s.opts.TunnelCall(ctx, op, s.mihomo.tunnelTarget()); err != nil {
+	if err := s.opts.TunnelCall(ctx, op, s.mihomo.tunnelTarget()); enable && err == ErrTunnelDiscovery {
+		s.logs.Append(err.Error())
+	} else if err != nil {
 		if enable {
 			// The helper may have applied the request before the acknowledgement was lost.
 			rollback, cancel := context.WithTimeout(context.Background(), 20*time.Second)

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -41,13 +42,18 @@ func slowProxyStream(t *testing.T, protocol string) {
 	})
 	mux.Handle("/responses", websocket.Handler(func(c *websocket.Conn) {
 		var v string
-		if websocket.Message.Receive(c, &v) == nil && v == "request" {
-			_ = websocket.Message.Send(c, "reply")
+		for websocket.Message.Receive(c, &v) == nil {
+			if websocket.Message.Send(c, "reply:"+v) != nil {
+				return
+			}
 		}
 	}))
 	cert := httptest.NewUnstartedServer(mux)
 	cert.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		started <- struct{}{}
+		select {
+		case started <- struct{}{}:
+		default:
+		}
 		<-resume
 		return nil, nil
 	}}
@@ -109,7 +115,7 @@ func slowProxyStream(t *testing.T, protocol string) {
 	done := make(chan error, 1)
 	go func() {
 		if protocol == "WSS" {
-			done <- wsRoundTrip(endpoint, cfg)
+			done <- wsRoundTrip(endpoint, cfg, s)
 			return
 		}
 		client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(endpoint), TLSClientConfig: cfg, DisableKeepAlives: true}, Timeout: 20 * time.Second}
@@ -157,38 +163,62 @@ func slowProxyStream(t *testing.T, protocol string) {
 }
 
 // CFNetwork can select SOCKS instead of HTTPS for a WebSocket URL.
-func wsRoundTrip(endpoint *url.URL, cfg *tls.Config) error {
+func wsRoundTrip(endpoint *url.URL, cfg *tls.Config, s *Service) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	dialer, err := proxy.SOCKS5("tcp", endpoint.Host, nil, &net.Dialer{Timeout: 4 * time.Second})
 	if err != nil {
 		return err
 	}
-	raw, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", "chatgpt.com:443")
-	if err != nil {
-		return err
-	}
-	defer raw.Close()
 	deadline, _ := ctx.Deadline()
-	raw.SetDeadline(deadline)
-	config, err := websocket.NewConfig("wss://chatgpt.com/responses", "https://chatgpt.com/")
-	if err != nil {
-		return err
+	var sessions [8]*websocket.Conn
+	for i := range sessions {
+		raw, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", "chatgpt.com:443")
+		if err != nil {
+			return err
+		}
+		defer raw.Close()
+		raw.SetDeadline(deadline)
+		config, err := websocket.NewConfig("wss://chatgpt.com/responses", "https://chatgpt.com/")
+		if err != nil {
+			return err
+		}
+		sessions[i], err = websocket.NewClient(config, tls.Client(raw, cfg))
+		if err != nil {
+			return err
+		}
+		defer sessions[i].Close()
 	}
-	c, err := websocket.NewClient(config, tls.Client(raw, cfg))
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if err = websocket.Message.Send(c, "request"); err != nil {
-		return err
-	}
-	var reply string
-	if err = websocket.Message.Receive(c, &reply); err != nil {
-		return err
-	}
-	if reply != "reply" {
-		return fmt.Errorf("unexpected reply %q", reply)
+	before := s.mihomo.tunnelTarget()
+	payload := string(bytes.Repeat([]byte("response-event"), 4096))
+	for i := range 32 {
+		msg := strconv.Itoa(i) + payload
+		for j, c := range sessions {
+			if err := websocket.Message.Send(c, strconv.Itoa(j)+msg); err != nil {
+				return err
+			}
+		}
+		if i == 8 || i == 16 {
+			port := before.MixedPort
+			if i == 16 {
+				port = 0
+			}
+			if _, err := s.Dispatch(ctx, "saveSettings", []byte(fmt.Sprintf(`[{"customMixedPort":%d},"advanced-save"]`, port))); err != nil {
+				return err
+			}
+			if s.mihomo.tunnelTarget() != before {
+				return fmt.Errorf("core or proxy endpoints replaced on frame %d", i)
+			}
+		}
+		for j, c := range sessions {
+			var reply string
+			if err := websocket.Message.Receive(c, &reply); err != nil {
+				return err
+			}
+			if reply != "reply:"+strconv.Itoa(j)+msg {
+				return fmt.Errorf("corrupt response on session %d frame %d", j, i)
+			}
+		}
 	}
 	return nil
 }

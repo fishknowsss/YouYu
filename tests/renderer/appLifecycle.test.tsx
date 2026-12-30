@@ -23,6 +23,38 @@ afterEach(async () => {
 });
 
 describe('App renderer lifecycle', () => {
+  it('announces a changed automatic port once across snapshot refreshes', async () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    snapshot.network = { ...snapshot.network, portChange: { previous: 7890, id: 1 }, mixedPort: 27891 };
+    let update!: (patch: Partial<AppSnapshot>) => void;
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: async () => snapshot,
+        onSnapshotUpdated: (fn: typeof update) => {
+          update = fn;
+          return () => {};
+        }
+      }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    const notice = document.querySelector('.port-change-notice');
+    expect(notice?.textContent).toMatch(/7890.*27891/);
+    await act(async () => notice?.querySelector('button')?.click());
+    await act(async () => update(snapshot));
+    expect(document.querySelector('.port-change-notice')).toBeNull();
+    await act(async () => root?.unmount());
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    expect(document.querySelector('.port-change-notice')).toBeNull();
+    await act(async () =>
+      update({ ...snapshot, network: { ...snapshot.network, portChange: { previous: 7890, id: 2 } } })
+    );
+    expect(document.querySelector('.port-change-notice')).not.toBeNull();
+    localStorage.removeItem('youyu:acknowledged-port-change');
+  });
+
   it('offers a retry if the first read stalls and ignores its late result', async () => {
     vi.useFakeTimers();
     let resolve!: (snapshot: AppSnapshot) => void;

@@ -166,6 +166,8 @@ export type RuntimeStats = {
   downloadPerSecond?: number;
 };
 
+export type PortChange = { previous: number; id: number };
+
 export type NetworkOverview = {
   exits?: ServiceExit[];
   checkingExit?: boolean;
@@ -175,6 +177,7 @@ export type NetworkOverview = {
   dnsMode?: string;
   dnsEndpoint?: string;
   mixedPort?: number;
+  portChange?: PortChange;
   lanAddresses?: string[];
 };
 

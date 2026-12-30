@@ -37,6 +37,7 @@ tun:
   auto-route: true
   auto-detect-interface: true
   strict-route: true
+  route-exclude-address: ["224.0.0.0/4", "255.255.255.255/32", "ff00::/8"]
   dns-hijack: ["any:53", "tcp://any:53"]
 dns:
   enable: true
@@ -99,11 +100,12 @@ func relayReady() bool {
 }
 
 type activeRelay struct {
-	lock    *os.File
-	owner   windows.Handle
-	dir     string
-	release func()
-	done    chan struct{}
+	discoveryWarning bool
+	lock             *os.File
+	owner            windows.Handle
+	dir              string
+	release          func()
+	done             chan struct{}
 }
 
 func (r *activeRelay) stop(ctx context.Context, ready func() bool) {
@@ -273,7 +275,11 @@ func servePipeSession(parentCtx context.Context, pipe, parent windows.Handle, ho
 					if relay == nil {
 						continue
 					}
-					if err := sendResponse(sessionCtx, pipe, respOK); err != nil {
+					status := respOK
+					if relay.discoveryWarning {
+						status = respDiscoveryWarning
+					}
+					if err := sendResponse(sessionCtx, pipe, status); err != nil {
 						relay.stop(context.Background(), hooks.ready)
 						return err
 					}
@@ -450,6 +456,7 @@ func startRelay(
 	defer deadline.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
+	discoveryAttempts := 0
 
 	for {
 		select {
@@ -484,6 +491,14 @@ func startRelay(
 				return nil, false, errPeer
 			}
 			if relayReady() {
+				// On-link routes can appear just after the first interface address.
+				if err := preferPhysicalDiscovery(); err != nil {
+					discoveryAttempts++
+					if discoveryAttempts < 4 && errors.Is(err, errNotReady) {
+						continue
+					}
+					candidate.discoveryWarning = true
+				}
 				return candidate, false, nil
 			}
 		}

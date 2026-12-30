@@ -108,6 +108,8 @@ func realCore(t testing.TB) (*Service, *privateNetwork) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Parallel isolated cores must not intercept applications configured for 7890.
+	s.mihomo.firstAutoPort = 0
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
 			t.Error(err)

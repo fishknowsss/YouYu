@@ -85,7 +85,8 @@ func buildAIFallbackGroup(usableNodes []string, providerNames []string) map[stri
 	}
 	group := map[string]any{
 		"name": aiFallbackGroupName, "type": "url-test", "hidden": true,
-		"url": secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
+		"youyu-keep-active": true,
+		"url":               secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
 		"interval": nodeHealthCheckIntervalSec, "tolerance": autoSelectToleranceMs, "lazy": true,
 	}
 	if len(usableNodes) > 0 {

@@ -245,11 +245,17 @@ describe('Settings tabs and controls', () => {
     expect(writeText).toHaveBeenCalledWith('192.168.1.24:7890');
 
     await openAdvanced(container);
+    const pinPort = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '固定'
+    );
+    await act(async () => pinPort!.click());
+    expect(onSave).toHaveBeenCalledWith({ customMixedPort: 7890 });
     const customPortRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '自定义'
     );
     await act(async () => customPortRadio?.click());
     const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
+    expect(portInput.value).toBe('7890');
     const applyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (btn) => btn.textContent === '应用'
     );

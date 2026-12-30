@@ -2,16 +2,16 @@
 
 当前公开版本为 [2.5.3](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.3)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 未发布
+## 2.5.4 待发布
 
-- [发布流程](docs/release-packaging.md#从客户端提交连续执行)支持从精确客户端提交自动衔接和按回执恢复。并行取回封存文件和托管重建补丁，正式归档再独立重建。托管双端保留连续两轮三源验收，公开后补验安装与回退，官网就绪后核对真实 Chrome 下载。仅改工程流程，不发客户端。
-- [2.5.3 只读演练](https://github.com/fishknowsss/YouYu/actions/runs/52754099208)全部 12 项通过。对照包含两端无缓存构建、历史七个补丁、公开包升级、1 MiB 续传、Windows 卸载和官网四个入口。并行实现首版在 Windows 误用 MSYS tar，调整 PATH 又影响 shell，最终由 Node 使用原生工具启动。没有重签、写生产或重新发布。
-- [同场构建对照](https://github.com/fishknowsss/YouYu/actions/runs/52754840024)使用相同客户端和三基底。带内核本机全检关闭工具缓存从 56.61 秒到 46.40 秒。755 条 Go 通过与 12 条条件跳过逐名相同，原 485 条 Vitest 全保留，另增 4 条。原主干一次热测重绑端口提示占用，单项 15 轮和原全量两轮复测通过，未确认占用来源。
-
+- 首次自动监听优先 7890，已有自动端口按合法范围复用。固定当前端口和转回自动只改偏好。自建自动组有双向 TCP 连接时保留健康出口，手动选择和失效切换优先。深度诊断按活动连接与内核错误分别统计。
+- TUN 排除组播和有限广播，Windows 仅降低已核验的 YouYu 虚拟网卡上系统自动发现路由的优先级。仍需在有授权的 Windows TUN 和拓竹真机上复核。
+- Windows 隔离局域网模拟 50 轮通过，覆盖错选网卡、发现、加密控制和被动数据传输。真实内核回环测试 3 轮通过，每轮 8 路 WebSocket 各收发 32 次，期间固定端口并转回自动。
 - 订阅和备份保存失败只回收本次新增且无引用的原文。手动修复先复核内核，单次 DNS 刷新失败不再中断正常连接。线路质量定时写盘移出流量结算锁，换订阅前保存旧线路记录。
 - 只对两端明确的中转名称推断落地地区，实测出口优先。保留混合订阅的保守过滤和手选策略。规则在导入时规范化，改普通偏好不再重复处理整张规则表。
 - Windows 启动保留无关的普通文件，更新和卸载仍要求明确归属。Mac 重开验收收到窗口恢复不透明的通知后再检查窗口和页面，保留原时限。
 - 预部署前复查依赖。公开后的七项资产和加速源核验拆为可独立重跑的只读任务。
+- 本机 Mac 通过内核归档、端口冲突与复用、慢握手 HTTPS 和 8 路 WebSocket 竞态、实窗、4096 节点、明暗主题、载荷与产品验收。独立休眠重开 10 轮最慢 172 毫秒。临时镜像、签名更新与失败回退通过。托管 TUN 新增三轮启停前后 SSDP、mDNS 和有限广播出口核对。
 
 ## 2.5.3 客户端改动
 
@@ -39,6 +39,10 @@
 
 ## 开发与验证
 
+- [发布流程](docs/release-packaging.md#从客户端提交连续执行)支持从精确客户端提交自动衔接和按回执恢复。并行取回封存文件和托管重建补丁，正式归档再独立重建。托管双端保留连续两轮三源验收，公开后补验安装与回退，官网就绪后核对真实 Chrome 下载。正式执行时将同一客户端提交号传给托管 Mac TUN，工作流核对主干和验证结果。
+- [2.5.3 只读演练](https://github.com/fishknowsss/YouYu/actions/runs/52754099208)全部 12 项通过。对照包含两端无缓存构建、历史七个补丁、公开包升级、1 MiB 续传、Windows 卸载和官网四个入口。并行实现首版在 Windows 误用 MSYS tar，调整 PATH 又影响 shell，最终由 Node 使用原生工具启动。没有重签、写生产或重新发布。
+- [同场构建对照](https://github.com/fishknowsss/YouYu/actions/runs/52754840024)使用相同客户端和三基底。带内核本机全检关闭工具缓存从 56.61 秒到 46.40 秒。755 条 Go 通过与 12 条条件跳过逐名相同，原 485 条 Vitest 全保留，另增 4 条。原主干一次热测重绑端口提示占用，单项 15 轮和原全量两轮复测通过，未确认占用来源。
+
 - 2.5.1 未公开。预部署时 [开发依赖检查](https://github.com/fishknowsss/YouYu/actions/runs/52734015360) 两次拦下 minimatch 11.0.13。保留原标签，撤回预部署补丁，更新 ESLint 依赖链后以 2.5.2 重新构建和签名。
 
 - 按场景整理旧版回归，保留测试名称与索引。窗口接口按 Go 语法树和 TS 类型核对，规则直接比对客户端生成结果与下载服务。Windows 本地交叉检查另编译并检查注入浏览器事件的正式变体。
@@ -55,7 +59,6 @@
 - 公开七项文件与封存原件逐字节一致。[双端公开安装、跨版升级、回退、续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52748307248)通过。保留 2.5.2 补丁。[官方渠道与 Chrome 下载验收](https://github.com/fishknowsss/YouYu/actions/runs/52748366333)覆盖两端的首屏和下载区。
 - [2.5.2](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.2)（2026-12-30，`85a0330`）通过[双端 12 项检查](https://github.com/fishknowsss/YouYu/actions/runs/52734654295)和[真实 Mac TUN](https://github.com/fishknowsss/YouYu/actions/runs/52735194645)。[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52735575093)后预部署七个补丁，18 个新旧补丁在三源连续两轮完整与续传验收通过后公开。
 - [发布工作流](https://github.com/fishknowsss/YouYu/actions/runs/52739235971)公开后，加速源的 Windows 更新描述在 75 秒内仍指向 2.5.0。七项公开文件与封存原件逐字节相同。待两端描述与签名原件相同后，在本机和[独立托管任务](https://github.com/fishknowsss/YouYu/actions/runs/52740098748/job/163230864815)用原门禁复验通过，未重发。[双端安装、跨版更新、回退、续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52739638375)通过。保留 2.5.0 补丁。
-- [2.5.0](docs/archive/LOG-2.5.0.md)（2026-12-29，`c54a6b9`）更新首页航线、节点与连接列表、设置和官网。[七项资产发布](https://github.com/fishknowsss/YouYu/actions/runs/52386723090)后，已核对[双端升级、回退、断点续传和 Windows 卸载](https://github.com/fishknowsss/YouYu/actions/runs/52387186778)。保留 2.4.13 补丁。
 
 ## 历史入口
 

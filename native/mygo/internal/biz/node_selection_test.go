@@ -230,7 +230,7 @@ rules: ["MATCH,节点选择"]
 	}
 	nextSettings := prev
 	nextSettings.Strategy, nextSettings.SelectedNode = "manual", "local-b"
-	plan := buildSettingsPlan(prev, nextSettings, AppSettingsInput{}, "", true)
+	plan := buildSettingsPlan(prev, nextSettings, AppSettingsInput{}, "", true, 0)
 	svc.lifecycleMu.Lock()
 	err = svc.executeSettingsPlanLocked(t.Context(), &plan, nil, reject)
 	svc.lifecycleMu.Unlock()

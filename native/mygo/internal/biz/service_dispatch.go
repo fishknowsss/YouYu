@@ -168,6 +168,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			network.Exits = exits
 			network.CheckingExit = s.exitCancel != nil && network.PublicIP == ""
 		}
+		network.PortChange = s.portChange
 		s.stateMu.Unlock()
 		if changed {
 			if !direct {
@@ -1080,8 +1081,12 @@ type settingsPlan struct {
 	source     subscriptionSource
 }
 
-func buildSettingsPlan(prev, next AppSettings, in AppSettingsInput, intent string, wasRunning bool) settingsPlan {
+func buildSettingsPlan(prev, next AppSettings, in AppSettingsInput, intent string, wasRunning bool, activePort int) settingsPlan {
 	diff := compareSettings(&prev, &next, in.SubscriptionURL != nil)
+	if diff.port && wasRunning && activePort > 0 && (next.CustomMixedPort == activePort || next.CustomMixedPort == 0) {
+		diff.port = false
+		diff.desktopUI = true
+	}
 	source := currentSubscription
 	if diff.source && next.ManualNodeLinks() == "" {
 		source = refreshSubscription
@@ -1246,7 +1251,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if err != nil {
 			return err
 		}
-		plan = buildSettingsPlan(before, after, in, intent, s.isRunning())
+		plan = buildSettingsPlan(before, after, in, intent, s.isRunning(), s.mihomo.Ports().MixedPort)
 		return ctx.Err()
 	}
 	if err := recomputePlan(); err != nil {
@@ -1305,6 +1310,14 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 
 	if err = s.executeSettingsPlanLocked(ctx, &plan, response, commit); err != nil {
 		return AppSnapshot{}, err
+	}
+	if !plan.diff.port && plan.prev.CustomMixedPort != plan.next.CustomMixedPort {
+		if plan.next.CustomMixedPort == 0 {
+			s.mihomo.rememberAutoPort(plan.prev.CustomMixedPort)
+		}
+		s.stateMu.Lock()
+		s.portChange = nil
+		s.stateMu.Unlock()
 	}
 
 	if plan.diff.source || plan.diff.subURLInput {

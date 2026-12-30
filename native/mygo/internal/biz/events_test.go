@@ -113,6 +113,32 @@ func TestTransitionPreferences(t *testing.T) {
 		t.Fatal("lost preferences", err)
 	}
 }
+func TestStreamDiagnosticSummary(t *testing.T) {
+	summary := streamSummary([]ActiveConnection{
+		{Network: "tcp", Host: "private.ChatGPT.com.", Upload: 1, Download: 3},
+		{Network: "TCP", Process: "Codex.exe", Upload: 4},
+		{Network: "tcp", Host: "api.openai.com"},
+		{Network: "tcp", Host: "notopenai.com", Upload: 100},
+		{Network: "tcp", Host: "chatgpt.com.example", Download: 1},
+		{Network: "udp", Host: "openai.com", Upload: 1, Download: 1},
+	})
+	if strings.Contains(summary, "private") || !strings.Contains(summary, "双向有数据 1  仅发出 1  其他 1") {
+		t.Fatal(summary)
+	}
+	var failures upstreamErrors
+	for _, line := range []string{
+		"--> chatgpt.com:443 error: TLS handshake timeout",
+		"--> api.openai.com:443 error: deadline exceeded",
+		"--> CHATGPT.COM:443 error: read: connection reset by peer",
+		"--> other.example:443 error: openai.com timeout",
+	} {
+		failures.observe(line)
+	}
+	if failures != (upstreamErrors{1, 1, 1}) {
+		t.Fatal(failures)
+	}
+}
+
 func TestConnectionDiagnosticExport(t *testing.T) {
 	s := isolatedService(t, t.TempDir())
 	defer s.Close()

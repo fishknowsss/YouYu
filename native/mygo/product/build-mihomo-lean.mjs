@@ -225,6 +225,22 @@ try {
       'if reuseHealth {\n\t\t\tgroupOption.Interval = 0\n\t\t} else if groupOption.Type != "select" && groupOption.Type != "relay" {'
     ]
   );
+  patchSource(
+    'adapter/outboundgroup/urltest.go',
+    [
+      'type URLTestOption struct {',
+      'type URLTestOption struct {\n\tKeepActive bool `group:"youyu-keep-active,omitempty"`'
+    ],
+    ['type URLTest struct {', 'type URLTest struct {\n\tkeepActive bool'],
+    [
+      'tolerance:      urlTestOption.Tolerance,',
+      'tolerance:      urlTestOption.Tolerance,\n\t\tkeepActive: urlTestOption.KeepActive,'
+    ],
+    [
+      '\t\t// tolerance',
+      '\t\tif u.keepActive && u.fastNode != nil && u.fastNode != fast && u.keepCurrent(proxies) {\n\t\t\treturn u.fastNode, nil\n\t\t}\n\t\t// tolerance'
+    ]
+  );
   // In this revision StackDevice.Start only queues EventUp. The send worker
   // drops packets until Device.Up has actually started the configured peers.
   patchSource(
@@ -374,6 +390,7 @@ try {
     'adapter/outboundgroup/parser.go lets hidden URLTest groups opt into shared probe history without a second scheduled sweep.',
     'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
     'hub/executor/executor.go signals readiness after the tunnel starts handling user traffic. Configuration changes use the authenticated API.',
+    'Managed URL tests can retain a healthy outlet while it carries a bidirectional TCP connection in the same group.',
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
@@ -414,6 +431,7 @@ try {
         '-trimpath',
         '-run',
         '^TestYouYu',
+        './adapter/outboundgroup',
         './component/fakeip',
         './hub/route',
         './tunnel',

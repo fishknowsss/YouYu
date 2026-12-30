@@ -355,6 +355,20 @@ switch (action) {
       break;
     }
     if (action === 'ci-race') {
+      const continuity = [
+        'TestLiveProxyPortReuseAndConflict',
+        'TestLiveSlowProxyHandshake/HTTPS',
+        'TestLiveSlowProxyHandshake/WSS',
+        'TestLiveQualityHistoryAndAISettings'
+      ];
+      const platformChecks = ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'];
+      if (win)
+        platformChecks.push(
+          'TestLANDeviceContinuity',
+          'TestDiscoveryRouteOwnership',
+          'TestRestrictedRelayConfiguration',
+          'TestWindowsCorePortOwnershipAndRelaySyntax'
+        );
       const packages = run(
         'go',
         ['list', '-race', './internal/update', './internal/biz', './internal/delta', './...'],
@@ -376,14 +390,14 @@ switch (action) {
         const filter = '^(' + long.join('|') + ')$';
         await Promise.all([
           testBinary(raceBinary, '-test.run=' + filter, long, 'internal/biz'),
-          testBinary(raceBinary, '-test.skip=' + filter, ['TestLiveAutomaticChoice'], 'internal/biz'),
-          goTest(['-race', ...packages], ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'])
+          testBinary(raceBinary, '-test.skip=' + filter, ['TestLiveAutomaticChoice', ...continuity], 'internal/biz'),
+          goTest(['-race', ...packages], platformChecks)
         ]);
       } else {
         await goTest(['-race', update], ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']);
         await goTest(
           ['-race', ...packages],
-          ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPlanBeforeInspectRunsUnderLockAndRollsBack']
+          ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', ...continuity, ...platformChecks]
         );
       }
     } else if (action !== 'ci-tagged') {

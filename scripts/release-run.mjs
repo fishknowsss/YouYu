@@ -178,7 +178,7 @@ export async function release(client, dir) {
       if ((await latest()).tag_name !== 'v' + json('site/published.json').version)
         throw new Error('公开版本与预期基线不符');
       await together(run('validate', 'validate', client, null, ['desktop']), prepareLocal());
-      await run('tun', 'check-mac-tunnel', client, {}, ['tunnel']);
+      await run('tun', 'check-mac-tunnel', client, { commit: client }, ['tunnel']);
       await npm('audit');
       exact(client);
       if (!state.tagging) {

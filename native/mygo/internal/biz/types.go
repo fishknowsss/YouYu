@@ -357,6 +357,11 @@ type RuntimeStats struct {
 	DownloadPerSecond int64 `json:"downloadPerSecond"`
 }
 
+type PortChange struct {
+	Previous int   `json:"previous"`
+	ID       int64 `json:"id"`
+}
+
 type NetworkOverview struct {
 	Exits        []ServiceExit `json:"exits,omitempty"`
 	CheckingExit bool          `json:"checkingExit,omitempty"`
@@ -366,6 +371,7 @@ type NetworkOverview struct {
 	DNSMode      string        `json:"dnsMode,omitempty"`
 	DNSEndpoint  string        `json:"dnsEndpoint,omitempty"`
 	MixedPort    int           `json:"mixedPort,omitempty"`
+	PortChange   *PortChange   `json:"portChange,omitempty"`
 	LANAddresses []string      `json:"lanAddresses,omitempty"`
 }
 

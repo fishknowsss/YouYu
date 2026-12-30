@@ -118,6 +118,44 @@ func TestRuntimePortsBothSequencesBlocked(t *testing.T) {
 	}
 }
 
+func TestAutomaticPortHistory(t *testing.T) {
+	m := NewMihomoProcess("", t.TempDir(), nil, nil, nil)
+	if err := os.MkdirAll(m.workDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if m.firstAutoPort != 7890 || m.lastAutoPort() != 0 {
+		t.Fatal("unexpected first launch preference")
+	}
+	for _, port := range []int{7890, 21404, 49155, 65535, 11434} {
+		m.rememberAutoPort(port)
+		if m.lastAutoPort() != port {
+			t.Fatal("lost previous automatic port", port)
+		}
+	}
+	for _, bad := range []string{"65536", "80", "-1", "123456", "abc"} {
+		if err := os.WriteFile(filepath.Join(m.workDir(), "auto-port"), []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if m.lastAutoPort() != 0 {
+			t.Fatal("accepted invalid port", bad)
+		}
+	}
+	saved := allocateRuntimePortsFn
+	defer func() { allocateRuntimePortsFn = saved }()
+	failure := errors.New("no controller available")
+	allocateRuntimePortsFn = func(custom int, lan bool, used ...int) (RuntimePorts, error) {
+		if custom != 7890 {
+			t.Fatal("unexpected fallback for controller error")
+		}
+		return RuntimePorts{}, failure
+	}
+	var lease startPortLease
+	defer lease.release()
+	if _, err := lease.automatic(7890, false); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+}
+
 func TestLiveProxyPortReuseAndConflict(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +168,9 @@ func TestLiveProxyPortReuseAndConflict(t *testing.T) {
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
-	callSnapshot(t, s, "start", "[]")
+	if snap := callSnapshot(t, s, "start", "[]"); snap.Network.PortChange != nil {
+		t.Fatal("spurious port change")
+	}
 	first := s.MixedPort()
 	callSnapshot(t, s, "stop", "[]")
 	callSnapshot(t, s, "start", "[]")
@@ -144,9 +184,16 @@ func TestLiveProxyPortReuseAndConflict(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.mihomo.workDir(), "auto-port"), []byte(strconv.Itoa(busy)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	callSnapshot(t, s, "start", "[]")
-	if s.MixedPort() == busy || s.mihomo.lastAutoPort() != s.MixedPort() {
+	changed := callSnapshot(t, s, "start", "[]")
+	if change := changed.Network.PortChange; change == nil || change.Previous != busy || change.ID <= 0 {
+		t.Fatal("missing conflict notice", change)
+	}
+	if changed.Network.MixedPort != s.MixedPort() || s.MixedPort() == busy || s.mihomo.lastAutoPort() != s.MixedPort() {
 		t.Fatal("occupied port not replaced")
+	}
+	fixed := callSnapshot(t, s, "saveSettings", fmt.Sprintf(`[{"customMixedPort":%d},"advanced-save"]`, s.MixedPort()))
+	if fixed.Network.PortChange != nil || fixed.Features.CustomMixedPort != s.MixedPort() {
+		t.Fatal("stale conflict or pin failed")
 	}
 	callSnapshot(t, s, "stop", "[]")
 	st.CustomMixedPort = busy

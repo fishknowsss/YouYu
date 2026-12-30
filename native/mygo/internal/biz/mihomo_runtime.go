@@ -95,6 +95,7 @@ type MihomoProcess struct {
 	done             chan struct{}
 	stopping         bool
 	ports            RuntimePorts
+	firstAutoPort    int
 	secret           string
 	loadedSubURL     string
 	loadedProfileID  string
@@ -140,6 +141,7 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 	}
 	return &MihomoProcess{
 		binaryPath:       binaryPath,
+		firstAutoPort:    firstMixedPort,
 		userDataDir:      userDataDir,
 		platform:         platform,
 		logLine:          logLine,
@@ -310,7 +312,7 @@ func allocateStartupPorts(customMixedPort int, allowLan bool, used ...int) (Runt
 func (m *MihomoProcess) lastAutoPort() int {
 	data, err := regularFile(filepath.Join(m.workDir(), "auto-port"), 5)
 	n, parseErr := strconv.Atoi(string(data))
-	if err != nil || parseErr != nil || !isPreferredAutoPort(n) {
+	if err != nil || parseErr != nil || !validCustomPort(n) {
 		return 0
 	}
 	return n
@@ -324,11 +326,11 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, source 
 		// Long-lived HTTP clients may cache their original proxy URL. Only
 		// the public mixed port is sticky, and never at the expense of a bind check.
 		if settings.CustomMixedPort == 0 {
-			if hint := m.lastAutoPort(); hint != 0 {
-				if ports, err := lease.allocate(hint, settings.AllowLan); err == nil {
-					return ports, nil
-				}
+			hint := m.lastAutoPort()
+			if hint == 0 {
+				hint = m.firstAutoPort
 			}
+			return lease.automatic(hint, settings.AllowLan)
 		}
 		return lease.allocate(settings.CustomMixedPort, settings.AllowLan)
 	}
@@ -529,12 +531,18 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, candid
 	return nil
 }
 
-func (m *MihomoProcess) rememberStart(candidate *configurationCandidate, automaticPort bool) {
-	if automaticPort && m.lastAutoPort() != candidate.ports.MixedPort {
-		if err := writeFileAtomic(filepath.Join(m.workDir(), "auto-port"), []byte(strconv.Itoa(candidate.ports.MixedPort))); err != nil && m.logLine != nil {
+func (m *MihomoProcess) rememberAutoPort(port int) int {
+	previous := m.lastAutoPort()
+	if previous != port {
+		if err := writeFileAtomic(filepath.Join(m.workDir(), "auto-port"), []byte(strconv.Itoa(port))); err != nil && m.logLine != nil {
 			m.logLine("无法记住自动端口，下次启动时可能变化")
 		}
+		return previous
 	}
+	return 0
+}
+
+func (m *MihomoProcess) rememberStart(candidate *configurationCandidate) {
 	if err := m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
 		m.logLine("无法保存已验证的订阅")
 	}

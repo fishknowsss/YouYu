@@ -26,6 +26,7 @@ export async function testArchive(source, runPackages) {
           '-trimpath',
           '-run',
           '^TestYouYu',
+          './adapter/outboundgroup',
           './component/fakeip',
           './hub/route',
           './tunnel',
@@ -34,6 +35,7 @@ export async function testArchive(source, runPackages) {
         ],
         [
           'TestYouYuPersistentPairs',
+          'TestYouYuActiveSessions',
           'TestYouYuUpdate',
           'TestYouYuDialFailures',
           'TestYouYuMemory',
