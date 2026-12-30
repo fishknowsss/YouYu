@@ -19,6 +19,15 @@ import (
 // Use the actual distribution files on a tag. Validate exercises the same
 // replacement and rollback path using disposable media from its native build.
 func TestMacDistribution(t *testing.T) {
+	if os.Getenv("YOUYU_PREVIOUS_VERSION") != "" {
+		t.Run("same", func(t *testing.T) { macDistribution(t, "") })
+		t.Run("upgrade", func(t *testing.T) { macDistribution(t, os.Getenv("YOUYU_PREVIOUS_VERSION")) })
+		return
+	}
+	macDistribution(t, "")
+}
+
+func macDistribution(t *testing.T, previous string) {
 	dist, distribution := os.LookupEnv("YOUYU_TEST_MAC_DIST")
 	src := os.Getenv("YOUYU_TEST_APP_DIR")
 	if !distribution && src == "" {
@@ -145,7 +154,22 @@ func TestMacDistribution(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(data), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := install.Launch(t.Context(), entry, version); err != nil {
+	initial := version
+	if previous != "" {
+		if !distribution || previous == version || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+			t.Fatal("requires isolated previous release")
+		}
+		if err := os.Rename(app, filepath.Join(root, "target.app")); err != nil {
+			t.Fatal(err)
+		}
+		run("/usr/bin/ditto", os.Getenv("YOUYU_PREVIOUS_BUNDLE"), app)
+		run("/usr/bin/codesign", "--verify", "--strict", "--deep", app)
+		if _, err := bundle.Inspect(app, bundle.Mac, previous); err != nil {
+			t.Fatal(err)
+		}
+		initial = previous
+	}
+	if err := install.Launch(t.Context(), entry, initial); err != nil {
 		t.Fatal("disk image app", err)
 	}
 	for i := range 3 {
@@ -189,6 +213,12 @@ func TestMacDistribution(t *testing.T) {
 	}
 	if b, err := os.ReadFile(data); err != nil || string(b) != "preserve" {
 		t.Fatal("rollback modified profile", err)
+	}
+	if previous != "" {
+		if _, err := bundle.Inspect(app, bundle.Mac, previous); err != nil {
+			t.Fatal(err)
+		}
+		t.Log("restored", previous, "after failed launch of", version)
 	}
 	if err := os.Remove(data); err != nil {
 		t.Fatal(err)

@@ -1,3 +1,4 @@
+import { parallel } from './release-transfer.mjs';
 import { replaceSiteFiles } from './site-update-files.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -61,7 +62,7 @@ function publishedReleases() {
   );
 }
 
-function publishedBases(version, rehearsal, tags = publishedReleases()) {
+export function publishedBases(version, rehearsal, tags = publishedReleases()) {
   if (tags[0]?.isLatest !== true) throw new Error('最新正式版本与发布列表不符');
   if (rehearsal && tags[0].tagName === 'v' + version) tags.shift();
   const versions = tags.slice(0, maxBases).map(({ tagName }) => /^v(\d+\.\d+\.\d+)$/.exec(tagName)?.[1]);
@@ -117,7 +118,7 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
     const old = join(oldDir, base.file);
     verifyBase(JSON.parse(await readFile(join(oldDir, base.feed), 'utf8')), target, from, await digest(old), publicKey);
     const info = join(work, 'content.json');
-    execFileSync(
+    await promisify(execFile)(
       'go',
       [
         '-C',
@@ -136,7 +137,7 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
         ...(legacy ? ['-out', resolve(legacy)] : []),
         ...(content ? ['-content', resolve(content), '-info', info] : [])
       ],
-      { stdio: 'inherit' }
+      { windowsHide: true }
     );
     const result = {};
     if (legacy) result.delta = { from, ...(await digest(legacy)) };
@@ -158,8 +159,7 @@ export async function prepareDelta({ version, bases, target, dir, archiveRoot, p
   if (!entry) throw new Error('增量平台无效');
   const current = join(dir, entry.file);
   const full = await digest(current);
-  // Download the pinned bases concurrently. Keep the CPU-heavy replay serial
-  // and do not leave temporary downloads running if another base fails.
+  // Join every child, including on failure. Each base uses its own files.
   const completed = await Promise.allSettled(
     checkBases(version, bases).map((from) =>
       makePatches({
@@ -190,7 +190,7 @@ export function deltaFile({ sha256, size }) {
   return sha256 + '-' + size + '.yyd';
 }
 
-function windowsContent(bytes, version) {
+export function windowsContent(bytes, version) {
   if (legacyPatch('windows-x64', version)) {
     // Rehearsals with archived installers use the original single gzip member.
     const marker = Buffer.from('1f8b08000000000002ff', 'hex');
@@ -329,29 +329,33 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
     directory,
     (name) => /^[a-f0-9]{64}-[1-9]\d{0,7}\.yyd$/.test(name),
     async (staging) => {
+      const jobs = [];
       for (const { target, file, feed } of desktopFiles(version).files) {
         const { delta, deltas = [] } = JSON.parse(await readFile(join(releaseDir, feed), 'utf8'));
         const bases = new Set([...(delta ? [delta.from] : []), ...deltas.map((d) => d.from)]);
         for (const from of bases) {
           const legacy = delta?.from === from ? delta : undefined;
           const content = deltas.find((item) => item.from === from);
-          const rebuilt = await makePatches({
-            target,
-            version,
-            from,
-            archiveRoot,
-            current: join(releaseDir, file),
-            publicKey,
-            legacy: legacy && join(staging, deltaFile(legacy)),
-            content: content && join(staging, deltaFile(content))
+          jobs.push(async () => {
+            const rebuilt = await makePatches({
+              target,
+              version,
+              from,
+              archiveRoot,
+              current: join(releaseDir, file),
+              publicKey,
+              legacy: legacy && join(staging, deltaFile(legacy)),
+              content: content && join(staging, deltaFile(content))
+            });
+            for (const [name, patch] of Object.entries(rebuilt)) {
+              const signed = name === 'delta' ? legacy : content;
+              if (Object.keys(patch).some((key) => patch[key] !== signed[key]))
+                throw new Error('重建的增量文件不匹配 ' + target + ' ' + from);
+            }
           });
-          for (const [name, patch] of Object.entries(rebuilt)) {
-            const signed = name === 'delta' ? legacy : content;
-            if (Object.keys(patch).some((key) => patch[key] !== signed[key]))
-              throw new Error('重建的增量文件不匹配 ' + target + ' ' + from);
-          }
         }
       }
+      await parallel(jobs, 2, (job) => job());
     }
   );
 }
@@ -366,13 +370,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         ? publishedBases(version, true, JSON.parse(process.env.YOUYU_VALIDATE_RELEASES))
         : releaseBases(version, process.env.YOUYU_DELTA_BASES);
     const archiveRoot =
-      process.env.GITHUB_WORKFLOW === 'Validate' && target === 'windows-x64' && process.env.RUNNER_TEMP
+      process.env.RUNNER_TEMP &&
+      (process.env.YOUYU_PREFETCH_RELEASE === '1' ||
+        (process.env.GITHUB_WORKFLOW === 'Validate' && target === 'windows-x64'))
         ? join(process.env.RUNNER_TEMP, 'youyu-bases')
         : undefined;
     if (process.argv.includes('--sample-base'))
       console.log(bases.find((from) => !requiresFullInstaller(target, from, version)) ?? '');
     else if (process.argv.includes('--prefetch')) {
-      if (!archiveRoot) throw new Error('仅在 Windows Validate 预取更新基底');
+      if (!archiveRoot) throw new Error('需要隔离的预取目录');
       await Promise.all(
         bases.map((from) =>
           downloadBase(
@@ -382,7 +388,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           )
         )
       );
-      console.log('Prefetched Windows bases', bases.join(','));
+      console.log('Prefetched bases', target, bases.join(','));
     } else await prepareDelta({ version, target, bases, archiveRoot, dir: resolve('out/desktop', target) });
   }
 }

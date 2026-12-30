@@ -194,6 +194,8 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
     }
     await verifyReleaseSha256Manifest(options);
     const hits: string[] = [];
+    const waiting = new Map<string, string>();
+    const ranges: string[] = [];
     const descriptions: string[] = [];
     const wire = (url: string) => patches.find((data) => url.endsWith(sha(data) + '-' + data.length + '.yyd'))!;
     const assets = await Promise.all(
@@ -227,14 +229,18 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
             }
             await copyFile(join(root, basename(new URL(url).pathname)), dest);
           },
-          verifyDeltaRange: async (url, _, expected) => {
-            expect(url).toBe(hits.at(-1));
+          verifyDeltaRange: async (url, dest, expected) => {
+            expect(waiting.get(dest)).toBe(url);
+            expect(waiting.delete(dest)).toBe(true);
+            ranges.push(url);
             expect(expected.equals(wire(url))).toBe(true);
           },
           downloadLargeFile: async (url, dest) => {
             if (url.endsWith('.yyd')) {
               hits.push(url);
               await writeFile(dest, wire(url));
+              expect(waiting.has(dest + '.range')).toBe(false);
+              waiting.set(dest + '.range', url);
             } else await copyFile(join(root, basename(url)), dest);
           }
         }
@@ -245,6 +251,8 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         .flatMap((host) => ['mac-arm64', 'windows-x64'].map((platform) => host + '/feeds/latest-' + platform + '.json'))
         .sort()
     );
+    expect(waiting.size).toBe(0);
+    expect(ranges.sort()).toEqual([...hits].sort());
     expect(hits).toEqual(
       patches.flatMap((part) =>
         ['https://youyu.fishknowsss.com', 'https://dl.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(

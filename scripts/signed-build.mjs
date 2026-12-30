@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { candidate, inspectSite, stagePath } from './patch-set.mjs';
 
+import { downloadBuild } from './release-transfer.mjs';
+
 const repository = 'fishknowsss/YouYu';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const get = (path, field) =>
@@ -65,9 +67,7 @@ async function fetchBuild(build) {
   );
   const temp = await mkdtemp(join(root, '.sealed-'));
   try {
-    execFileSync('gh', ['run', 'download', build, '--repo', repository, '--name', name, '--dir', temp], {
-      stdio: 'inherit'
-    });
+    await downloadBuild(build, name, temp);
     const next = await candidate({ version, releaseDir: temp });
     if (git('rev-parse', 'HEAD') !== sha) {
       await inspectSite(root, { version, next });

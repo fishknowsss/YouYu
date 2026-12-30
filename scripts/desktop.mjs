@@ -251,6 +251,19 @@ switch (action) {
     go('vet', './...');
     go('vet', '-tags', 'youyucheck', './...');
     break;
+  case 'published-install':
+  case 'published-uninstall':
+  case 'published-legacy': {
+    if (!win || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.YOUYU_CI_STANDARD_USER !== '1')
+      throw new Error('需要托管 Windows 普通用户');
+    const required =
+      action === 'published-install'
+        ? ['TestWindowsInstallLifecycle/same', 'TestWindowsInstallLifecycle/upgrade', 'TestWindowsStartupTray']
+        : [action === 'published-legacy' ? 'TestLegacyResidue' : 'TestRealUninstall'];
+    const filter = '^(' + [...new Set(required.map((s) => s.split('/')[0]))].join('|') + ')$';
+    await goTest(['-timeout=4m', '-run', filter, './internal/install'], required);
+    break;
+  }
   case 'install': {
     if (!win) throw new Error('此项使用 Windows 原生安装器');
     // Distribution tests supply an installer. Compare its payload with

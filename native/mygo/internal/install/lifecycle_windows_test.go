@@ -22,6 +22,15 @@ import (
 // Uses the unmodified GUI executable and an isolated shell link, registry key,
 // user profile, app tree and WebView2 directory. Never install to known folders.
 func TestWindowsInstallLifecycle(t *testing.T) {
+	if os.Getenv("YOUYU_PREVIOUS_VERSION") != "" {
+		t.Run("same", func(t *testing.T) { windowsLifecycle(t, "") })
+		t.Run("upgrade", func(t *testing.T) { windowsLifecycle(t, os.Getenv("YOUYU_PREVIOUS_VERSION")) })
+		return
+	}
+	windowsLifecycle(t, "")
+}
+
+func windowsLifecycle(t *testing.T, previous string) {
 	source := os.Getenv("YOUYU_TEST_APP_DIR")
 	if source == "" {
 		t.Skip("run npm run test:install after a native build")
@@ -254,10 +263,31 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		}
 		return info
 	}
-	installAndExit(reader())
+	if previous != "" {
+		if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || previous == meta.Version {
+			t.Fatal("requires isolated previous release")
+		}
+		prior, err := os.ReadFile(os.Getenv("YOUYU_PREVIOUS_BUNDLE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := bundle.WindowsFrame(prior)
+		if err != nil || len(frame) == 0 {
+			t.Fatal("previous installer payload", err)
+		}
+		next := meta.Version
+		meta.Version, plan.Version = previous, previous
+		installAndExit(bytes.NewReader(frame))
+		if _, err := bundle.Inspect(w.dir, bundle.Windows, previous); err != nil {
+			t.Fatal(err)
+		}
+		meta.Version, plan.Version = next, next
+	} else {
+		installAndExit(reader())
+	}
 	first := imageInfo()
 	// An in-place replacement must commit only after the GUI mounts. Both
-	// passes use the exact same payload, including on a signed release.
+	// passes use the same payload unless testing a public upgrade.
 	installAndExit(reader())
 	if _, err = os.Stat(filepath.Join(filepath.Dir(w.dir), ".YouYu.previous")); !os.IsNotExist(err) {
 		t.Fatal("backup retained after successful replacement", err)
@@ -265,6 +295,11 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	// Pin the old executable's file identity so a second extraction cannot
 	// masquerade as a successful rollback.
 	replaced := imageInfo()
+	if previous != "" {
+		if _, err := bundle.Inspect(w.dir, bundle.Windows, meta.Version); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if os.SameFile(first, replaced) {
 		t.Fatal("installation did not replace the original executable")
 	}

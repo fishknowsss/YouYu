@@ -41,7 +41,7 @@ func run() error {
 		return fmt.Errorf("requires an Actions desktop check")
 	}
 	switch os.Args[1] {
-	case "install", "check", "product", "hibernate":
+	case "install", "check", "product", "hibernate", "published-install", "published-uninstall", "published-legacy":
 	default:
 		return fmt.Errorf("unknown desktop check")
 	}

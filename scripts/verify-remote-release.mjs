@@ -1,3 +1,4 @@
+import { parallel } from './release-transfer.mjs';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
@@ -315,7 +316,7 @@ export async function verifyRemoteRelease({
 
     const remoteDirectory = join(temporaryDirectory, 'assets');
     await mkdir(remoteDirectory);
-    for (const name of orderAssetDownloads(expectedNames)) {
+    await parallel(orderAssetDownloads(expectedNames), 4, async (name) => {
       const asset = assets.find((candidate) => candidate.name === name);
       const destination = join(remoteDirectory, name);
       console.log(`Downloading ${name}`);
@@ -326,7 +327,9 @@ export async function verifyRemoteRelease({
       if (downloaded.size !== asset.size) {
         throw new Error(`${name} size mismatch: expected ${asset.size}, received ${downloaded.size}`);
       }
-    }
+      if (!legacyRelease(version) && !(await readFile(destination)).equals(await readFile(join(releaseDir, name))))
+        throw new Error(name + ' differs from the sealed release');
+    });
 
     const result = await verifyReleaseSha256Manifest({ releaseDir: remoteDirectory, version, publicKey });
     const localManifest = await readFile(join(releaseDir, 'SHA256SUMS.txt'));
@@ -348,6 +351,7 @@ export async function verifyRemoteRelease({
     }
     // After promotion, match the public feeds to all seven verified assets.
     if (site && !legacyRelease(version)) {
+      const probes = [];
       for (const feed of edgeLatestFeeds) {
         const description = await readFile(join(remoteDirectory, feed));
         if (!archive) {
@@ -363,16 +367,19 @@ export async function verifyRemoteRelease({
         for (const delta of legacy ? [legacy, ...deltas] : deltas) {
           const file = deltaFile(delta);
           for (const [i, origin] of patchOrigins.entries()) {
-            const path = join(temporaryDirectory, i + '-' + file);
-            await downloadAsset(origin + '/updates/' + file, path, delta.size);
-            const bytes = await readFile(path);
-            if (bytes.length !== delta.size || createHash('sha256').update(bytes).digest('hex') !== delta.sha256)
-              throw new Error('Delta mismatch: ' + origin + '/' + file);
-            await checkRange(origin + '/updates/' + file, path + '.range', bytes);
-            console.log('Verified', origin, feed, delta.from, '→', version, delta.algorithm ?? 'legacy', delta.size);
+            probes.push(async () => {
+              const path = join(temporaryDirectory, feed + '-' + i + '-' + file);
+              await downloadAsset(origin + '/updates/' + file, path, delta.size);
+              const bytes = await readFile(path);
+              if (bytes.length !== delta.size || createHash('sha256').update(bytes).digest('hex') !== delta.sha256)
+                throw new Error('Delta mismatch: ' + origin + '/' + file);
+              await checkRange(origin + '/updates/' + file, path + '.range', bytes);
+              console.log('Verified', origin, feed, delta.from, '→', version, delta.algorithm ?? 'legacy', delta.size);
+            });
           }
         }
       }
+      await parallel(probes, 4, (probe) => probe());
     }
     if (legacyRelease(version))
       for (const name of expectedChannelAssets) {

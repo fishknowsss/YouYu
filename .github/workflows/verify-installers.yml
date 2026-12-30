@@ -1,0 +1,84 @@
+name: Verify Public Installers
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: native/mygo/go.mod
+          cache-dependency-path: native/mygo/go.sum
+      - name: Verify all historical fixtures, signed bases and the current release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          go -C native/mygo mod download & modules=$!
+          node scripts/verify-installers.mjs fetch
+          wait "$modules"
+      - name: Reconstruct and resume each signed direct update and reject wrong bases
+        run: node scripts/verify-installers.mjs replay
+      - name: Verify the Mac image and rollback or unpack the exact Windows installer
+        run: node scripts/verify-installers.mjs install
+      - name: Public Windows installer, replacement, upgrade and rollback
+        if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: native/mygo
+        run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          set "TMP=%RUNNER_TEMP%"
+          set "TEMP=%RUNNER_TEMP%"
+          go run ../../scripts/desktop-ci_windows.go published-install
+      - name: Retrieve the pinned Windows GUI fixtures
+        if: runner.os == 'Windows'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 83e3acd6087da1b3c3fb78f375d948120d776ee0
+          path: gui-test
+          sparse-checkout: |
+            /.github/lab/real.go
+            /.github/lab/legacy.go
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Exercise GUI uninstall and legacy cleanup with ordinary user tokens
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "4cbbec34bac72d475d333f96f57cbae2ab6d45b854d1a1fa95e999b069c89fbf  gui-test/.github/lab/real.go" | sha256sum -c -
+          echo "5130f1ed1f220e989d9c7a971e31db4fd5638c345681d96990ab31e2c3303a56  gui-test/.github/lab/legacy.go" | sha256sum -c -
+          cp gui-test/.github/lab/real.go native/mygo/internal/install/real_uninstall_windows_test.go
+          export REAL_CASE=helper
+          go -C native/mygo run ../../scripts/desktop-ci_windows.go published-uninstall
+          sed "s/2\.4\.13/$YOUYU_PUBLIC_VERSION/g" gui-test/.github/lab/legacy.go > native/mygo/internal/install/legacy_probe_windows_test.go
+          mkdir samples
+          for v in 2.4.9 2.4.10 2.4.11; do cp "qa/archive/$v/YouYu-$v-x64.exe" samples/; done
+          cp "release/YouYu-$YOUYU_PUBLIC_VERSION-x64.exe" samples/
+          export FROM=2.4.11 TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP" YOUYU_TEST_APP_DIR="$(cygpath -w "$PWD/samples")"
+          go -C native/mygo run ../../scripts/desktop-ci_windows.go published-legacy
+      - name: Verify real download, 1 MiB interruption, mirror-only and GitHub-only recovery
+        run: node scripts/verify-installers.mjs channel

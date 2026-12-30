@@ -72,6 +72,7 @@ jobs:
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
+      YOUYU_PREFETCH_RELEASE: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -84,16 +85,21 @@ jobs:
         with:
           go-version-file: native/mygo/go.mod
           cache: false
-      - name: Install dependencies
+      - name: Build the clean core alongside dependency setup and pinned downloads
         shell: bash
-        run: |
-          go -C native/mygo mod download &
-          modules=$!
-          npm ci
-          wait "$modules"
-      - run: npm run build:core
         env:
           GH_TOKEN: ${{ github.token }}
+          YOUYU_DELTA_BASES: ${{ needs.ready.outputs.bases }}
+        run: |
+          set -euo pipefail
+          npm run build:core & core=$!
+          node scripts/update-deltas.mjs ${{ matrix.target }} --prefetch & bases=$!
+          unset GH_TOKEN
+          go -C native/mygo mod download & modules=$!
+          npm ci
+          wait "$modules"
+          wait "$bases"
+          wait "$core"
       - run: npm run dist:desktop
       - name: Verify Windows release installer
         if: runner.os == 'Windows'
@@ -141,9 +147,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in windows-x64 mac-arm64; do
-            gh run download "$GITHUB_RUN_ID" --name "source-$target-$GITHUB_RUN_ATTEMPT" --dir "out/desktop/$target"
-          done
+          set -eu
+          gh run download "$GITHUB_RUN_ID" --name "source-windows-x64-$GITHUB_RUN_ATTEMPT" --dir out/desktop/windows-x64 & win=$!
+          gh run download "$GITHUB_RUN_ID" --name "source-mac-arm64-$GITHUB_RUN_ATTEMPT" --dir out/desktop/mac-arm64
+          wait "$win"
       - name: Sign update feeds and seal manifest
         env:
           YOUYU_DELTA_BASES: ${{ needs.ready.outputs.bases }}
