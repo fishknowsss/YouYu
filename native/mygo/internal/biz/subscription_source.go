@@ -25,17 +25,52 @@ func subscriptionSourcePath(dataDir string, p SubscriptionProfile) string {
 	return filepath.Join(dataDir, "subscriptions", subscriptionPrefix(p.ID)+"."+digest+".source")
 }
 func saveSubscriptionYAML(dataDir string, p SubscriptionProfile, data []byte) error {
+	_, err := stageSubscriptionYAML(dataDir, p, data)
+	return err
+}
+
+func stageSubscriptionYAML(dataDir string, p SubscriptionProfile, data []byte) (created bool, err error) {
 	if p.ID == "" || len(data) == 0 || len(data) > maxSubscriptionBody || subscriptionDigest(data) != p.ContentHash {
-		return errors.New("订阅原文校验失败")
+		return false, errors.New("订阅原文校验失败")
 	}
 	name := subscriptionSourcePath(dataDir, p)
-	if saved, err := regularFile(name, maxSubscriptionBody); err == nil && bytes.Equal(data, saved) {
-		return nil
+	saved, readErr := regularFile(name, maxSubscriptionBody)
+	if readErr == nil && bytes.Equal(data, saved) {
+		return false, nil
 	}
 	if p.Kind == "url" && p.URL != "" {
-		return copyCommitted(filepath.Join(dataDir, "mihomo", subscriptionCacheName(p.URL)), name, data)
+		err = copyCommitted(filepath.Join(dataDir, "mihomo", subscriptionCacheName(p.URL)), name, data)
+	} else {
+		err = writeFileAtomic(name, data)
 	}
-	return writeFileAtomic(name, data)
+	return err == nil && errors.Is(readErr, os.ErrNotExist), err
+}
+
+// A canceled snapshot can follow a successful commit. A reimport can also
+// supply a missing original for a version already in the history index.
+func (s *Service) discardStagedYAML(p SubscriptionProfile) {
+	st, err := s.CurrentSettings()
+	if err != nil {
+		return
+	}
+	if i := st.subscriptionIndex(p.ID); i >= 0 {
+		current := st.Subscriptions[i]
+		if current.ContentHash == p.ContentHash {
+			return
+		}
+		h, err := loadHistory(historyPath(s.opts.DataDir, p.ID), subscriptionScope(current))
+		if err != nil || h.Current.Hash == p.ContentHash || h.Previous.Hash == p.ContentHash {
+			return
+		}
+	}
+	name := subscriptionSourcePath(s.opts.DataDir, p)
+	data, err := regularFile(name, maxSubscriptionBody)
+	if err != nil || subscriptionDigest(data) != p.ContentHash {
+		return
+	}
+	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.logs.Append("未生效的订阅原文暂未清理，将重试")
+	}
 }
 
 func readSubscriptionYAML(dataDir string, p SubscriptionProfile) ([]byte, error) {

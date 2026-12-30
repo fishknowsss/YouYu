@@ -1,27 +1,17 @@
 import type { ActiveConnection } from '../../shared/ipc';
+import { isNonRegionGroupName, isStrategyGroupName, matchRegion } from '../../shared/regionCatalog';
 
 const aiSelectors = new Set(['AI', 'YouYu AI']);
 const aiFallbackGroups = new Set(['AI 自动避坑', 'YouYu AI 自动避坑']);
-const groupLikeNames = new Set([
-  '自动节点',
-  '自动选择',
-  '节点选择',
-  '故障转移',
-  '负载均衡',
-  ...aiSelectors,
+const serviceSelectors = new Set([
+  'FINAL',
+  'YouYu AI',
   'YouYu 地区分流',
   'YouYu 备用地区',
   'YouYu 收藏节点',
   'YouYu GitHub 下载',
   '苹果服务',
-  '微软服务',
-  '开发平台',
-  'Telegram',
-  'Discord',
-  '国际媒体',
-  'PROXY',
-  'GLOBAL',
-  'FINAL'
+  '微软服务'
 ]);
 
 export function isAIAutoAvoidanceConnection(conn: Pick<ActiveConnection, 'chains'>): boolean {
@@ -45,12 +35,19 @@ export function resolveConnectionExit(chains: string[]): { exit: string; fullCha
   const clean = (chains ?? []).map((item) => item.trim()).filter(Boolean);
   if (clean.length === 0) return { exit: '—', fullChain: '暂无出口信息' };
   if (clean.length === 1) return { exit: clean[0], fullChain: clean[0] };
-  const firstIsGroup = groupLikeNames.has(clean[0]);
-  const lastIsGroup = groupLikeNames.has(clean[clean.length - 1]);
-  if (firstIsGroup && !lastIsGroup) {
-    return { exit: clean[clean.length - 1], fullChain: clean.join(' → ') };
-  }
-  return { exit: clean[0], fullChain: clean.slice().reverse().join(' → ') };
+  const first = clean[0];
+  const last = clean[clean.length - 1];
+  // Mihomo appends groups after the leaf. Legacy data may start at a selector.
+  const terminal = /^(DIRECT|REJECT|直连)$/i;
+  const groupFirst =
+    !terminal.test(first) &&
+    (first === '节点选择' ||
+      isStrategyGroupName(first) ||
+      (aiSelectors.has(first) && clean.length > 2 && aiFallbackGroups.has(clean[1])) ||
+      ((serviceSelectors.has(first) || isNonRegionGroupName(first)) &&
+        (terminal.test(last) || matchRegion(last) !== null)));
+  if (!groupFirst) clean.reverse();
+  return { exit: clean[clean.length - 1], fullChain: clean.join(' → ') };
 }
 
 export function formatConnectionTarget(

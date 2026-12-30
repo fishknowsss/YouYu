@@ -236,8 +236,9 @@ func NewService(opts Options) (*Service, error) {
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo)
 	s.tracker.onSample = s.publishSample
 	s.tracker.onDials = s.observeDials
+	s.tracker.onCheckpoint = func() { s.checkpointQuality(false) }
 	s.tracker.onBoundaryFlush = func() {
-		if err := s.flushTraffic(); err != nil {
+		if err := s.flushUsage(); err != nil {
 			s.recordError(err)
 		}
 	}
@@ -761,9 +762,11 @@ func (s *Service) notifyDesktop() {
 }
 
 func (s *Service) flushTraffic() error {
-	s.history.mu.Lock()
-	s.flushQualityLocked()
-	s.history.mu.Unlock()
+	s.checkpointQuality(true)
+	return s.flushUsage()
+}
+
+func (s *Service) flushUsage() error {
 	err := s.traffic.Flush()
 	if err != nil {
 		err = errors.New("流量记录暂未保存")

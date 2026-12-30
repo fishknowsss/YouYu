@@ -155,7 +155,7 @@ func (b portableSettings) settings() (AppSettings, error) {
 	if b.ActiveID != "" && !ids[b.ActiveID] {
 		return AppSettings{}, bad
 	}
-	st := normalizeSettings(AppSettings{FeatureSettings: b.Features, Mode: b.Mode, Strategy: b.Selected.Strategy, RuleProfile: b.RuleProfile, SelectedNode: b.Selected.SelectedNode, FavoriteNodes: b.Selected.FavoriteNodes, Subscriptions: b.Profiles, ActiveSubscriptionID: b.ActiveID, SubscriptionPreferences: b.Others, UserRules: b.Rules}, currentSettingsVersion)
+	st := normalizeSettings(AppSettings{FeatureSettings: b.Features, Mode: b.Mode, Strategy: b.Selected.Strategy, RuleProfile: b.RuleProfile, SelectedNode: b.Selected.SelectedNode, FavoriteNodes: b.Selected.FavoriteNodes, Subscriptions: b.Profiles, ActiveSubscriptionID: b.ActiveID, SubscriptionPreferences: b.Others, UserRules: normalizeUserRules(b.Rules)}, currentSettingsVersion)
 	if len(st.Subscriptions) != len(b.Profiles) || len(st.UserRules) != len(b.Rules) || st.ActiveSubscriptionID != b.ActiveID {
 		return AppSettings{}, bad
 	}
@@ -391,7 +391,7 @@ func (s *Service) restoreBackup(ctx context.Context, token string) (AppSnapshot,
 	s.backup.timer.Stop()
 	s.backup.mu.Unlock()
 	var pending string
-	var stagedSources []string
+	var stagedSources []SubscriptionProfile
 	before, after, err := s.commitLocalSettings(func(current AppSettings) (AppSettings, error) {
 		if !settingsEqual(current, plan.previous) {
 			return current, errors.New("配置已变化，请重新预览")
@@ -401,12 +401,12 @@ func (s *Service) restoreBackup(ctx context.Context, token string) (AppSnapshot,
 		}
 		for _, p := range plan.next.Subscriptions {
 			if p.ContentHash != "" {
-				source := subscriptionSourcePath(s.opts.DataDir, p)
-				if _, e := os.Lstat(source); errors.Is(e, os.ErrNotExist) {
-					stagedSources = append(stagedSources, source)
-				}
-				if err := saveSubscriptionYAML(s.opts.DataDir, p, plan.sources[p.ID]); err != nil {
+				created, err := stageSubscriptionYAML(s.opts.DataDir, p, plan.sources[p.ID])
+				if err != nil {
 					return current, err
+				}
+				if created {
+					stagedSources = append(stagedSources, p)
 				}
 			}
 		}
@@ -428,8 +428,8 @@ func (s *Service) restoreBackup(ctx context.Context, token string) (AppSnapshot,
 		if pending != "" {
 			_ = os.Remove(pending)
 		}
-		for _, source := range stagedSources {
-			_ = os.Remove(source)
+		for _, p := range stagedSources {
+			s.discardStagedYAML(p)
 		}
 		return AppSnapshot{}, err
 	}

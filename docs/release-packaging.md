@@ -66,13 +66,15 @@
 
 ### 准备与预部署
 
-1. 更新 `package.json`、锁文件、`CHANGELOG.md` 和 `LOG.md`。保留 `site/published.json` 的公开版本。更新日志首项必须对应构建版，最多只允许一个待发布版。运行 `npm run site:build` 和工程门禁，视觉变化要更新双主题截图及社交封面。推送 main，等待精确提交完整 Validate，按发布规范完成托管 Mac TUN。再从同一提交打唯一标签，等待 Build Desktop 干净构建和独立签名全部成功。
-2. 发布机在该标签对应的隔离工作树执行 `npm run release:fetch -- <Build Desktop 运行编号>`。要求 `release/` 不存在。核对仓库、标签、版本、提交、成功运行和尝试次数后下载七项封存资产。使用已核验的历史 `release-archive/`。运行 `npm run release:verify` 和 `npm run release:stage`。脚本重建签名指定的补丁，写入时保留当前及上一代文件。只提交新增的 `docs/updates/*.yyd` 与 `site/patch-stage.json`。后者记录起止版本、封存清单摘要与文件名，不含可供客户端发现新版的更新描述。
+1. 更新 `package.json`、锁文件、`CHANGELOG.md` 和 `LOG.md`。保留 `site/published.json` 的公开版本。更新日志首项必须对应构建版，最多只允许一个待发布版。运行 `npm run site:build` 和工程门禁，视觉变化要更新双主题截图及社交封面。推送 main，等待精确提交完整 Validate，按发布规范完成托管 Mac TUN。打标前在同一提交复查 `npm audit`，通过后打唯一标签，等待 Build Desktop 干净构建和独立签名全部成功。
+2. 发布机在该标签对应的隔离工作树执行 `npm run release:fetch -- <Build Desktop 运行编号>`。要求 `release/` 不存在。核对仓库、标签、版本、提交、成功运行和尝试次数后下载七项封存资产。使用已核验的历史 `release-archive/`。运行 `npm run release:verify` 和 `npm run release:stage`。预部署先复查完整的 `npm audit`，通过后才重建签名指定的补丁，写入时保留当前及上一代文件。只提交新增的 `docs/updates/*.yyd` 与 `site/patch-stage.json`。后者记录起止版本、封存清单摘要与文件名，不含可供客户端发现新版的更新描述。
+   若锁文件在打标后被新公告拦截，停止预部署，保留原标签。已推送预部署的先撤回该批新增文件。修正依赖后升补丁版本，重走构建与签名。
 3. 通过工程门禁，把仅含这些新增文件的提交推送 main，等对应 Validate 和 Pages 部署成功。在干净的同提交工作树保留同次 `release/`，先 `npm run download:deploy:cf`，再 `npm run site:deploy:cf`。如使用受保护的 Deploy Download Worker 和 Deploy Site 工作流，分别输入精确 main SHA 和同一构建运行编号。下载 Worker 从本次 Wrangler 回执读取新版本，验证实际返回的完整文件和非零范围。发布机将两个部署输出的 Version ID 分别设置为 `YOUYU_DOWNLOAD_VERSION` 和 `YOUYU_SITE_VERSION`，再执行 `npm run release:verify:stage`。必须验证全部来源的公开版本、签名描述及所有代次补丁，不能仅凭部署成功或单源抽查放行。
 
 ### 公开与切换
 
 4. 在 main 触发 Publish GitHub Release，输入标签、同一构建运行编号、预部署的 `site_version`、`download_version` 和更新说明。工作流拒绝标签后混入其他改动，核对最新主干、Validate 和草稿，先由只读 Verify Update Delivery 在托管 macOS 和 Windows 分别验证三处来源，再由 Ubuntu 在上传前后独立探测。发布后加速源 `dl.fishknowsss.com/latest/` 会跟随 GitHub 最新正式版，此时三处补丁均已可下载。
+   公开后的 Verify Published Release 只读核对最新正式版。若七项已经公开，仅复验失败，先查首个错误。确认镜像同步后只重跑失败的复验任务，或在 main 单独触发 Verify Published Release，传原标签和 Build Desktop 运行编号。不要重跑上传，也不能用这一步替代正式切换后的三源验收。
 5. 重新下载公开七项，与封存产物逐字节核对，执行 `npm run release:verify`、`npm run release:verify:remote`，完成双端安装、更新、中断续传、回退和兼容验收。运行 `npm run release:archive`，它再次比对 GitHub 最新版和七项摘要，重建补丁，更新 `site/published.json`、`docs/feeds/`、`docs/mac/latest-mac-arm64.json` 及保留集，移除预部署清单。归档保留当前和前两版 2.x 及历史 1.x。执行 `npm run site:build`，检查 README、网站、演示、签名描述和补丁变更。补齐 LOG，过门禁后提交并推送。
 6. 等新提交的 Validate、Pages 生效，依次执行 `npm run download:deploy:cf` 和 `npm run site:deploy:cf`。将两个版本环境变量分别改为本次正式部署的新 ID，再运行 `npm run release:verify:remote -- --site`。完整验收包含七项公开资产、加速源、静态签名描述、所有当前补丁和保留代的三源完整与范围请求。独立复核可用 `npm run release:verify:patches`。在 main 触发 Verify Update Delivery，输入本轮的 `site_version` 和 `download_version`，留空构建编号。继续做真实 Chrome 下载及官网交互验收。
 

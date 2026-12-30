@@ -39,6 +39,12 @@ afterEach(async () => {
 });
 
 describe('Connections helpers', () => {
+  it('keeps the actual exit when a node shares a service or policy name', () => {
+    for (const exit of ['Telegram', 'Discord', 'PROXY', 'FINAL', '开发平台', '国际媒体', 'YouYu AI', 'AI', 'DIRECT']) {
+      expect(resolveConnectionExit([exit, '主线路'])).toEqual({ exit, fullChain: `主线路 → ${exit}` });
+    }
+  });
+
   it('classifies proxy vs direct connections and resolves exit chain cleanly', () => {
     expect(isDirectConnection({ chains: ['DIRECT'], rule: 'GEOIP' })).toBe(true);
     expect(isDirectConnection({ chains: ['日本 01', '节点选择'], rule: 'DOMAIN-SUFFIX' })).toBe(false);
@@ -62,6 +68,9 @@ describe('Connections helpers', () => {
     expect(isAIAutoAvoidanceConnection({ chains })).toBe(true);
     expect(isAIAutoAvoidanceConnection({ chains: chains.toReversed() })).toBe(true);
     expect(resolveConnectionExit(chains.toReversed())).toEqual(resolveConnectionExit(chains));
+    expect(resolveConnectionExit(['苹果服务', 'DIRECT']).exit).toBe('DIRECT');
+    expect(resolveConnectionExit(['GLOBAL', '东京 01']).exit).toBe('东京 01');
+    expect(resolveConnectionExit(['AI', 'AI 自动避坑', '自建线路']).exit).toBe('自建线路');
     expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'AI 自动避坑', '主线路'] })).toBe(false);
     expect(isAIAutoAvoidanceConnection({ chains: ['香港 01', 'YouYu AI'] })).toBe(false);
     for (const group of ['YouYu 地区分流', 'YouYu GitHub 下载', 'YouYu AI']) {

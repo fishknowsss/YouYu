@@ -89,6 +89,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
         run: node scripts/publish-release.mjs
-      - run: npm run release:verify:remote -- --version "${TAG#v}"
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+  published:
+    needs: publish
+    uses: ./.github/workflows/verify-published-release.yml
+    with:
+      tag: ${{ inputs.tag }}
+      run_id: ${{ inputs.run_id }}

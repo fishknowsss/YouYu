@@ -1,3 +1,4 @@
+import { relayDestination } from '../../shared/regionCatalog';
 import { FLAG_REGION_LABELS, resolveNodeFlagCode, type FlagRegionCode } from './FlagIcon';
 
 export type GeoPoint = { lon: number; lat: number };
@@ -147,7 +148,7 @@ function cityHint(text: string) {
 export function resolveMapExit(region: string, colo: string, node: string) {
   const observed = region === '中国' ? 'CN' : region ? resolveNodeFlagCode(region) : null;
   if (region && !observed) return null;
-  const city = cityHint(colo) ?? cityHint(region || node);
+  const city = cityHint(colo) ?? cityHint(region || relayDestination(node) || node);
   const code = observed ?? city?.code ?? resolveNodeFlagCode(node);
   if (!code) return null;
   const area = REGIONS[code];

@@ -153,22 +153,36 @@ func checkWebViewOwners(dir, own string, browserDeadline time.Time) error {
 		return err
 	}
 	for _, entry := range entries {
-		if entry.Name() == own {
+		name := entry.Name()
+		if name == own {
 			continue
 		}
-		if !entry.IsDir() && isIgnorableShellMeta(entry.Name()) {
+		if !entry.IsDir() {
+			if isIgnorableShellMeta(name) {
+				continue
+			}
+			// Only a launch with its own reservation can leave an unrelated
+			// file in place. Host and child records are PID-prefixed directories.
+			if own == "" || !entry.Type().IsRegular() || name[0] >= '0' && name[0] <= '9' {
+				return errWebViewRecord
+			}
+			f, err := openCleanupFile(filepath.Join(dir, name), windows.GENERIC_READ, 0)
+			if err != nil {
+				return errWebViewRecord
+			}
+			f.Close()
 			continue
 		}
 		var s WebViewSession
-		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() || !entry.IsDir() {
+		if _, err := fmt.Sscanf(name, "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != name {
 			return errWebViewRecord
 		}
-		s.marker = filepath.Join(dir, entry.Name())
+		s.marker = filepath.Join(dir, name)
 		if err := s.checkReleased(browserDeadline); err != nil {
 			return err
 		}
 		// Remove only the empty ownership record, never the browser profile.
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(s.marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

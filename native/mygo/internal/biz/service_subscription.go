@@ -221,7 +221,8 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 	}
 
 	creating := profile.ID == ""
-	return s.mutateSubscription(ctx, func(next *AppSettings) error {
+	var staged bool
+	snap, err := s.mutateSubscription(ctx, func(next *AppSettings) error {
 		var i int
 		if creating {
 			if len(next.Subscriptions) >= maxSubscriptionProfiles {
@@ -255,10 +256,16 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 			next.ActiveSubscriptionID = p.ID
 		}
 		if len(yamlBytes) > 0 {
-			return saveSubscriptionYAML(s.opts.DataDir, *p, yamlBytes)
+			var err error
+			staged, err = stageSubscriptionYAML(s.opts.DataDir, *p, yamlBytes)
+			return err
 		}
 		return nil
 	}, profileSave, nil)
+	if err != nil && staged {
+		s.discardStagedYAML(profile)
+	}
+	return snap, err
 }
 
 func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (AppSnapshot, error) {

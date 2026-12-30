@@ -3,14 +3,18 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -24,6 +28,8 @@ proxies:
   - { name: "日本 01", type: direct }
   - { name: "美国 01", type: direct }
   - { name: "新加坡 01", type: direct }
+  - { name: "香港中转日本 01", type: direct }
+  - { name: "日本中转香港 01", type: direct }
 `
 	cfgText, err := BuildMihomoConfig(MihomoConfigInput{
 		SubscriptionURL:        "https://sub.example.com/list",
@@ -87,12 +93,12 @@ proxies:
 		t.Fatalf("unexpected %s definition: %+v", aiFallbackGroupName, fallbackGroup)
 	}
 	candidates := stringSliceField(fallbackGroup["proxies"])
-	for _, restricted := range []string{"香港 01", "澳门 01", "俄罗斯 01"} {
+	for _, restricted := range []string{"香港 01", "澳门 01", "俄罗斯 01", "日本中转香港 01"} {
 		if slices.Contains(candidates, restricted) {
 			t.Fatalf("restricted node %q leaked into %s: %v", restricted, aiFallbackGroupName, candidates)
 		}
 	}
-	for _, allowed := range []string{"日本 01", "美国 01", "新加坡 01"} {
+	for _, allowed := range []string{"日本 01", "美国 01", "新加坡 01", "香港中转日本 01"} {
 		if !slices.Contains(candidates, allowed) {
 			t.Fatalf("usable node %q missing from %s: %v", allowed, aiFallbackGroupName, candidates)
 		}
@@ -133,6 +139,57 @@ proxies:
 	if strings.Contains(cfgRestricted, aiFallbackGroupName) {
 		t.Fatalf("expected no %s group when all nodes are AI-restricted", aiFallbackGroupName)
 	}
+}
+
+func TestLiveAIRelayExit(t *testing.T) {
+	s, _ := realCore(t)
+	jp, hk := mediaGateway(t, "JP"), mediaGateway(t, "HK")
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/nodes" {
+			fmt.Fprintf(w, "proxies:\n  - {name: 日本中转香港 01, type: http, server: 127.0.0.1, port: %s}\n", hk)
+			return
+		}
+		fmt.Fprintf(w, `proxies:
+  - {name: 香港中转日本 01, type: http, server: 127.0.0.1, port: %s}
+proxy-providers:
+  remote: {type: http, url: "http://%s/nodes"}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [香港中转日本 01], use: [remote]}
+rules: ["MATCH,节点选择"]`, jp, r.Host)
+	}))
+	t.Cleanup(sub.Close)
+	seedLocalRulesets(t, s)
+	st := defaultSettings()
+	st.SystemProxyEnabled = false
+	st.LocalSubscriptionURL, st.Strategy, st.SelectedNode = sub.URL+"/sub", "manual", "香港中转日本 01"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	snap := callSnapshot(t, s, "start", "[]")
+	proxy, _ := url.Parse(s.proxyURL())
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}
+	check := func(snap AppSnapshot, main string) {
+		t.Helper()
+		groups, err := s.mihomo.readGroups(t.Context())
+		if err != nil || snap.CurrentNode != main || routeLeaf(groups, aiGroupName) != "香港中转日本 01" ||
+			(main == "香港中转日本 01" && groups[aiGroupName].Now != SelectorName) {
+			t.Fatalf("main=%s AI=%+v fallback=%+v error=%v", snap.CurrentNode, groups[aiGroupName], groups[aiFallbackGroupName], err)
+		}
+		stats, err := s.mihomo.readStats(t.Context(), true)
+		if err != nil || s.needsServiceSync(stats.Selected, main) {
+			t.Fatal("stable AI route would trigger another sync", stats.Selected, err)
+		}
+		resp, err := client.Get("http://api.openai.com/route")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "JP" {
+			t.Errorf("AI route under %q went to %q: %v", main, body, err)
+		}
+	}
+	check(snap, st.SelectedNode)
+	check(callSnapshot(t, s, "selectNode", `["日本中转香港 01"]`), "日本中转香港 01")
 }
 
 func TestSyncAIRouteSwitchesAutomaticallyByMainNodeRegion(t *testing.T) {
