@@ -8,6 +8,10 @@ import { inspectSite } from './patch-set.mjs';
 import { smokeDownload } from './patch-probes.mjs';
 
 export function downloadVersion(receipt) {
+  return workerVersion(receipt, 'youyu-download');
+}
+
+function workerVersion(receipt, worker) {
   const deployments = receipt
     .trim()
     .split(/\r?\n/)
@@ -16,10 +20,10 @@ export function downloadVersion(receipt) {
     .filter((row) => row.type === 'deploy');
   if (
     deployments.length !== 1 ||
-    deployments[0].worker_name !== 'youyu-download' ||
+    deployments[0].worker_name !== worker ||
     !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(deployments[0].version_id)
   )
-    throw new Error('下载 Worker 部署回执无效');
+    throw new Error('Worker 部署回执无效');
   return deployments[0].version_id;
 }
 
@@ -34,7 +38,8 @@ async function check(file) {
   await smokeDownload({ directory, name, version });
 }
 
-async function deploy() {
+export async function deploy(worker = 'youyu-download') {
+  if (!['youyu-download', 'youyu-site'].includes(worker)) throw new Error('Worker 无效');
   await runPhase('deploy');
   const dir = await mkdtemp(join(tmpdir(), 'youyu-deploy-'));
   try {
@@ -45,11 +50,12 @@ async function deploy() {
         resolve('node_modules/wrangler/bin/wrangler.js'),
         'deploy',
         '--config',
-        'cloudflare/youyu-download/wrangler.toml'
+        'cloudflare/' + worker + '/wrangler.toml'
       ],
       { stdio: 'inherit', env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: file } }
     );
-    await check(file);
+    if (worker === 'youyu-download') await check(file);
+    return workerVersion(await readFile(file, 'utf8'), worker);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

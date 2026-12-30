@@ -15,8 +15,8 @@ async function finish(tasks) {
   return results.map((r) => r.value);
 }
 
-// Start the real five-second watchdog while the sequential settings tests run.
-// Both halves execute the same binary, with opposite filters and their own pass evidence.
+// The live recovery clocks must not wait for sequential backup checks. Every group
+// executes the same binary, and the complement still runs all unnamed cases.
 async function business() {
   const dir = await mkdtemp(join(tmpdir(), 'youyu-biz-'));
   try {
@@ -24,11 +24,17 @@ async function business() {
     await go('test', '-c', '-o', binary, './internal/biz');
     const early = ['TestMacTunnelMonitorRestoresWithoutWindow', 'TestTrafficSlowFinalSample', 'TestPortableBackup'];
     if (process.platform === 'darwin') early.push('TestDarwinPlatformSwiftNetworksetupAndIsolatedChecks');
-    if (process.env.YOUYU_MIHOMO_DIR) early.push('TestLiveReleaseRecovery', 'TestLiveRouteRecovery');
-    const filter = '^(' + early.join('|') + ')$';
+    const groups = [early];
+    if (process.env.YOUYU_MIHOMO_DIR) groups.unshift(['TestLiveReleaseRecovery', 'TestLiveRouteRecovery']);
+    const filter = (names) => '^(' + names.join('|') + ')$';
     return await finish([
-      testBinary(binary, '-test.run=' + filter, early, 'internal/biz'),
-      testBinary(binary, '-test.skip=' + filter, ['TestPureLocalPreferencesDoNotBlockOnLifecycleLock'], 'internal/biz')
+      ...groups.map((names) => testBinary(binary, '-test.run=' + filter(names), names, 'internal/biz')),
+      testBinary(
+        binary,
+        '-test.skip=' + filter(groups.flat()),
+        ['TestPureLocalPreferencesDoNotBlockOnLifecycleLock'],
+        'internal/biz'
+      )
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -36,17 +42,20 @@ async function business() {
 }
 
 export async function runLocalTests({ testPackages, buildOnlyPackages }) {
-  const { stdout } = await go('list', './internal/biz', './...');
-  const [biz, ...packages] = stdout.trim().split(/\s+/);
-  if (!biz.endsWith('/internal/biz') || !packages.length || packages.includes(biz)) throw new Error('Go 包清单异常');
-  console.log('Mihomo:', process.env.YOUYU_MIHOMO_DIR ? 'packaged' : 'unavailable (live tests skipped)');
-  const [halves, standard, tagged] = await finish([
-    business(),
-    goTest(packages, []),
-    goTest(['-tags', 'youyucheck', ...testPackages], ['TestFirstPaintConfirmation', 'TestNativeDeadline']),
-    ...(buildOnlyPackages.length ? [go('build', '-tags', 'youyucheck', ...buildOnlyPackages)] : [])
-  ]);
-  const stats = [...halves, standard, tagged];
+  const others = async () => {
+    const { stdout } = await go('list', './internal/biz', './...');
+    const [biz, ...packages] = stdout.trim().split(/\s+/);
+    if (!biz.endsWith('/internal/biz') || !packages.length || packages.includes(biz)) throw new Error('Go 包清单异常');
+    console.log('Mihomo:', process.env.YOUYU_MIHOMO_DIR ? 'packaged' : 'unavailable (live tests skipped)');
+    return finish([
+      goTest(packages, []),
+      goTest(['-tags', 'youyucheck', ...testPackages], ['TestFirstPaintConfirmation', 'TestNativeDeadline']),
+      ...(buildOnlyPackages.length ? [go('build', '-tags', 'youyucheck', ...buildOnlyPackages)] : [])
+    ]);
+  };
+  const [groups, [standard, tagged]] = await finish([business(), others()]);
+  const stats = [...groups, standard, tagged];
+
   const total = (key) => stats.reduce((sum, result) => sum + result[key], 0);
   const slow = stats.sort((a, b) => b.seconds - a.seconds)[0];
   console.log(

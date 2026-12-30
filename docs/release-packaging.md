@@ -44,7 +44,7 @@
 - 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。本地前端及本地与 Validate 的平台辅助组件按输入 SHA256 在 `.cache/build-cache` 增量复用；正式构建工作流关闭所有跨任务与本地缓存。
 - 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。签名只接收同一次尝试生成的双端产物。若正式构建失败，重跑整个 Build Desktop，避免混用不同尝试的安装包。
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（要求同一提交的 `main` 推送验证成功，逐项核对通用检查与双端十项任务。推送仅跑通用检查时，须补验同一提交的 `main` 手动全量运行）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
-- `Publish GitHub Release`（手动 dispatch）：绑定同次签名产物、标签、预部署提交与两个 Worker 各自的 Version ID，校验原有公开入口和两个补丁来源。草稿上传后再次验收并核对七项远端摘要，最后才公开和运行 `release:verify:remote`。与 Deploy Site 共用互斥组。
+- `Publish GitHub Release`（手动 dispatch）：绑定同次签名产物、标签、预部署提交与两个 Worker 各自的 Version ID，校验原有公开入口和三个补丁来源。草稿上传后再次验收并核对七项远端摘要，最后才公开和运行 `release:verify:remote`。与 Deploy Site 共用互斥组。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
 - Mac 窗口和产品任务各自打包验收程序，核验签名后按场景启动独立进程。常规验证含明暗外观和产品服务。手动验证在 4096 节点下检查外观，另验独立休眠。窗口任务在实窗退出后检查同一份签名应用的安装生命周期。手动验证在同一个 Go 测试程序中另验临时分发包与回退，逐项核对通过记录。分发任务始终单独验收正式打包路径。单项失败仍收集后续场景结果，任一失败会使任务失败。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
@@ -63,6 +63,28 @@
 - 另查源码包的 `mihomo/test` 独立模块。纯测试包的源码扫描可能遗漏测试依赖，需用 `go test -mod=readonly -tags=integration -c -o <临时文件> .` 编译并对产物运行 `govulncheck -mode=binary`，核对实际包含 Moby 客户端。三个 Go 模块分别用 `go list -mod=readonly -m -json all` 按替换后的版本核对完整依赖图。
 
 ## 发版步骤
+
+### 从客户端提交连续执行
+
+先完成下面第 1 步的版本准备和主干推送。正式发版获准后，在以该提交为 HEAD 的独立 `release/*` 工作树中运行。需要 Node、Go、平台构建工具、已登录的 gh 和 Wrangler、已验证的内核，以及原仓库 `release-archive/` 下的三个正式基底。普通开发、检查和推送不会启动发布。
+
+```sh
+npm run dev:setup
+client_sha=$(git rev-parse HEAD)
+npm run release:run -- --execute "$client_sha"
+```
+
+此命令会创建并推送标签、提交预部署与正式官网、部署两个生产 Worker、公开 GitHub Release 并归档。仅可在正式发布时使用。要复查旧版，可单独运行下文的只读工作流。不要把演练版号写入真实发布渠道。
+
+- 全量 Validate 与本机准备同时进行。托管 TUN 仍在同一提交通过 Validate 以后启动。复查完整 npm 公告后才打标签。正式构建的每个平台同时准备内核、锁定依赖和三个签名基底，使用本轮原生工具链，重放前仍校验基底。签名任务仅并行取回同一尝试的两份产物。
+- 正式构建成功后，本机取回七项封存文件，同时由只读 Rebuild Signed Patches 从同一份封存包和公开基底重建补丁。Mac 发布机按归档编号及 SHA-256 保存已完成区间，默认每段 1 MiB，最多 16 段并发，长度和整包摘要均通过才解包。Windows 和托管任务沿用 gh 下载。重建任务仅交付描述中列出的补丁，发布机重新验签、逐项核对大小和摘要、检查预部署差异。正式归档时还会从本机基底独立重建。
+- 两次切换都按下载服务、官网顺序部署，从两份 Wrangler 回执取各自 Version ID。预部署由托管 Mac 和 Windows 执行原 `release:verify:stage`。发布工作流独立重复检查，上传前和草稿完成后仍复核。正式切换后并行运行 Verify Update Delivery 与 Verify Release Site。后者以本轮封存清单摘要为准，执行 `release:verify:remote -- --site`、官网交互和双端 Chrome 四项真实下载。每个入口均要求可信点击、落盘、完成状态、字节数和原始摘要一致。
+- 部署就绪探测先查两个新版本、公开签名描述、兼容入口、演示及下载链接。等待传播产生的首次异常写入日志。就绪后仍从零开始三源验收，完整和续传连续两轮、连接 10 秒、单请求 60 秒和共享 300 秒均不变。本机链路可另用 `release:diagnose` 定位，诊断不能替代正式任务。
+- 公开后 Verify Published Release 和 Verify Public Installers 并行。后者在一次性双端环境验证历史安装包、三基底更新、失败回退、普通下载、1 MiB 处中断、仅加速源和仅 GitHub 的恢复。Windows 继续以普通用户验证托盘、图形卸载和遗留清理。所有验证均通过后才推进公开描述。
+
+中断后保留原发布工作树，用相同提交号重入。运行编号、封存清单、部署回执与待提交的 Git 树保存在该工作树的 Git 目录 `release-<客户端提交号>/state.json`。先核实失败任务、重跑范围与输入，检查仍失败时停止。只对首次单一 Mac 批量重开首帧等待超时自动提交一次原条件复测，仍需核对首发日志与独立耗时再继续。正式构建只允许完整重跑，已绑定的尝试发生变化时停止。已公开则只补只读验收，不会重发。发现主干前进、暂存内容变化、未知标签、未绑定文件或中断的补丁交换时，保留现场按下文核查。异常退出留下 `running` 目录时，先确认没有进行中的发布进程及未记录的远端动作，再清除该空目录。
+
+以下为相同流程的分步入口。
 
 ### 准备与预部署
 
