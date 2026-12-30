@@ -43,9 +43,7 @@ func petEvent(op string) {
 		return
 	}
 	event := petInput{owner: w, op: op}
-	if op == "petMenu" {
-		event.cursor = mygo.Screen.CursorScreenPoint()
-	} else if op == "startDrag" || op == "stopDrag" {
+	if op == "startDrag" || op == "stopDrag" {
 		event.cursor = w.surface.pointer()
 	}
 	queuePetInput(event)

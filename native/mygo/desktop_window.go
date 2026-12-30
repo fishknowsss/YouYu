@@ -356,7 +356,7 @@ func (d *Desktop) showMain() {
 		d.mainShowPending = true
 		return
 	}
-	if runtime.GOOS == "windows" && !d.main.IsVisible() && d.lastMainBounds.Width > 0 && d.frame == nil && !d.main.IsMinimized() && !mainWindowSnapped(d.main) {
+	if !d.main.IsVisible() && d.lastMainBounds.Width > 0 && d.frame == nil && !d.main.IsMinimized() && !mainWindowSnapped(d.main) {
 		screen := d.restoreMainScreen()
 		if d.updateMainMetrics(screen) {
 			width, height := d.mainModeSize(d.mode)

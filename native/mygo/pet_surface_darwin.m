@@ -11,6 +11,15 @@ static void emitPet(NSWindow *panel, char *op) {
     YYPetInput((uintptr_t)(__bridge void *)panel, op);
 }
 
+extern void YYPetMenuAt(uintptr_t handle, int x, int y);
+
+static void showPetMenu(NSWindow *panel, NSEvent *event) {
+    NSPoint point = event ? [panel convertPointToScreen:event.locationInWindow]
+                          : NSMakePoint(NSMidX(panel.frame), NSMidY(panel.frame));
+    YYPetMenuAt((uintptr_t)(__bridge void *)panel, (int)lround(point.x),
+                (int)lround(NSMaxY(NSScreen.screens.firstObject.frame) - point.y));
+}
+
 @interface YYPetPanel : NSPanel
 @end
 
@@ -39,7 +48,7 @@ static void emitPet(NSWindow *panel, char *op) {
 }
 - (void)mouseDown:(NSEvent *)event {
     if (event.modifierFlags & NSEventModifierFlagControl) {
-        emitPet(self.window, "petMenu");
+        showPetMenu(self.window, event);
         return;
     }
     [self.window makeFirstResponder:self];
@@ -47,7 +56,7 @@ static void emitPet(NSWindow *panel, char *op) {
 }
 - (void)mouseDragged:(NSEvent *)event {} // The shared player samples only during a drag.
 - (void)mouseUp:(NSEvent *)event { emitPet(self.window, "stopDrag"); }
-- (void)rightMouseUp:(NSEvent *)event { emitPet(self.window, "petMenu"); }
+- (void)rightMouseUp:(NSEvent *)event { showPetMenu(self.window, event); }
 - (void)keyDown:(NSEvent *)event {
     if (event.isARepeat) return;
     switch (event.keyCode) {
@@ -67,7 +76,7 @@ static void emitPet(NSWindow *panel, char *op) {
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
 - (NSString *)accessibilityLabel { return @"YouYu 桌宠"; }
 - (BOOL)accessibilityPerformShowMenu {
-    emitPet(self.window, "petMenu");
+    showPetMenu(self.window, nil);
     return YES;
 }
 - (BOOL)accessibilityPerformPress {

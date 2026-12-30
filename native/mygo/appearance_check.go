@@ -570,7 +570,6 @@ func captureTypography(d *Desktop, name string, selectors ...string) error {
 await document.fonts.ready;
 const el=document.querySelector(%q);
 if(!el?.getClientRects().length)throw new Error("Missing text sample");
-if(window.mygo.platform!=="win32")return true;
 const canvas=document.createElement("canvas");
 const ctx=canvas.getContext("2d");
 function render(style){

@@ -86,6 +86,13 @@ func (s *petSurface) present(frame *image.RGBA) error {
 	return nil
 }
 
+//export YYPetMenuAt
+func YYPetMenuAt(handle C.uintptr_t, x, y C.int) {
+	if w := shownPet; w != nil && w.surface.handle == uintptr(handle) {
+		queuePetInput(petInput{owner: w, op: "petMenu", cursor: mygo.Point{X: int(x), Y: int(y)}})
+	}
+}
+
 //export YYPetInput
 func YYPetInput(handle C.uintptr_t, op *C.char) {
 	if shownPet != nil && shownPet.surface.handle == uintptr(handle) {

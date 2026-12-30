@@ -74,3 +74,35 @@ func TestPetFallbackSurvivesHideAndRestart(t *testing.T) {
 		t.Fatalf("explicit drop: %v %v", saved, err)
 	}
 }
+
+func TestMainDisplayRecovery(t *testing.T) {
+	old := mygo.Rectangle{X: -1920, Y: -360, Width: 1920, Height: 1040}
+	primary := desktopScreen{mygo.Display{Primary: true, ID: 1, WorkArea: mygo.Rectangle{Y: 40, Width: 1920, Height: 1040}}, "primary"}
+	reused := desktopScreen{mygo.Display{ID: 2, Label: "display2", WorkArea: old}, "other"}
+	home := desktopScreen{mygo.Display{ID: 3, Label: "display3", WorkArea: mygo.Rectangle{X: 1280, Y: -80, Width: 960, Height: 520}}, "home"}
+	last := mygo.Rectangle{X: -900, Y: 80, Width: 900, Height: 600}
+	s, fallback := restoreScreen([]desktopScreen{reused, primary}, "home", "display2", last)
+	if s.key != primary.key || !fallback {
+		t.Fatal("adopted a recycled monitor ID or label")
+	}
+	s, fallback = restoreScreen([]desktopScreen{reused, primary, home}, "home", "display2", last)
+	d := &Desktop{}
+	if s.key != home.key || fallback || !d.updateMainMetrics(s.Display) {
+		t.Fatal("failed to follow the original device")
+	}
+	w, h := d.mainModeSize("advanced")
+	fit := projectPosition(last, old, s.WorkArea, w, h)
+	if fit != (mygo.Rectangle{X: 1460, Y: -80, Width: 780, Height: 520}) {
+		t.Fatalf("right dock on a smaller display: %+v", fit)
+	}
+	d.rememberAdvancedSize(fit)
+	d.updateMainMetrics(primary.Display)
+	w, h = d.mainModeSize("advanced")
+	if got := projectPosition(fit, s.WorkArea, primary.WorkArea, w, h); got != (mygo.Rectangle{X: 1020, Y: 260, Width: 900, Height: 600}) {
+		t.Fatalf("automatic size after reconnect: %+v", got)
+	}
+	d.rememberAdvancedSize(mygo.Rectangle{Width: 840, Height: 540})
+	if w, h := d.mainModeSize("advanced"); w != 840 || h != 540 {
+		t.Fatalf("lost manual resize: %dx%d", w, h)
+	}
+}

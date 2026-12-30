@@ -82,6 +82,15 @@ func checkPlatformLayout(w *mygo.Window) error {
 		return fmt.Errorf("first resize changed toolbar compensation: %+v -> %+v -> %+v", before, resized, w.ContentBounds())
 	}
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+		// Simulate AppKit moving a hidden window after a display change.
+		desktop.hideMainLocked()
+		displaced := before
+		displaced.X = mygo.Screen.DisplayMatching(before).WorkArea.X
+		w.SetContentBounds(displaced)
+		desktop.showMain()
+		if got := w.ContentBounds(); got != before {
+			return DesktopReply{}, fmt.Errorf("hidden main restored %+v, want %+v", got, before)
+		}
 		d := &Desktop{tray: desktop.tray, renderedTray: traySnapshotView{Status: "running", MenuBarDisplay: "speed", Mode: "rule", CurrentNode: "香港 01"}}
 		defer func() {
 			d.renderedTray = desktop.renderedTray
@@ -155,7 +164,7 @@ func checkPanelPet() error {
 		}
 		for _, screen := range displays {
 			area := screen.WorkArea
-			target := mygo.Point{X: area.X + area.Width/2, Y: area.Y + area.Height/2}
+			target := mygo.Point{X: area.X + area.Width/3, Y: area.Y + area.Height/3}
 			origin := w.Bounds()
 			start := mygo.Point{X: origin.X + 95, Y: origin.Y + 106}
 			d.handlePetInput(petInput{w, "startDrag", start})
@@ -168,7 +177,7 @@ func checkPanelPet() error {
 				scale = objc.Send[float64](panel, objc.RegisterName("backingScaleFactor"))
 				visible = panel.Send(objc.RegisterName("isVisible")) != 0 && panel.Send(objc.RegisterName("isOpaque")) == 0
 			})
-			if !visible || scale != screen.ScaleFactor || frame.Width != 190 || frame.Height != 212 ||
+			if !d.drag.moved || !visible || scale != screen.ScaleFactor || frame.Width != 190 || frame.Height != 212 ||
 				int(frame.X)+95 != target.X || primary.Bounds.Height-int(frame.Y)-106 != target.Y {
 				return DesktopReply{}, fmt.Errorf("panel frame %+v scale %.2f target %+v", frame, scale, target)
 			}
@@ -200,7 +209,27 @@ func checkPanelPet() error {
 	}); err != nil {
 		return fmt.Errorf("AppKit accessibility press: %w", err)
 	}
+	mygo.RunOnMain(func() {
+		objc.ID(shownPet.NativeHandle()).Send(objc.RegisterName("contentView")).Send(objc.RegisterName("accessibilityPerformShowMenu"))
+	})
+	if err := nativeUntil(func() bool {
+		var anchored bool
+		_, _ = desktop.perform(context.Background(), func() (DesktopReply, error) {
+			w := desktop.pet
+			center := mygo.Point{X: w.bounds.X + w.bounds.Width/2, Y: w.bounds.Y + w.bounds.Height/2}
+			mygo.RunOnMain(func() {
+				if menu := w.quick; menu != nil && menu.IsVisible() {
+					b := menu.Bounds()
+					anchored = b == petMenuBounds(desktop.petDisplay.WorkArea, center, b.Height, 1)
+				}
+			})
+			return DesktopReply{}, nil
+		})
+		return anchored
+	}); err != nil {
+		return fmt.Errorf("AppKit accessibility menu away from pet: %w", err)
+	}
 	mygo.RunOnMain(func() { interactionProbe.window.Destroy() })
-	fmt.Printf("AppKit pet: transparent pixels, body, accessible press, drag/cancel/drop across %d display(s) passed\n", len(displays))
+	fmt.Printf("AppKit pet: transparent pixels, body, accessible press and menu, drag/cancel/drop across %d display(s) passed\n", len(displays))
 	return nil
 }
