@@ -232,23 +232,15 @@ func (s *Service) repairSession(ctx context.Context, st AppSettings, tunnel bool
 		s.repairStep("检查域名解析", "TUN 服务响应正常")
 	}
 	s.repairStep("检查内核和域名解析", "")
-	probe := func() (flushed, alive bool) {
+	alive := func() bool {
 		t := s.mihomo.tunnelTarget()
-		if !ownsRuntimePortsWithLAN(t.ProcessID, s.mihomo.Ports(), st.AllowLan) {
-			return false, false
-		}
-		flushed, err := s.mihomo.flushDNSAndCheck(ctx, true)
-		return flushed, err == nil
+		return ownsRuntimePortsWithLAN(t.ProcessID, s.mihomo.Ports(), st.AllowLan)
 	}
-	flushed, alive := probe()
-	if !alive {
+	if !alive() || s.mihomo.FlushDNSCache(ctx) != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err := s.verifyOwnedProxy(ctx); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := s.stopLocked(ctx); err != nil {
@@ -264,19 +256,10 @@ func (s *Service) repairSession(ctx context.Context, st AppSettings, tunnel bool
 		if err := s.resumeLocked(ctx, &r); err != nil {
 			return err
 		}
-		if flushed, alive = probe(); !alive {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
+		if !alive() || s.mihomo.FlushDNSCache(ctx) != nil {
 			return errors.New("内核重新启动后仍无法响应")
 		}
 		s.repairStep("检查内核和域名解析", "已从本机配置恢复内核")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !flushed {
-		return errors.New("DNS 缓存刷新失败，请断开后重新连接")
 	}
 	s.repairStep("复测当前线路", "本机端口正常，已刷新 DNS 缓存")
 	if err := s.verifyOwnedProxy(ctx); err != nil {

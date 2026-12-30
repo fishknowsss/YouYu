@@ -60,8 +60,6 @@ var (
 	compiledRegions   []compiledRegion
 	regionByCode      map[string]RegionMatch
 	airportMenuCode   map[string]string
-	relayRegions      = map[string]RegionMatch{}
-	relayName         = regexp.MustCompile(`^([\p{Han}A-Z]+)[\t\p{Zs}]*中[转轉][\t\p{Zs}]*([\p{Han}A-Z]+)(?:[\t\p{Zs}_-]*[0-9]+)?$`)
 )
 
 func init() {
@@ -111,10 +109,6 @@ func init() {
 			pass2Re: compileRegionPass2(def),
 		})
 		regionByCode[code] = match
-		relayRegions[code], relayRegions[menuCode], relayRegions[def.Label] = match, match, match
-		for _, alias := range def.CJK {
-			relayRegions[alias] = match
-		}
 		for _, airport := range def.Airports {
 			if a := strings.ToUpper(strings.TrimSpace(airport)); a != "" {
 				airportMenuCode[a] = menuCode
@@ -264,14 +258,6 @@ func MatchNodeRegion(name string) RegionMatch {
 	}
 	if match, ok := decodeFlagEmojiRegion(trimmed); ok {
 		return match
-	}
-	// Require two exact labels. CN2 is a carrier, not a numbered destination.
-	if strings.Contains(trimmed, "中") && !strings.Contains(trimmed, "CN2") {
-		if pair := relayName.FindStringSubmatch(trimmed); pair != nil {
-			if exit, ok := relayRegions[pair[2]]; ok && relayRegions[pair[1]].Code != "" {
-				return exit
-			}
-		}
 	}
 	for i := range compiledRegions {
 		if re := compiledRegions[i].pass1Re; re != nil && re.MatchString(trimmed) {

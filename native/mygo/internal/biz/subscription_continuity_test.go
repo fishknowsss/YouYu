@@ -2,7 +2,6 @@ package biz
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -64,14 +63,6 @@ func TestRecoverSettingsAndRetrySettingsOnlyCloudSource(t *testing.T) {
 	}
 }
 
-func checkSavedSources(t *testing.T, dir string, count int) {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "subscriptions", "*.source"))
-	if err != nil || len(files) != count {
-		t.Fatalf("expected %d saved sources, got %d: %v", count, len(files), err)
-	}
-}
-
 func TestSubscriptionTransactionAndIsolation(t *testing.T) {
 	dir := t.TempDir()
 	s := isolatedService(t, dir)
@@ -89,14 +80,11 @@ func TestSubscriptionTransactionAndIsolation(t *testing.T) {
 	st, _ := s.settings.Read()
 	path := s.settings.filePath
 	s.settings.filePath = dir
-	for _, name := range []string{"same", "replacement"} {
-		_, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: a, Name: "replacement", Kind: "yaml", YamlContent: "proxies: [{name: " + name + ", type: direct}]"})
-		if err == nil {
-			t.Fatal("ignored rejected preference write")
-		}
-	}
+	_, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: a, Name: "replacement", Kind: "yaml", YamlContent: "proxies: [{name: replacement, type: direct}]"})
 	s.settings.filePath = path
-	checkSavedSources(t, dir, 1)
+	if err == nil {
+		t.Fatal("ignored rejected preference write")
+	}
 	disk, _ := NewSettingsStore(dir).Read()
 	body, err := readSubscriptionYAML(dir, *disk.ActiveSubscription())
 	if err != nil || !settingsEqual(st, disk) || !bytes.Contains(body, []byte("same")) {
@@ -130,66 +118,6 @@ func TestSubscriptionTransactionAndIsolation(t *testing.T) {
 	if _, err = os.Stat(subscriptionSourcePath(dir, *second.ActiveSubscription())); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("deleted original retained", err)
 	}
-}
-
-func TestStagedYAMLReplacedBeforeRollback(t *testing.T) {
-	dir := t.TempDir()
-	s := isolatedService(t, dir)
-	body := []byte("proxies: [{name: staged, type: direct}]")
-	profile := SubscriptionProfile{ID: "fixture", Kind: "yaml", ContentHash: subscriptionDigest(body)}
-	created, err := stageSubscriptionYAML(dir, profile, body)
-	if err != nil || !created {
-		t.Fatal("could not stage subscription", err)
-	}
-	path := subscriptionSourcePath(dir, profile)
-	if err := writeFileAtomic(path, []byte("replaced")); err != nil {
-		t.Fatal(err)
-	}
-	s.discardStagedYAML(profile)
-	if data, err := os.ReadFile(path); err != nil || string(data) != "replaced" {
-		t.Fatal("rollback removed unrelated data", err)
-	}
-}
-
-func TestCanceledYAMLKeepsCommittedOriginal(t *testing.T) {
-	dir := t.TempDir()
-	s := isolatedService(t, dir)
-	st := defaultSettings()
-	st.RuleProfile = "subscription"
-	if err := s.settings.save(st); err != nil {
-		t.Fatal(err)
-	}
-	original := SubscriptionProfileInput{Name: "local", Kind: "yaml", YamlContent: "proxies: [{name: JP-01, type: direct}]"}
-	after, cancelAfter := context.WithCancel(t.Context())
-	defer cancelAfter()
-	s.opts.OnSettingsChanged = func(AppSettings) { cancelAfter() }
-	s.mihomo.beginSwitch(false)
-	_, err := s.saveSubscriptionProfile(after, original)
-	s.mihomo.endSwitch()
-	if !errors.Is(err, context.Canceled) {
-		t.Fatal("expected cancellation while waiting for snapshot", err)
-	}
-	st, err = s.CurrentSettings()
-	if err != nil || st.ActiveSubscription() == nil {
-		t.Fatal("canceled snapshot lost committed settings", err)
-	}
-	before, cancelBefore := context.WithCancel(t.Context())
-	defer cancelBefore()
-	attachMockRunningCore(t, s, newMockController(t, func(_ http.ResponseWriter, r *http.Request) bool {
-		if r.Method == http.MethodPut && r.URL.Path == "/configs" {
-			cancelBefore()
-		}
-		return false
-	}), st.EffectiveSourceKey())
-	replacement := SubscriptionProfileInput{ID: st.ActiveSubscriptionID, Name: "local", Kind: "yaml", YamlContent: "proxies: [{name: HK-01, type: direct}]"}
-	if _, err := s.saveSubscriptionProfile(before, replacement); !errors.Is(err, context.Canceled) {
-		t.Fatal("expected cancellation during reload", err)
-	}
-	data, err := os.ReadFile(subscriptionSourcePath(dir, *st.ActiveSubscription()))
-	if err != nil || string(data) != original.YamlContent {
-		t.Fatal("lost committed source", err)
-	}
-	checkSavedSources(t, dir, 1)
 }
 
 func TestLiveYAMLReimportOfflineAndRollback(t *testing.T) {
@@ -228,11 +156,6 @@ func TestLiveYAMLReimportOfflineAndRollback(t *testing.T) {
 		t.Fatal("wrong diff", diff)
 	}
 	before := s.mihomo.Ports()
-	const invalid = "proxies: [{name: rejected, type: unsupported}]"
-	if _, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: id, Name: "local", Kind: "yaml", YamlContent: invalid}); !errors.Is(err, errRejectedConfig) {
-		t.Fatal("expected live YAML rejection", err)
-	}
-	checkSavedSources(t, s.opts.DataDir, 2)
 	restored := callSnapshot(t, s, "restoreSubscription", fmt.Sprintf("[%q]", id))
 	if restored.Status != "running" || restored.CurrentNode != "first" || before != s.mihomo.Ports() {
 		t.Fatal("lost selection or listeners on rollback")

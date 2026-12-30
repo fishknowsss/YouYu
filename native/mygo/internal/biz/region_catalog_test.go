@@ -62,15 +62,6 @@ func TestMatchNodeRegionDeterministicPasses(t *testing.T) {
 		{name: "ID before IN", node: "印度尼西亚 01", wantCode: "ID", wantMenu: "ID", wantGrp: "other"},
 		{name: "IN exact", node: "印度 孟买 01", wantCode: "IN", wantMenu: "IN", wantGrp: "other"},
 		{name: "CN direct", node: "中国大陆 上海", wantCode: "CN", wantMenu: "CN", wantGrp: "other"},
-		{name: "relay to JP", node: "香港中转日本 01", wantCode: "JP", wantMenu: "JP", wantGrp: "jp"},
-		{name: "relay to HK", node: "日本中转香港 01", wantCode: "HK", wantMenu: "HK", wantGrp: "hk"},
-		{name: "relay to SG", node: "東京 中轉 新加坡 02", wantCode: "SG", wantMenu: "SG", wantGrp: "sg"},
-		{name: "wide spaces", node: "香港　中转　UK 01", wantCode: "GB", wantMenu: "UK", wantGrp: "eu"},
-		{name: "relay codes", node: "HK中转JP 03", wantCode: "JP", wantMenu: "JP", wantGrp: "jp"},
-		{name: "carrier is not an exit", node: "日本中转CN2", wantCode: "JP", wantMenu: "JP", wantGrp: "jp"},
-		{name: "flag before relay", node: "🇹🇼 香港中转日本 01", wantCode: "TW", wantMenu: "TW", wantGrp: "tw"},
-		{name: "relay without exit", node: "香港 电信联通中转 01", wantCode: "HK", wantMenu: "HK", wantGrp: "hk"},
-		{name: "ambiguous relay", node: "香港中转日本/新加坡", wantCode: "HK", wantMenu: "HK", wantGrp: "hk"},
 
 		// Pass 1: Dedicated lines, names with optional spaces, nameTokens, 3-letter strictUpperCodes.
 		{name: "dedicated HK", node: "深港 IEPL 01", wantCode: "HK", wantMenu: "HK", wantGrp: "hk"},

@@ -283,9 +283,8 @@ func (doc reopenTiming) canConfirm() bool {
 		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
 }
 
-func reopenCheckWindow() (*mygo.Window, <-chan struct{}, error) {
+func reopenCheckWindow() (*mygo.Window, error) {
 	var w *mygo.Window
-	var revealed chan struct{}
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 		desktop.showMain()
 		w = desktop.main
@@ -293,10 +292,6 @@ func reopenCheckWindow() (*mygo.Window, <-chan struct{}, error) {
 			return DesktopReply{}, errors.New("window did not reopen")
 		}
 		if runtime.GOOS == "darwin" {
-			if !desktop.mainReady {
-				revealed = make(chan struct{})
-				verification.revealed = revealed
-			}
 			pinCheckWindow(w)
 			if os.Getenv("GITHUB_ACTIONS") == "true" {
 				w.Focus()
@@ -304,18 +299,11 @@ func reopenCheckWindow() (*mygo.Window, <-chan struct{}, error) {
 		}
 		return DesktopReply{}, nil
 	})
-	return w, revealed, err
+	return w, err
 }
 
-// Avoid synchronous AppKit queries on every tick while WebKit starts.
-// The signal only wakes the check. Verify the actual window before evaluating.
-func reopenPhase(ctx context.Context, w *mygo.Window, revealed <-chan struct{}) string {
-	if revealed != nil {
-		select {
-		case <-revealed:
-		case <-ctx.Done():
-		}
-	}
+// Evaluating the page during navigation can tie up the entire check deadline.
+func reopenPhase(w *mygo.Window) string {
 	switch {
 	case w == nil:
 		return "no window"
@@ -325,8 +313,6 @@ func reopenPhase(ctx context.Context, w *mygo.Window, revealed <-chan struct{}) 
 		return "not visible"
 	case w.Opacity() != 1:
 		return "waiting for first paint"
-	case ctx.Err() != nil:
-		return "deadline exceeded"
 	}
 	return ""
 }
@@ -458,7 +444,7 @@ func verifyHibernateCycles() error {
 	var maxReopen, totalReopen time.Duration
 	for i := 0; i < cycles; i++ {
 		started := time.Now()
-		reopened, revealed, err := reopenCheckWindow()
+		reopened, err := reopenCheckWindow()
 		if err != nil {
 			return fmt.Errorf("cycle %d showMain: %w", i+1, err)
 		}
@@ -467,7 +453,7 @@ func verifyHibernateCycles() error {
 		var painted time.Duration
 		confirming := false
 		ready := func(ctx context.Context) bool {
-			if phase = reopenPhase(ctx, reopened, revealed); phase != "" {
+			if phase = reopenPhase(reopened); phase != "" {
 				return false
 			}
 			if painted == 0 {

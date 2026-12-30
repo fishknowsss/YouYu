@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+
 	"time"
 )
 
@@ -21,7 +22,6 @@ type TrafficTracker struct {
 	record          func(int64, int64, string, int64, time.Time)
 	onSample        func(controllerStats, string)
 	onDials         func(controllerStats)
-	onCheckpoint    func()
 	onBoundaryFlush func()
 	mihomo          *MihomoProcess
 	stopCh          chan struct{}
@@ -175,10 +175,6 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	stats, err := t.mihomo.readStats(ctx, true)
 	if err != nil {
 		return err
-	}
-	// Apply dial deltas in sample order, but write the history after releasing flushMu.
-	if len(stats.Dials) > 0 && t.onCheckpoint != nil {
-		defer t.onCheckpoint()
 	}
 	// A switch, stop or restart can settle a later reading while HTTP is pending.
 	t.flushMu.Lock()
