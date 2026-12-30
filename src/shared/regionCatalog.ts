@@ -95,7 +95,10 @@ const nonRegionGroupSet = new Set(
 
 const regionByCode = new Map<string, RegionCatalogEntry>(catalog.regions.map((entry) => [entry.code, entry]));
 const regionByAirport = new Map<string, RegionCatalogEntry>();
+const relayRegions = new Map<string, RegionCatalogEntry>();
 for (const entry of catalog.regions) {
+  for (const alias of [entry.code, entry.menuCode ?? entry.code, entry.label, ...(entry.cjk ?? [])])
+    relayRegions.set(alias, entry);
   for (const airport of entry.airports ?? []) {
     regionByAirport.set(airport.toUpperCase(), entry);
   }
@@ -197,12 +200,24 @@ export function isNonRegionGroupName(name: string): boolean {
   return trimmed.length === 0 || nonRegionGroupSet.has(trimmed.toLowerCase());
 }
 
+export function relayDestination(name: string): string | null {
+  if (!name.includes('中') || name.includes('CN2')) return null;
+  const relay =
+    /^([\p{Script=Han}A-Z]+)[\t\p{Zs}]*中[转轉][\t\p{Zs}]*([\p{Script=Han}A-Z]+)(?:[\t\p{Zs}_-]*[0-9]+)?$/u.exec(
+      name.trim()
+    );
+  return relay && relayRegions.has(relay[1]) && relayRegions.has(relay[2]) ? relay[2] : null;
+}
+
 export function matchRegion(name: string): RegionCatalogEntry | null {
   const trimmed = name.trim();
   if (!trimmed || nonRegionGroupSet.has(trimmed.toLowerCase())) return null;
 
   const emojiMatch = decodeFlagEmojiRegion(trimmed);
   if (emojiMatch) return emojiMatch;
+
+  const destination = relayDestination(trimmed);
+  if (destination) return relayRegions.get(destination)!;
 
   for (const compiled of compiledRegions) {
     if (compiled.cjk.some((keyword) => trimmed.includes(keyword))) return compiled.entry;

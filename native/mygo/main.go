@@ -55,6 +55,7 @@ var verification struct {
 	fixture     func() (func(), error)
 	interaction func(string) error
 	probe       string
+	revealed    chan struct{}
 }
 var liveNetworkCheck bool
 

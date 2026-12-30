@@ -83,6 +83,14 @@ func (s *Service) discardSubscriptionCandidate(candidate AppSettings, mode clean
 }
 
 func (s *Service) reloadSubscription(ctx context.Context, st AppSettings, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
+	if commit != nil && s.mihomo.profileChanged(st.ActiveSubscriptionID) {
+		save := commit
+		commit = func() error {
+			// Dial samples are paused and the old profile still owns the history.
+			s.checkpointQuality(true)
+			return save()
+		}
+	}
 	if err := s.mihomo.reload(ctx, st, source, commit, response); err != nil {
 		s.discardSubscriptionCandidate(st, preserveRollback)
 		if s.mihomo.uncertainConfig {

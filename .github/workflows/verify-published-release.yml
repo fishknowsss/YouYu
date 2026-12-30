@@ -1,0 +1,62 @@
+name: Verify Published Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      run_id:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published desktop tag
+        type: string
+        required: true
+      run_id:
+        description: Original successful Build Desktop run for this tag
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.repository == 'fishknowsss/YouYu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TAG: ${{ inputs.tag }}
+      BUILD: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Recover the original signed bundle even after main has advanced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]
+          [[ "$BUILD" =~ ^[1-9][0-9]*$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          target=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$target" HEAD
+          git switch --detach "$target"
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          node scripts/signed-build.mjs "$BUILD"
+          npm run release:verify -- --version "${TAG#v}"
+      - run: npm ci --ignore-scripts
+      - name: Compare all seven public assets and the live mirror with the signed bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run release:verify:remote -- --version "${TAG#v}"

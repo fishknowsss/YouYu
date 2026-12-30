@@ -38,7 +38,6 @@ export function routeScope(s: AppSnapshot) {
     s.userRules,
     s.features.systemProxyEnabled,
     s.features.adBlockEnabled ?? true,
-    s.features.strictRouteEnabled,
     s.features.aiExit,
     s.features.aiNode
   ]);

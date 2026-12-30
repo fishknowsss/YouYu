@@ -73,6 +73,10 @@ func (d *Desktop) rendererReady(mounted bool) {
 		d.mainReady = true
 		if runtime.GOOS == "darwin" {
 			d.main.SetOpacity(1)
+			if verification.revealed != nil {
+				close(verification.revealed)
+				verification.revealed = nil
+			}
 		}
 		if d.mainShowPending {
 			d.mainShowPending = false

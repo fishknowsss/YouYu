@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveMapExit } from '../../src/renderer/components/routeGeography';
 import {
   FLAG_REGION_LABELS,
   resolveNodeFlagCode,
@@ -50,6 +51,15 @@ describe('extractNodeRegion word-boundary matching', () => {
       ['专线HK02', 'hk', 'HK'],
       ['深港 IPLC 01', 'hk', 'HK'],
       ['中国香港 01', 'hk', 'HK'],
+      ['香港中转日本 01', 'jp', 'JP'],
+      ['日本中转香港 01', 'hk', 'HK'],
+      ['東京 中轉 新加坡 02', 'sg', 'SG'],
+      ['香港　中转　UK 01', 'eu', 'GB'],
+      ['HK中转JP 03', 'jp', 'JP'],
+      ['日本中转CN2', 'jp', 'JP'],
+      ['🇹🇼 香港中转日本 01', 'tw', 'TW'],
+      ['香港 电信联通中转 01', 'hk', 'HK'],
+      ['香港中转日本/新加坡', 'hk', 'HK'],
       ['HKG-01', 'hk', 'HK'],
       ['TW-01', 'tw', 'TW'],
       ['台湾 01', 'tw', 'TW'],
@@ -93,6 +103,18 @@ describe('extractNodeRegion word-boundary matching', () => {
       expect(resolveNodeFlagCode(name), `failed flag match for "${name}"`).toBe(expectedFlag);
     }
     expect(stripRegionalFlagEmojis('🇭🇰 香港 01')).toBe('香港 01');
+  });
+
+  it('uses the relay destination on the map until a measured exit region is available', () => {
+    const name = '东京中转新加坡 01';
+    expect(resolveMapExit('', '', name)?.iso).toBe('SGP');
+    for (const [name, city] of [
+      ['大阪中转东京', '东京'],
+      ['东京中转温哥华', '温哥华']
+    ]) {
+      expect(resolveMapExit('', '', name)?.point).toEqual(resolveMapExit('', '', city)?.point);
+    }
+    expect(resolveMapExit('台湾', 'NRT', name)?.iso).toBe('TWN');
   });
 
   it('keeps catalog group order, airport lookup, and flag labels consistent across frontend modules', () => {
