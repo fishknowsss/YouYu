@@ -1,0 +1,171 @@
+name: Verify live website installer buttons
+on:
+  push:
+    branches: [fix/verify-253-c42c]
+permissions: {}
+jobs:
+  remote:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: de85a20238dfcc136011a4308a2932de8ef5eddd
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Verify the published release against the original signed bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse 'refs/tags/v2.5.3^{commit}')" = '55ccf1b77aab7f3f5f778e09ba744c807cd17c9f'
+          test "$(git rev-parse HEAD)" = 'de85a20238dfcc136011a4308a2932de8ef5eddd'
+          node scripts/signed-build.mjs 52743805119
+          npm run release:verify -- --version 2.5.3
+          npm ci --ignore-scripts
+          npm run release:network:preflight
+          npm run release:verify:remote -- --version 2.5.3
+  published:
+    runs-on: ubuntu-latest
+    timeout-minutes: 42
+    steps:
+      - name: Wait for both official links and the matching demo
+        run: |
+          set -eu
+          for i in $(seq 1 110); do
+            if curl --max-time 10 -fsS https://youyu.fishknowsss.com/ > site.html &&
+               grep -q 'v2.5.3/YouYu-2.5.3-arm64.dmg' site.html &&
+               grep -q 'v2.5.3/YouYu-2.5.3-x64.exe' site.html &&
+               curl --max-time 10 -fsS https://youyu.fishknowsss.com/demo/version.json | jq -e '.version=="2.5.3"'; then
+              exit 0
+            fi
+            sleep 20
+          done
+          exit 1
+  test:
+    needs: published
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: [hero, download]
+        os: [macos-15, windows-latest]
+        include:
+          - os: macos-15
+            asset: arm64.dmg
+            sha: 7f68a78d99e8994125435880cc60d2499fe9f6a4008ffd43ebfc035b19610fb1
+          - os: windows-latest
+            asset: x64.exe
+            sha: 14b20e647b3eac7ab1108effea9322636ced1a90cc9875cc195c373b587fe09e
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Download the published installer using stock desktop Chrome
+        shell: bash
+        env:
+          ENTRY: ${{ matrix.entry }}
+          ASSET: ${{ matrix.asset }}
+          EXPECTED: ${{ matrix.sha }}
+        run: |
+          set -eu
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import os from 'node:os'
+          import path from 'node:path'
+          import { spawn } from 'node:child_process'
+          import { createHash } from 'node:crypto'
+          import { setTimeout as delay } from 'node:timers/promises'
+          const apple=process.platform==='darwin'
+          const bin=apple?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':[
+            process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.LOCALAPPDATA
+          ].filter(Boolean).map(p=>path.join(p,'Google','Chrome','Application','chrome.exe')).find(p=>fs.existsSync(p))
+          if(!bin||!fs.existsSync(bin)||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Requires Google Chrome on an isolated hosted desktop')
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'youyu-check-'))
+          const downloads=path.join(os.homedir(),'Downloads')
+          const app=spawn(bin,['--no-first-run','--no-default-browser-check','--user-data-dir='+root,'--remote-debugging-port=0','about:blank'],{stdio:'ignore'})
+          const endpoint=path.join(root,'DevToolsActivePort')
+          let rpc,ws
+          const until=async (fn,limit)=>{const deadline=Date.now()+limit;while(Date.now()<deadline){let value=await fn();if(value)return value;await delay(400)}return null}
+          try{
+           if(!await until(()=>fs.existsSync(endpoint),30000))throw Error('Chrome launch '+app.exitCode)
+           const port=Number(fs.readFileSync(endpoint,'utf8').split('\n')[0])
+           const target=await until(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(t=>t.type==='page'&&t.url==='about:blank'),20000)
+           ws=new WebSocket(target.webSocketDebuggerUrl)
+           await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej})
+           let seq=0, calls=new Map(),files=new Map(),responses=new Map(),lastError,gesture
+           ws.onmessage=e=>{
+            const {id,result,method,params:p,error}=JSON.parse(e.data)
+            if(id){let [done,fail]=calls.get(id); calls.delete(id);error?fail(Error(error.message)):done(result);return}
+            if(method==='Network.responseReceived'&&p.response.url.startsWith('https://dl.fishknowsss.com/v2.5.3/')){
+             const r=p.response; responses.set(r.url,r.status)
+             console.log('asset',r.status,r.url,r.mimeType,r.headers['content-length'],r.headers['cf-ray'])
+            }
+            if(method==='Network.loadingFailed'&&p.type==='Document'){lastError=p.errorText;console.log('navigation',p.errorText)}
+            if(method==='Page.downloadWillBegin'){console.log('download',p.suggestedFilename);files.set(p.guid,{name:p.suggestedFilename})}
+            if(method==='Page.downloadProgress'&&files.has(p.guid))Object.assign(files.get(p.guid),{got:p.receivedBytes,total:p.totalBytes,state:p.state})
+            if(method==='Runtime.consoleAPICalled'&&p.args[0]?.value==='youyu-click'){gesture=p.args[1]?.value;console.log('trusted click',gesture)}
+           }
+           rpc=(method,params={})=>new Promise((done,fail)=>{calls.set(++seq,[done,fail]);ws.send(JSON.stringify({id:seq,method,params}))})
+           const evaluate=async expression=>(await rpc('Runtime.evaluate',{expression,returnByValue:true})).result.value
+           const version=await rpc('Browser.getVersion')
+           console.log(version.product,version.userAgent)
+           for(const domain of ['Page','Network','Runtime'])await rpc(domain+'.enable')
+           const name='YouYu-2.5.3-'+process.env.ASSET
+           const win='https://github.com/fishknowsss/YouYu/releases/download/v2.5.3/YouYu-2.5.3-x64.exe'
+           const edge='https://dl.fishknowsss.com/v2.5.3/YouYu-2.5.3-x64.exe'
+           const mac='https://dl.fishknowsss.com/v2.5.3/YouYu-2.5.3-arm64.dmg'
+           const macBackup='https://github.com/fishknowsss/YouYu/releases/download/v2.5.3/YouYu-2.5.3-arm64.dmg'
+           const expected=apple?mac:win
+           await rpc('Page.navigate',{url:'https://youyu.fishknowsss.com/'})
+           const selector=process.env.ENTRY==='hero'?'[data-platform-cta="'+(apple?'mac':'win')+'"]':'#download a.button[href$="'+(apple?'.dmg':'.exe')+'"]'
+           const link='document.querySelector('+JSON.stringify(selector)+')'
+           if(!await until(()=>evaluate('document.readyState==="complete" && !!'+link),45000))throw Error('site not loaded')
+           const reference=await evaluate('Array.from(document.links).filter(a=>a.href.endsWith(".exe")||a.href.endsWith(".dmg")).map(a=>[a.innerText,a.href])')
+           console.log('links',JSON.stringify(reference))
+           for(const [suffix,first,last] of [['.dmg',mac,macBackup],['.exe',win,edge]]){
+            const list=reference.filter(a=>a[1].endsWith(suffix))
+            if(list.length!==3||list[0][1]!==first||list[1][1]!==first||list[2][1]!==last)throw Error('Unexpected primary/backup order: '+suffix)
+           }
+           if(await evaluate(link+'.href')!==expected)throw Error('Incorrect CTA')
+           console.log('location',process.env.ENTRY,expected)
+           console.log(await evaluate('document.title'),await evaluate(link+'.innerText'))
+           await evaluate(link+'.addEventListener("click",evt=>console.log("youyu-click",evt.isTrusted),{once:true})')
+           await evaluate(link+'.scrollIntoView({block:"center",behavior:"instant"})')
+           const pt=await until(()=>evaluate('(()=>{const a='+link+',r=a.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return a.contains(document.elementFromPoint(x,y))?{x,y}:null})()'),15000)
+           if(!pt)throw Error('CTA not visible')
+           for(const type of ['mouseMoved','mousePressed','mouseReleased'])await rpc('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1,buttons:type==='mousePressed'?1:0})
+           const done=await until(()=>{
+             const data=[...files.values()].find(f=>f.name===name)
+             if(data?.state==='completed'||data?.state==='canceled'||lastError==='net::ERR_BLOCKED_BY_CLIENT')return true
+             return false
+           },80000)
+           const item=[...files.values()].find(f=>f.name===name)
+           console.log('Chrome final',JSON.stringify({name,item,lastError,gesture,terminal:Boolean(done)}))
+           let confirmed=false
+           for(const entry of fs.readdirSync(downloads)){
+             if(!entry.endsWith('.crdownload')&&entry!==name)continue
+             const f=path.join(downloads,entry)
+             if(!fs.existsSync(f)||!fs.statSync(f).isFile())continue
+             const hash=createHash('sha256').update(fs.readFileSync(f)).digest('hex')
+             if(hash===process.env.EXPECTED){
+              confirmed=true
+              console.log('original SHA-256 matches',entry===name?'FINAL':'PENDING',hash)
+             }
+           }
+           if(!done||!gesture||!confirmed||!item||item.state!=='completed'||item.got!==item.total||!fs.existsSync(path.join(downloads,name)))throw Error('Chrome did not save complete verified download')
+          } finally {
+           if(rpc)rpc('Browser.close').catch(()=>{})
+           await until(()=>app.exitCode!==null,8000)
+           if(ws)ws.close()
+           if(app.exitCode===null)app.kill()
+          }
+          JS
