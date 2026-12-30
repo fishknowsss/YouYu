@@ -392,7 +392,7 @@ const NodeRow = memo(function NodeRow({
   );
 });
 
-function historyTime(value?: string) {
+export function historyTime(value?: string) {
   if (!value) return;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return;
@@ -400,7 +400,7 @@ function historyTime(value?: string) {
   return `${two(date.getMonth() + 1)}/${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-function getDelayButtonState(node: ProxyNode, batch: boolean) {
+export function getDelayButtonState(node: ProxyNode, batch: boolean) {
   if (node.testState === 'testing') {
     return {
       testing: true,

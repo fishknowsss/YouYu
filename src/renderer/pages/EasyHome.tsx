@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { DesktopMaterial } from '../desktop/Material';
 import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
 import {
@@ -12,6 +12,8 @@ import { UpdateDetail, UpdateProgress } from '../desktop/UpdateControl';
 import { BrandMark } from '../components/BrandMark';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { powerAction, connectionLabel, isDirectMode } from '../desktop/PowerButton';
+import { EasyNodes } from './EasyNodes';
+import { EasySettings } from './EasySettings';
 import type { OperationKind } from '../actionMessages';
 import type { ConnectionPhase, HomeProps } from './Home';
 
@@ -36,6 +38,13 @@ export function EasyHome(props: HomeProps) {
   const [powerHovered, setPowerHovered] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
+  const [panel, setPanel] = useState<'home' | 'settings' | 'nodes'>('home');
+  const [dismissed, setDismissed] = useState<typeof props.message>();
+  const gear = useRef<HTMLButtonElement>(null);
+  const capsule = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLButtonElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const actions = props.compact;
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
   const starting = props.busy && props.operationKind === 'start' && !running;
@@ -44,18 +53,68 @@ export function EasyHome(props: HomeProps) {
   const showOnboarding = !hasSource && !failed && !running;
   const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
   const direct = isDirectMode(props.snapshot);
-  const currentNode = direct ? '直连' : props.snapshot.currentNode?.trim() || '自动节点';
-  const currentDelay = direct
-    ? undefined
-    : props.snapshot.nodeHealth?.delayStatus === 'measured' && typeof props.snapshot.nodeHealth.delay === 'number'
-      ? props.snapshot.nodeHealth.delay
-      : props.snapshot.nodes.find((node) => node.active || node.name === currentNode)?.delay;
-  const modeLabel =
+  const panelsEnabled = !!actions && !failed && !showOnboarding;
+  const settings = panelsEnabled && panel === 'settings';
+  const nodes = panelsEnabled && panel === 'nodes';
+  const showMessage = !failed && props.message !== dismissed;
+
+  const currentNode =
+    running && direct
+      ? '直连'
+      : !running && props.snapshot.strategy === 'auto'
+        ? '自动节点'
+        : props.snapshot.currentNode?.trim() || '自动节点';
+  const canPick = props.snapshot.nodes.length > 0;
+  const nodeTitle = running
+    ? props.snapshot.nodeListUnavailable
+      ? '暂时无法读取出口'
+      : currentNode
+    : canPick
+      ? currentNode
+      : '选择节点';
+  const returnTo = useRef<HTMLButtonElement | null>(null);
+  function closePanel() {
+    returnTo.current = nodes ? capsule.current : gear.current;
+    setPanel('home');
+  }
+  useEffect(() => {
+    if (!panelsEnabled) {
+      if (panel !== 'home') setPanel('home');
+      if (failed) retry.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (panel === 'home') {
+      returnTo.current?.focus({ preventScroll: true });
+      returnTo.current = null;
+      return;
+    }
+    if (panel === 'settings' && gear.current?.matches(':focus-visible'))
+      summary.current?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        returnTo.current = panel === 'nodes' ? capsule.current : gear.current;
+        setPanel('home');
+      }
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [panelsEnabled, panel, failed]);
+
+  const currentDelay =
+    !running || props.snapshot.nodeListUnavailable || direct
+      ? undefined
+      : props.snapshot.nodeHealth?.delayStatus === 'measured' && typeof props.snapshot.nodeHealth.delay === 'number'
+        ? props.snapshot.nodeHealth.delay
+        : props.snapshot.nodes.find((node) => node.active || node.name === currentNode)?.delay;
+  const nextLabel = direct ? '直连模式' : '下次连接';
+  const liveLabel =
     connectionLabel(props.snapshot) === '仅本地端口'
       ? '仅本地端口'
       : direct
         ? '本机网络'
-        : (easyModeLabels[props.snapshot.mode] ?? '规则');
+        : easyModeLabels[props.snapshot.mode];
+  const modeLabel = running ? liveLabel : canPick ? nextLabel : '';
   const hoverHint = running ? '点击断开' : !showOnboarding && !failed && !starting && !stopping ? '点击连接' : '';
   const primaryLabel = failed
     ? stopping
@@ -181,13 +240,20 @@ export function EasyHome(props: HomeProps) {
 
   return (
     <div className="workspace easy-workspace">
-      <section className={boardClassName}>
+      <section
+        className={boardClassName}
+        data-panel={settings ? 'settings' : nodes ? 'nodes' : 'home'}
+        onClick={(e) => {
+          if (nodes && !(e.target as HTMLElement).closest('button,.easy-picker,.easy-notice-stack')) closePanel();
+        }}
+      >
         <div className="launch-panel">
           <button
             className={powerButtonClassName}
             data-connection-phase={connectionPhase}
             aria-label={primaryLabel}
-            disabled={!action}
+            disabled={!action || settings}
+            aria-hidden={settings || undefined}
             title={hoverHint || primaryLabel}
             onClick={handlePrimaryAction}
             onPointerEnter={() => setPowerHovered(true)}
@@ -258,23 +324,43 @@ export function EasyHome(props: HomeProps) {
           ) : (
             <>
               <EasyConnectionFeedback phase={connectionPhase} label={connectionLabel(props.snapshot)} />
-              {running && (
-                <div
-                  className="easy-status-capsule"
-                  role="status"
-                  aria-live="polite"
-                  aria-label={`当前出口 ${currentNode}${currentDelay ? `，延迟 ${currentDelay} 毫秒` : ''}，${modeLabel}模式`}
-                >
-                  <span className="easy-status-node">
-                    <NodeNameWithFlag name={currentNode} size="sm" />
-                  </span>
-                  {typeof currentDelay === 'number' && currentDelay > 0 && (
-                    <>
-                      <span className="easy-status-delay">{currentDelay}ms</span>
-                    </>
+              {!failed && (
+                <div className="easy-node-anchor" inert={settings}>
+                  <button
+                    type="button"
+                    ref={capsule}
+                    className="easy-status-capsule"
+                    aria-expanded={nodes}
+                    aria-label={`选择节点，${running ? '当前出口' : '预选'} ${nodeTitle}${currentDelay ? `，延迟 ${currentDelay} 毫秒` : ''}，${modeLabel}`}
+                    disabled={!panelsEnabled || starting || stopping}
+                    inert={nodes}
+                    onClick={() => {
+                      setDismissed(props.message);
+                      setPanel('nodes');
+                    }}
+                  >
+                    <NodeNameWithFlag name={nodeTitle} size="sm" className="easy-status-node" />
+                    {typeof currentDelay === 'number' && currentDelay > 0 && (
+                      <span className="easy-status-delay">{currentDelay} ms</span>
+                    )}
+                    {modeLabel && <span className="easy-status-mode">{modeLabel}</span>}
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m6.8 9.3 5.2 5.2 5.2-5.2" />
+                    </svg>
+                  </button>
+                  {nodes && (
+                    <EasyNodes actions={actions} snapshot={props.snapshot} busy={props.busy} close={closePanel} />
                   )}
-
-                  <span className="easy-status-mode">{modeLabel}</span>
                 </div>
               )}
               <span className={`easy-hover-hint${powerHovered && hoverHint ? ' is-visible' : ''}`} aria-hidden="true">
@@ -283,8 +369,70 @@ export function EasyHome(props: HomeProps) {
             </>
           )}
         </div>
+        {panelsEnabled && (
+          <>
+            <EasySettings
+              open={settings}
+              powerRef={summary}
+              actions={actions}
+              snapshot={props.snapshot}
+              currentNode={nodeTitle}
+              busy={props.busy}
+              onMode={props.onModeChange}
+              status={running ? connectionLabel(props.snapshot) : easyConnectionLabels[connectionPhase]}
+              powerLabel={action === 'stop' ? '断开' : action === 'start' ? '连接' : primaryLabel}
+              onPower={action ? handlePrimaryAction : undefined}
+            />
+            <button
+              ref={gear}
+              type="button"
+              className={settings ? 'easy-gear wide-button' : 'easy-gear'}
+              aria-label={settings ? '完成' : '设置'}
+              aria-expanded={settings}
+              inert={nodes}
+              onClick={() => {
+                if (settings) closePanel();
+                else {
+                  setDismissed(props.message);
+                  setPanel('settings');
+                }
+              }}
+            >
+              {settings ? (
+                '完成'
+              ) : (
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.65"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M10 3.3a1.2 1.2 0 0 1 1.2-1h1.6a1.2 1.2 0 0 1 1.2 1l.3 1.3 2 .9 1.2-.7a1.2 1.2 0 0 1 1.55.2l1 1a1.2 1.2 0 0 1 .2 1.55l-.7 1.2.9 2 1.25.3a1.2 1.2 0 0 1 1 1.2v1.5a1.2 1.2 0 0 1-1 1.2l-1.25.3-.9 2 .7 1.2a1.2 1.2 0 0 1-.2 1.55l-1 1a1.2 1.2 0 0 1-1.55.2l-1.2-.7-2 .9-.3 1.3a1.2 1.2 0 0 1-1.2 1h-1.6a1.2 1.2 0 0 1-1.2-1l-.3-1.3-2-.9-1.2.7a1.2 1.2 0 0 1-1.55-.2l-1-1a1.2 1.2 0 0 1-.2-1.55l.7-1.2-.9-2-1.25-.3a1.2 1.2 0 0 1-1-1.2v-1.5a1.2 1.2 0 0 1 1-1.2l1.25-.3.9-2-.7-1.2A1.2 1.2 0 0 1 3.95 6l1-1a1.2 1.2 0 0 1 1.55-.2l1.2.7 2-.9Z"
+                    transform="translate(1.2 .3) scale(.9)"
+                  />
+                  <circle cx="12" cy="12" r="3.3" />
+                </svg>
+              )}
+            </button>
+          </>
+        )}
+        {failed && (
+          <div className="easy-recover" role="alert">
+            <strong>系统网络待恢复</strong>
+            <p>{props.message.tone === 'error' ? props.message.text : '请先恢复系统网络，完成后保持未连接'}</p>
+            <button ref={retry} className="wide-button" disabled={!action} onClick={handlePrimaryAction}>
+              {primaryLabel}
+            </button>
+          </div>
+        )}
         <div className="easy-notice-stack">
-          {props.message.notice && props.message.text && (
+          {showMessage && props.message.notice && props.message.text && (
             <aside
               className="easy-info-notice"
               data-youyu-floating=""
@@ -296,9 +444,12 @@ export function EasyHome(props: HomeProps) {
               <strong>{props.message.text}</strong>
             </aside>
           )}
-          {props.message.tone === 'error' && props.message.text && (
+          {showMessage && props.message.tone === 'error' && props.message.text && (
             <aside className="easy-error-notice" data-youyu-floating="" role="alert" aria-atomic="true">
               <DesktopMaterial kind="floating" />
+              <button className="easy-dismiss" aria-label="关闭提示" onClick={() => setDismissed(props.message)}>
+                ×
+              </button>
               <div className="easy-error-copy">
                 <strong>{props.message.text}</strong>
                 {props.message.detail && <span className="easy-error-detail">{props.message.detail}</span>}
@@ -310,13 +461,15 @@ export function EasyHome(props: HomeProps) {
               )}
             </aside>
           )}
-          <EasyUpdateNotice
-            snapshot={props.snapshot}
-            busy={props.busy}
-            operationKind={props.operationKind}
-            onCheckUpdate={props.onCheckUpdate}
-            onInstallUpdate={props.onInstallUpdate}
-          />
+          {!failed && !nodes && !settings && (
+            <EasyUpdateNotice
+              snapshot={props.snapshot}
+              busy={props.busy}
+              operationKind={props.operationKind}
+              onCheckUpdate={props.onCheckUpdate}
+              onInstallUpdate={props.onInstallUpdate}
+            />
+          )}
         </div>
       </section>
     </div>

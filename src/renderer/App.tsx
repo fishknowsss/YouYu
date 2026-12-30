@@ -71,6 +71,7 @@ export function App({
         <BandwidthResults snapshot={controller.snapshot}>
           {controller.page === 'home' && (
             <Home
+              compact={controller.usageMode === 'easy' ? controller : undefined}
               pendingMode={controller.pendingPreferences?.mode}
               usageMode={controller.usageMode}
               snapshot={controller.snapshot}

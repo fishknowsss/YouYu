@@ -30,7 +30,7 @@ const menuBarOptions: ReadonlyArray<{ value: MenuBarDisplay; label: string }> = 
   { value: 'region', label: '地区短标' }
 ];
 
-const themeOptions: ReadonlyArray<{ value: ThemePreference; label: string }> = [
+export const themeOptions: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: 'system', label: '跟随系统' },
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' }

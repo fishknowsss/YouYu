@@ -8,3 +8,4 @@ import './material.css';
 import './shell.css';
 import './webkit.css';
 import './dark.css';
+import '../styles/easy.css';

@@ -137,6 +137,49 @@ describe('renderer action behavior', () => {
     expect(button.dataset.connectionPhase).toBe('running');
   });
 
+  it.each(['.easy-gear', '.easy-status-capsule'])(
+    'prioritizes recovery over an open compact panel %s',
+    async (trigger) => {
+      const snapshot = createRegisteredRendererSnapshot();
+      const stopped = { ...snapshot, status: 'stopped' as const };
+      let notify!: (next: AppSnapshot) => void;
+      const api = {
+        getSnapshot: async () => snapshot,
+        onSnapshotUpdated: (listener: typeof notify) => {
+          notify = listener;
+          return () => {};
+        },
+        stop: vi.fn(async () => stopped),
+        start: vi.fn(),
+        selectBestAutoNode: vi.fn()
+      };
+      Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+      const container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<App />));
+      const button = (s: string) => container.querySelector<HTMLButtonElement>(s)!;
+      await act(async () => button(trigger).click());
+      expect(button(trigger).getAttribute('aria-expanded')).toBe('true');
+      await act(async () =>
+        notify({
+          ...snapshot,
+          status: 'failed',
+          update: { ...snapshot.update, status: 'available', availableVersion: '9.9.9' }
+        })
+      );
+      expect(container.querySelector('.easy-gear,.easy-picker,.easy-update-notice,.easy-settings')).toBeNull();
+      const recover = button('.easy-recover button');
+      expect(document.activeElement).toBe(recover);
+      await act(async () => recover.click());
+      expect(api.stop).toHaveBeenCalledOnce();
+      expect(api.start).not.toHaveBeenCalled();
+      expect(api.selectBestAutoNode).not.toHaveBeenCalled();
+      expect(button('.easy-power-button').dataset.connectionPhase).toBe('stopped');
+      expect(button(trigger).getAttribute('aria-expanded')).toBe('false');
+    }
+  );
+
   it('does not run a full repair or another start when the operation is replaced', async () => {
     const { api } = await runQuickStart(async () => {
       throw new Error('operation replaced');

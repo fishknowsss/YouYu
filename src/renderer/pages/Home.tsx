@@ -1,10 +1,30 @@
 import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../actionMessages';
 import type { UsageMode } from '../components/AppShell';
+import type { AppController } from '../hooks/useAppController';
 import { EasyHome } from './EasyHome';
 import { ProHome } from './ProHome';
 
+export type EasyActions = Pick<
+  AppController,
+  | 'pendingPreferences'
+  | 'setOpenAtLogin'
+  | 'saveSettings'
+  | 'updateSubscription'
+  | 'cancelRefresh'
+  | 'testingAllNodes'
+  | 'switchingNode'
+  | 'selectNode'
+  | 'selectStrategy'
+  | 'testNode'
+  | 'testAllNodes'
+  | 'cancelNodeTests'
+  | 'changeUsageMode'
+  | 'setSettingsTab'
+>;
+
 export type HomeProps = {
+  compact?: EasyActions;
   usageMode: UsageMode;
   snapshot: AppSnapshot;
   busy: boolean;

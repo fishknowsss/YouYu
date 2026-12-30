@@ -105,6 +105,7 @@ export function useProxyActions({
               ? createSuccessMessage(`已切至${activeNode}`)
               : createErrorMessage('切换失败')
         );
+        return selected;
       } catch (error) {
         if (
           !snapshotStore.isMounted() ||
@@ -186,7 +187,7 @@ export function useProxyActions({
 
   const selectStrategy = useCallback(
     (strategy: StrategyKey) =>
-      void (strategy === 'auto' && snapshotStore.getSnapshot().status === 'running'
+      strategy === 'auto' && snapshotStore.getSnapshot().status === 'running'
         ? runAction(
             (api, request) => api.selectBestAutoNode(request),
             (next) =>
@@ -200,7 +201,7 @@ export function useProxyActions({
               cancellable: true
             }
           )
-        : runAction((api) => api.selectStrategy(strategy), '已切换', { kind: 'switch-strategy' })),
+        : runAction((api) => api.selectStrategy(strategy), '已切换', { kind: 'switch-strategy' }),
     [runAction, snapshotStore]
   );
 

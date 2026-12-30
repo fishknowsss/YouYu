@@ -78,7 +78,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [setPage]
   );
 
-  const preferences = usePreferenceChanges(operationRunner, snapshotStore, setSettingsMessage, setMessage);
+  const preferences = usePreferenceChanges(
+    operationRunner,
+    snapshotStore,
+    usageMode === 'easy' ? setMessage : setSettingsMessage,
+    setMessage
+  );
   const { retrySnapshot } = useAppSnapshotSync({
     pendingTheme: preferences.pending?.themePreference,
     demo,

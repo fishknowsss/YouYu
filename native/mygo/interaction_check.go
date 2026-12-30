@@ -47,6 +47,9 @@ return b.left>=0 && b.right<=innerWidth-inset && (window.mygo.platform!=="win32"
 //go:embed preferences-check.js
 var preferencesCheck string
 
+//go:embed compact-check.js
+var compactCheck string
+
 func verifyCoreRecovery(check func(string, string) error, until func(string) error) error {
 	if liveNetworkCheck {
 		return fmt.Errorf("requires isolated network settings")
@@ -89,12 +92,42 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 		state, _ := nativeEval(desktop.main, `return {visibility:document.visibilityState,phase:document.querySelector(".easy-power-button")?.dataset.connectionPhase,errors:window.__youyuSmokeErrors.length};`)
 		return fmt.Errorf("unexpected core exit did not reach UI: %w (%v, listener=%t)", err, state, engine.TestProxyURL() != "")
 	}
+	if err := check("compact controls", compactCheck); err != nil {
+		return err
+	}
+	if err := until(`const b=document.querySelector(".easy-status-capsule");
+        if(!b?.textContent.includes("Local 002") || document.activeElement!==b)return false;
+        const s=await window.youyu.getSnapshot();
+        return s.status==="stopped"&&s.strategy==="manual"&&s.currentNode==="Local 002";`); err != nil {
+		return fmt.Errorf("offline node preselection: %w", err)
+	}
 	if err := check("reconnect", start); err != nil {
 		return err
 	}
 	if err := until(running); err != nil {
 		return fmt.Errorf("reconnect failed: %w", err)
 	}
+	if err := until(`const s=await window.youyu.getSnapshot();
+        return s.status==="running" && s.strategy==="manual" && s.currentNode==="Local 002";`); err != nil {
+		return fmt.Errorf("compact selection lost on reconnect: %w", err)
+	}
+	if err := check("return to original route through compact search", `
+document.querySelector('.easy-status-capsule').click();
+await new Promise(resolve=>requestAnimationFrame(resolve));
+const input=document.querySelector('.easy-picker input');
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Live Direct');
+input.dispatchEvent(new Event('input',{bubbles:true}));
+await new Promise(resolve=>requestAnimationFrame(resolve));
+if(document.querySelectorAll('.easy-choose').length!==1 || !document.querySelector('.easy-choose').textContent.includes('Live Direct')) return false;
+input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelector('.easy-status-capsule')?.ariaExpanded==='false' &&
+  (await window.youyu.getSnapshot()).currentNode==='Live Direct';`); err != nil {
+		return fmt.Errorf("compact online route selection: %w", err)
+	}
+	fmt.Println("Compact settings, seven visible nodes, offline selection, reconnect and online search passed")
 	desktop.openSettingsFromMenu()
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-panel")`); err != nil {
 		return fmt.Errorf("native settings event: %w", err)

@@ -186,5 +186,5 @@ export function useNodeTests(snapshot: AppSnapshot, store: Store, report: (value
       return node;
     });
   }, [snapshot.nodes, view]);
-  return { ...tests, testingAllNodes: view.batch ?? false, nodes };
+  return { ...tests, testingAllNodes: view.batch ?? (false as const), nodes };
 }

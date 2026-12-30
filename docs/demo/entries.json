@@ -55,7 +55,7 @@
     "name": "react"
   },
   "index.html": {
-    "file": "assets/demo-C9y_Txcy.js",
+    "file": "assets/demo-mVkXInD9.js",
     "name": "demo",
     "src": "index.html",
     "isEntry": true,
@@ -68,7 +68,7 @@
       "../node_modules/tldts/dist/es6/index.js"
     ],
     "css": [
-      "assets/demo-T1Nsy0ld.css"
+      "assets/demo-CsrrxtLt.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
