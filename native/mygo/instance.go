@@ -215,7 +215,7 @@ func openInstance(dir, socket string, args []string, handle func([]string) bool)
 	// A previous launcher can still replace the path. Never unlink its endpoint.
 	ln.SetUnlinkOnClose(false)
 	identity, _ := os.Lstat(socket)
-	registerSocket(f, socket)
+	registerSocket(f, socket, identity)
 	s := &instanceServer{
 		listener: ln, socket: identity, lock: f, ready: make(chan struct{}), done: make(chan struct{}),
 		handle: handle, accepted: make(map[string]time.Time),

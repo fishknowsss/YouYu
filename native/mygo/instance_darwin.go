@@ -40,5 +40,5 @@ func staleInstanceSocket(err error) bool {
 	return errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, os.ErrNotExist)
 }
 
-func registerSocket(*os.File, string)                   {}
+func registerSocket(*os.File, string, os.FileInfo)      {}
 func registeredSocket(_ *os.File, socket string) string { return socket }

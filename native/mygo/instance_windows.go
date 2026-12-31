@@ -73,11 +73,49 @@ func staleInstanceSocket(err error) bool {
 	return errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, os.ErrNotExist)
 }
 
+// An elevated token may default to group ownership. Assign only the newly
+// bound socket to this user. The reader must never trust a group SID.
+func setInstanceSocketOwner(path string, created os.FileInfo) error {
+	if created == nil || created.Mode()&os.ModeSocket == 0 {
+		return os.ErrInvalid
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES|windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(h), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSocket == 0 || !os.SameFile(info, created) {
+		return os.ErrInvalid
+	}
+	var file windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &file); err != nil {
+		return err
+	}
+	if file.NumberOfLinks != 1 {
+		return os.ErrInvalid
+	}
+	me, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, me.User.Sid, nil, nil, nil)
+}
+
 // LockFileEx covers byte zero. Publish a fixed-size record after it so
 // launchers with another TEMP can still find the owner's Unix socket.
 const socketTag = "YouYu1:"
 
-func registerSocket(f *os.File, socket string) {
+func registerSocket(f *os.File, socket string, created os.FileInfo) {
 	var info windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info) != nil || info.NumberOfLinks != 1 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return
@@ -93,6 +131,9 @@ func registerSocket(f *os.File, socket string) {
 			return
 		}
 		clear(record[:])
+	}
+	if windows.GetCurrentProcessToken().IsElevated() && !instanceSocketOwnedByUser(socket) && setInstanceSocketOwner(socket, created) != nil {
+		return
 	}
 	copy(record[:], socketTag)
 	copy(record[len(socketTag):], socket)
@@ -115,14 +156,18 @@ func registeredSocket(f *os.File, fallback string) string {
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
 		return fallback
 	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return fallback
-	}
-	owner, _, err := sd.Owner()
-	me, e := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil || e != nil || !owner.Equals(me.User.Sid) {
+	if !instanceSocketOwnedByUser(path) {
 		return fallback
 	}
 	return path
+}
+
+func instanceSocketOwnedByUser(path string) bool {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	me, e := windows.GetCurrentProcessToken().GetTokenUser()
+	return err == nil && e == nil && owner != nil && owner.Equals(me.User.Sid)
 }

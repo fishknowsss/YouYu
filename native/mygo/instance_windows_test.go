@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,6 +91,9 @@ func TestWindowsInstanceRedirectedTemp(t *testing.T) {
 	defer s.close()
 	close(s.ready)
 	b := temp("b")
+	if registeredSocket(s.lock, b) != a {
+		t.Fatal("owner did not publish a verifiable user socket")
+	}
 	if a == b {
 		t.Fatal("fixture needs distinct socket paths")
 	}
@@ -116,5 +120,37 @@ func TestWindowsInstanceRedirectedTemp(t *testing.T) {
 	}
 	if err != nil || other != nil || calls.Load() != 2 {
 		t.Fatal("long TEMP launch missed owner", err, calls.Load())
+	}
+}
+
+func TestWindowsSocketOwnershipIsPinned(t *testing.T) {
+	dir, socket := instanceFixture(t)
+	s, err := openInstance(dir, socket, []string{}, func([]string) bool { return true })
+	if err != nil || s == nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	raw := filepath.Join(dir, "other.sock")
+	other, err := net.ListenUnix("unix", &net.UnixAddr{Name: raw, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	info, err := os.Lstat(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("new socket owned by individual user before registration: %t", instanceSocketOwnedByUser(raw))
+	if err := setInstanceSocketOwner(raw, s.socket); err == nil {
+		t.Fatal("accepted another socket identity")
+	}
+	if err := setInstanceSocketOwner(raw, info); err != nil {
+		t.Fatal(err)
+	}
+	if !instanceSocketOwnedByUser(raw) {
+		t.Fatal("failed to bind owner to user")
+	}
+	if got := registeredSocket(s.lock, filepath.Join(dir, "alternate", filepath.Base(socket))); got != socket {
+		t.Fatal("verification failed for owned socket")
 	}
 }
