@@ -1,8 +1,8 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.5](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.5)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.6](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.5.6 待发布
+## 2.5.6 客户端改动
 
 - 2.5.5 Windows 报告中，最近 400 条内核日志有 395 条 AnyTLS 建连超时，346 条指向同一上游 TCP 地址，含重试。用户确认 Clash Verge Rev 在同机同订阅、同名节点、单独运行时正常。原报告缺少两边的实际服务器和网卡对照，无法判定最初超时原因。未改系统路由和 DNS 策略。
 - 回环阻断后续 TLS 握手，原内核等到超时仍未复用刚归还的会话，桌面测速却用旧会话返回 1 ms。修复后普通请求可接手同节点归还的会话，桌面复测独立建连。自动恢复重新验证备用节点，排除已取消探测留下的旧成绩。手选保持不变。诊断增加策略、会话超时汇总与 Windows TUN 绑定网卡一致性。
@@ -70,6 +70,8 @@
 - Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
+
+- [2.5.6](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52905248108)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52907657138)。
 
 - [2.5.5](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.5) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52864668780)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52866233718)。
 
