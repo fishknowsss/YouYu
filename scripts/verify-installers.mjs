@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { desktopFiles, publicKey } from './desktop-release.mjs';
-import { publishedBases, syncSiteDeltas, windowsContent } from './update-deltas.mjs';
+import { desktopFiles } from './desktop-release.mjs';
+import { publishedBases, windowsContent } from './update-deltas.mjs';
+import { replayUpdates } from './replay-updates.mjs';
 import { candidate } from './patch-set.mjs';
 import { parallel } from './release-transfer.mjs';
 import { goTest } from './go-test.mjs';
@@ -36,16 +37,7 @@ switch (process.argv[2]) {
   }
   case 'replay': {
     const bases = JSON.parse(await readFile(join(root, 'bases.json')));
-    await cp(current, join(root, 'current'), { recursive: true });
-    await syncSiteDeltas({ version, releaseDir: current, archiveRoot, directory: join(root, 'updates') });
-    for (const from of bases) {
-      await cp(join(archiveRoot, from), join(root, 'previous'), { recursive: true });
-      await writeFile(join(root, 'channel.json'), JSON.stringify({ publicKey, version, from }));
-      await goTest(['-run', '^TestReleaseDelivery$', './internal/update'], ['TestReleaseDelivery'], {
-        env: { ...process.env, YOUYU_UPDATE_FIXTURE: root }
-      });
-      console.log('Replayed public update', from, version);
-    }
+    await replayUpdates({ version, bases, root, current, archiveRoot });
     break;
   }
   case 'install': {

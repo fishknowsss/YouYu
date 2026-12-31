@@ -1,9 +1,97 @@
 import { it, expect } from 'vitest';
 import { requireSource, releaseNotes } from '../../scripts/release-run.mjs';
-import { confirmJobs, verifyRun, repository } from '../../scripts/release-actions.mjs';
+import { confirmJobs, verifyRun, repository, pendingPublicationChecks } from '../../scripts/release-actions.mjs';
 
 const client = 'a'.repeat(40);
 const other = 'b'.repeat(40);
+
+function published() {
+  const state = { stage: other, version: '2.5.6', runs: { publish: 7 } };
+  const run = {
+    id: 7,
+    head_sha: other,
+    head_branch: 'main',
+    path: '.github/workflows/publish-github-release.yml',
+    event: 'workflow_dispatch',
+    head_repository: { full_name: repository },
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'failure'
+  };
+  const at = (s) => '2026-12-31T05:14:' + s + 'Z';
+  const release = {
+    tag_name: 'v2.5.6',
+    draft: false,
+    prerelease: false,
+    published_at: at(32),
+    updated_at: at(32),
+    assets: Array.from({ length: 7 }, () => ({ updated_at: at(31) }))
+  };
+  const jobs = [
+    'publish',
+    'origins / probe (macos-15)',
+    'origins / probe (windows-latest)',
+    'published / verify',
+    'installers / desktop (macos-15)',
+    'installers / desktop (windows-latest)'
+  ].map((name, i) => ({
+    name,
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: other,
+    status: 'completed',
+    conclusion: i === 3 ? 'failure' : 'success',
+    started_at: at(i < 3 ? 20 : 40),
+    completed_at: at(i < 3 ? 35 : 55)
+  }));
+  const pending = () => pendingPublicationChecks(state, release, run, { jobs, total_count: jobs.length });
+  return { pending, state, run, jobs, release, at };
+}
+
+it('resumes only the failed public gate and rechecks any already dispatched receipts', () => {
+  const { pending, jobs, run, state } = published();
+  expect(pending()).toEqual(['verify']);
+  jobs[4].conclusion = 'failure';
+  expect(pending()).toEqual(['verify', 'install']);
+  jobs[3].conclusion = 'success';
+  expect(pending()).toEqual(['install']);
+  jobs[4].conclusion = 'success';
+  run.conclusion = 'success';
+  expect(pending()).toEqual([]);
+  state.runs.verify = 8;
+  expect(pending()).toEqual(['verify']);
+});
+
+it('never credits a changed release, a skipped platform or an unrelated attempt', () => {
+  for (const patch of [{ conclusion: 'skipped' }, { started_at: null }, { completed_at: null }]) {
+    const { pending, jobs } = published();
+    Object.assign(jobs[5], patch);
+    expect(pending()).toEqual(['verify', 'install']);
+  }
+  const { pending, release, at } = published();
+  release.assets[0].updated_at = at(48);
+  expect(pending()).toEqual(['verify', 'install']);
+  for (const mutate of [
+    (r) => r.jobs.pop(),
+    (r) => (r.jobs[5] = r.jobs[4]),
+    (r) => (r.jobs[0].conclusion = 'failure'),
+    (r) => (r.jobs[1].conclusion = 'skipped'),
+    (r) => (r.run.head_sha = client),
+    (r) => r.run.id++,
+    (r) => r.jobs[4].run_id++,
+    (r) => r.jobs[4].run_attempt++,
+    (r) => (r.jobs[5].head_sha = client),
+    (r) => (r.run.status = 'in_progress'),
+    (r) => (r.release.draft = true),
+    (r) => (r.release.published_at = r.at(15)),
+    (r) => (r.release.assets[1].updated_at = null),
+    (r) => r.release.assets.pop()
+  ]) {
+    const record = published();
+    mutate(record);
+    expect(record.pending).toThrow();
+  }
+});
 
 it('rejects changed main, a different local HEAD or an already public version before tagging', () => {
   requireSource(client, client, client, '2.6.1', '2.6.0');

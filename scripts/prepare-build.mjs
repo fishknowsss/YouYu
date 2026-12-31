@@ -4,8 +4,12 @@ import { once } from 'node:events';
 const { GH_TOKEN, ...clean } = process.env;
 const node = process.execPath;
 const target = process.argv[2];
-if (!GH_TOKEN || !['windows-x64', 'mac-arm64'].includes(target) || !process.env.npm_execpath)
-  throw new Error('需要正式构建输入');
+const tunnel = target === 'mac-tunnel';
+const npm = process.env.npm_execpath;
+if (!npm || (!GH_TOKEN && (!tunnel || process.env.GITHUB_ACTIONS === 'true'))) throw new Error('需要正式构建输入');
+if (tunnel) {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('需要 Apple Silicon Mac');
+} else if (!['windows-x64', 'mac-arm64'].includes(target)) throw new Error('需要正式构建输入');
 
 async function run(cmd, args, env = clean) {
   const started = performance.now();
@@ -15,11 +19,21 @@ async function run(cmd, args, env = clean) {
   console.log('Prepared', args.at(-1), Math.round(performance.now() - started), 'ms');
 }
 
+async function together(...tasks) {
+  const results = await Promise.allSettled(tasks);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+}
+
 // Use each runner's native toolchain. Git Bash changes Windows tar and sh resolution.
-const results = await Promise.allSettled([
+const inputs = [
   run(node, ['scripts/desktop.mjs', 'core'], process.env),
-  run(node, ['scripts/update-deltas.mjs', target, '--prefetch'], process.env),
   run('go', ['-C', 'native/mygo', 'mod', 'download']),
-  run(node, [process.env.npm_execpath, 'ci'])
-]);
-for (const result of results) if (result.status === 'rejected') throw result.reason;
+  run(node, [npm, 'ci'])
+];
+if (!tunnel) inputs.push(run(node, ['scripts/update-deltas.mjs', target, '--prefetch'], process.env));
+await together(...inputs);
+if (tunnel) {
+  // Read the same finished runtime in separate scratch directories. Both
+  // processes must exit successfully before the workflow prepares the XPC caller.
+  await together(run(node, [npm, 'run', 'validate:mihomo']), run(node, [npm, 'run', 'dist:desktop']));
+}

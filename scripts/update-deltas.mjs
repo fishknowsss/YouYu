@@ -95,7 +95,7 @@ async function downloadBase(base, from, directory) {
   ]);
 }
 
-async function makePatches({ target, version, from, archiveRoot, current, legacy, content, publicKey }) {
+async function makePatches({ target, version, from, archiveRoot, current, legacy, content, publicKey, localOnly }) {
   if (!validBaseVersion(from, version)) throw new Error('增量更新基准版本无效');
   const replayOnly = requiresFullInstaller(target, from, version);
   if (replayOnly && (legacy || content)) throw new Error('旧版 Windows 只能使用新版完整安装包');
@@ -112,6 +112,7 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
         if (e.code !== 'ENOENT') throw e;
       }))
     ) {
+      if (localOnly) throw new Error('缺少本地回放基底 ' + from);
       oldDir = work;
       await downloadBase(base, from, work);
     }
@@ -324,7 +325,7 @@ export async function preparedDeltas(directory, version, bases, releaseDir) {
 }
 
 // Rebuild from signed release files. Only publish exact matches to the signed descriptors.
-export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directory, publicKey }) {
+export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directory, publicKey, localOnly }) {
   await replaceSiteFiles(
     directory,
     (name) => /^[a-f0-9]{64}-[1-9]\d{0,7}\.yyd$/.test(name),
@@ -342,6 +343,7 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
               version,
               from,
               archiveRoot,
+              localOnly,
               current: join(releaseDir, file),
               publicKey,
               legacy: legacy && join(staging, deltaFile(legacy)),
@@ -355,7 +357,7 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
           });
         }
       }
-      await parallel(jobs, 2, (job) => job());
+      await parallel(jobs, 3, (job) => job());
     }
   );
 }

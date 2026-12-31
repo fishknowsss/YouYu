@@ -44,13 +44,10 @@ jobs:
           cache-dependency-path: |
             native/mygo/go.sum
             resources/mihomo/manifest.json
-      - run: npm ci
-      - run: go -C native/mygo mod download
-      - run: npm run build:core
+      - name: Build a fresh core, validate its archive and package the disposable Mac app
+        run: npm run release:prepare -- mac-tunnel
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: npm run validate:mihomo
-      - run: npm run dist:desktop
       - name: Use a disposable XPC caller with the release service and core
         run: bash scripts/prepare-mac-tunnel-test.sh
       - name: Verify system XPC, tunnel traffic and cleanup

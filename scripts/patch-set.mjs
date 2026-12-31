@@ -68,7 +68,7 @@ function receipt(active, next) {
   return { base: active.version, version: next.version, manifest: next.manifest, files: next.names };
 }
 
-async function checkFiles(directory, names) {
+export async function checkFiles(directory, names) {
   if (!isDeepStrictEqual(await files(directory), names)) throw new Error('补丁目录与发布清单不一致');
   for (const name of names) {
     const size = (await lstat(join(directory, name))).size;

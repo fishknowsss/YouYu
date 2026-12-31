@@ -4,6 +4,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { validatedDesktop } from './desktop-gate.mjs';
 
 export const repository = 'fishknowsss/YouYu';
+export function requireOrigin(git) {
+  const from = git('remote', 'get-url', 'origin');
+  if (
+    !/^(?:https:\/\/github\.com\/|git@github\.com:)fishknowsss\/YouYu(?:\.git)?$/.test(from) ||
+    git('remote', 'get-url', '--push', 'origin') !== from
+  )
+    throw new Error('无法确认发布仓库');
+}
+
 export async function gh(...args) {
   const { stdout } = await promisify(execFile)('gh', args, {
     encoding: 'utf8',
@@ -68,6 +77,83 @@ export function confirmJobs(jobs, required) {
   )
     throw new Error('工作流有缺失、跳过或未通过的任务 ' + JSON.stringify(names));
 }
+
+export const platforms = ['macos-15', 'windows-latest'];
+const publishJobs = ['publish', ...platforms.map((os) => 'origins / probe (' + os + ')')];
+const followups = {
+  verify: ['published / verify'],
+  install: platforms.map((os) => 'installers / desktop (' + os + ')')
+};
+export const publicationJobs = [...publishJobs, ...Object.values(followups).flat()];
+
+export function publishedRevision(release) {
+  const newest = Math.max(
+    Date.parse(release.published_at),
+    Date.parse(release.updated_at),
+    ...release.assets.map((a) => Date.parse(a.updated_at))
+  );
+  if (!Number.isFinite(newest)) throw new Error('无法核对公开资产时间');
+  return newest;
+}
+
+// A failed parent can contain successful read-only jobs. Never inherit a result
+// from a different attempt, or one that predates the current public files.
+export function pendingPublicationChecks(state, release, run, { jobs, total_count }) {
+  verifyRun(run, state.stage, 'publish-github-release', 'main');
+  if (
+    run.id !== state.runs.publish ||
+    run.status !== 'completed' ||
+    !['success', 'failure'].includes(run.conclusion) ||
+    !Number.isSafeInteger(run.run_attempt) ||
+    run.run_attempt < 1 ||
+    (run.conclusion === 'failure') !== jobs.some((j) => j.conclusion === 'failure') ||
+    total_count !== jobs.length ||
+    jobs.length !== publicationJobs.length ||
+    new Set(jobs.map((j) => j.name)).size !== jobs.length ||
+    jobs.some(
+      (j) =>
+        !publicationJobs.includes(j.name) ||
+        j.status !== 'completed' ||
+        j.run_id !== run.id ||
+        j.head_sha !== state.stage ||
+        j.run_attempt !== run.run_attempt
+    )
+  )
+    throw new Error('公开任务的来源、尝试或任务清单不符');
+  const named = (name) => jobs.find((j) => j.name === name);
+  confirmJobs(publishJobs.map(named), publishJobs);
+  const publication = named('publish');
+  const published = Date.parse(release.published_at);
+  if (
+    release.tag_name !== 'v' + state.version ||
+    release.draft !== false ||
+    release.prerelease !== false ||
+    !(published >= Date.parse(publication.started_at) && published <= Date.parse(publication.completed_at)) ||
+    release.assets.length !== 7
+  )
+    throw new Error('公开版本与发布任务不符');
+  const newest = publishedRevision(release);
+  return Object.keys(followups).filter(
+    (key) =>
+      state.runs[key] ||
+      !followups[key].every((name) => {
+        const job = named(name);
+        return (
+          job.conclusion === 'success' &&
+          Date.parse(job.started_at) >= newest &&
+          Date.parse(job.completed_at) >= Date.parse(job.started_at)
+        );
+      })
+  );
+}
+
+export async function publicationChecks(state, release) {
+  const path = 'actions/runs/' + state.runs.publish;
+  const run = await api(path);
+  const jobs = await api(path + '/attempts/' + run.run_attempt + '/jobs?per_page=100');
+  return pendingPublicationChecks(state, release, run, jobs);
+}
+
 export async function waitFor(id, file, sha, branch = 'main', required = []) {
   const deadline = Date.now() + 60 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -106,7 +192,8 @@ export async function waitFor(id, file, sha, branch = 'main', required = []) {
       }
       throw new Error('检查失败，保留现场 ' + run.html_url);
     }
-    if (!jobs.length || jobs.some((j) => j.head_sha !== sha || j.run_id !== id)) throw new Error('任务来源无效');
+    if (!jobs.length || jobs.some((j) => j.head_sha !== sha || j.run_id !== id || j.status !== 'completed'))
+      throw new Error('任务来源无效');
     if (file === 'validate') {
       const full = validatedDesktop(run, jobs, sha, 'push');
       if (required.includes('desktop') && !full) throw new Error('需要完整双端验证');

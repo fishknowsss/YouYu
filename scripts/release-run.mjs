@@ -5,9 +5,20 @@ import { mkdtemp, rm, cp } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import { api, repository, dispatch, findRun, waitFor } from './release-actions.mjs';
+import {
+  api,
+  repository,
+  requireOrigin,
+  dispatch,
+  findRun,
+  waitFor,
+  publicationChecks,
+  publicationJobs,
+  publishedRevision,
+  platforms as desktops
+} from './release-actions.mjs';
 import { candidate, inspectSite, stagePath } from './patch-set.mjs';
-import { checkStageDiff } from './signed-build.mjs';
+import { artifactName, checkStageDiff } from './signed-build.mjs';
 import { deploy } from './check-download-worker.mjs';
 import { downloadBuild } from './release-transfer.mjs';
 import { matchAssets } from './release-phase.mjs';
@@ -18,7 +29,6 @@ import { validBaseVersion } from './desktop-release.mjs';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trimEnd();
 const read = (file) => readFileSync(file, 'utf8');
 const json = (file) => JSON.parse(read(file));
-const desktops = ['macos-15', 'windows-latest'];
 const probes = desktops.map((os) => 'probe (' + os + ')');
 const installers = desktops.map((os) => 'desktop (' + os + ')');
 const chrome = desktops.flatMap((os) => ['hero', 'download'].map((entry) => 'chrome (' + os + ', ' + entry + ')'));
@@ -60,12 +70,7 @@ async function together(...work) {
 }
 
 export async function release(client, dir) {
-  const from = git('remote', 'get-url', 'origin');
-  if (
-    !/^(?:https:\/\/github\.com\/|git@github\.com:)fishknowsss\/YouYu(?:\.git)?$/.test(from) ||
-    git('remote', 'get-url', '--push', 'origin') !== from
-  )
-    throw new Error('无法确认发布仓库');
+  requireOrigin(git);
   const file = join(dir, 'state.json');
   const version = json('package.json').version,
     tag = 'v' + version;
@@ -77,18 +82,21 @@ export async function release(client, dir) {
   };
   const latest = () => api('releases/latest');
   if (state.client !== client || state.version !== version) throw new Error('发布记录与当前客户端不符');
-  const primary = git('worktree', 'list', '--porcelain').split('\n')[0].slice('worktree '.length);
+  const primary = git('worktree', 'list', '--porcelain', '-z').split('\0')[0].slice('worktree '.length);
   if (primary === process.cwd() || !git('branch', '--show-current').startsWith('release/'))
     throw new Error('请在独立 release/* 工作树运行');
   const archiveRoot = join(primary, 'release-archive');
   async function prepareLocal() {
-    await npm('build');
-    for (const base of publishedBases(version, false)) {
-      const source = join(archiveRoot, base),
-        target = join('release-archive', base);
-      if (!existsSync(target)) await cp(source, target, { recursive: true, errorOnExist: true, force: false });
-      await candidate({ version: base, releaseDir: target });
-    }
+    const bases = publishedBases(version, false);
+    await together(
+      npm('build'),
+      ...bases.map(async (base) => {
+        const source = join(archiveRoot, base),
+          target = join('release-archive', base);
+        if (!existsSync(target)) await cp(source, target, { recursive: true, errorOnExist: true, force: false });
+        await candidate({ version: base, releaseDir: target });
+      })
+    );
   }
   const run = async (key, workflow, sha, inputs, required = [], branch = 'main') => {
     let id = state.runs[key];
@@ -145,8 +153,7 @@ export async function release(client, dir) {
     const sealed = await candidate({ version, releaseDir: 'release' });
     if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
     if (stage) checkStageDiff(git('diff', '--cached', '--name-status', '--no-renames'), sealed.names);
-    await npm('validate:repo');
-    await npm('check:fast');
+    await together(npm('validate:repo'), npm('check:fast'));
     checkTree();
     if (origin() !== base) throw new Error('集成基线已变化');
     git('commit', '-m', (stage ? '预部署签名补丁 ' : '同步官网与公开更新 ') + version);
@@ -235,27 +242,47 @@ export async function release(client, dir) {
     if (info.tag_name !== tag) {
       if (info.tag_name !== 'v' + json('site/published.json').version) throw new Error('准备公开时发现其他版本');
       await run('preflight', 'verify-update-delivery', state.stage, inputs, probes);
-      await run('publish', 'publish-github-release', state.stage, { ...inputs, tag, notes }, [
-        'publish',
-        'published / verify',
-        ...probes.map((n) => 'origins / ' + n),
-        ...installers.map((n) => 'installers / ' + n)
-      ]);
+      await run('publish', 'publish-github-release', state.stage, { ...inputs, tag, notes }, publicationJobs);
     } else {
       if (!state.runs.publish) throw new Error('未知公开版本，停止自动操作');
-      await together(
-        run('verify', 'verify-published-release', state.stage, { tag, run_id: state.build }, ['verify']),
-        run('install', 'verify-installers', state.stage, {}, installers)
+      exact(state.stage);
+      const sealed = await candidate({ version, releaseDir: 'release' });
+      if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
+      await inspectSite(process.cwd(), { version, next: sealed });
+      await matchAssets(info, 'release', version);
+      const [build, remoteTag, pending] = await together(
+        api('actions/runs/' + state.build),
+        api('commits/' + tag),
+        publicationChecks(state, info)
       );
+      artifactName(build, client, tag);
+      if (
+        remoteTag.sha !== client ||
+        build.run_attempt !== state.attempt ||
+        String(build.id) !== state.build ||
+        state.runs.build !== build.id
+      )
+        throw new Error('正式标签或封存构建已变化');
+      console.log('公开后待核验', pending);
+      const checks = {
+        verify: () => run('verify', 'verify-published-release', state.stage, { tag, run_id: state.build }, ['verify']),
+        install: () => run('install', 'verify-installers', state.stage, {}, installers)
+      };
+      const receipts = await together(...pending.map((key) => checks[key]()));
+      if (receipts.some((r) => !(Date.parse(r.run_started_at) >= publishedRevision(info))))
+        throw new Error('补验早于最新公开资产，不能沿用');
     }
     exact(state.stage);
     const sealed = await candidate({ version, releaseDir: 'release' });
     if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
-    await matchAssets(await latest(), 'release', version);
+    const confirmed = await latest();
+    await matchAssets(confirmed, 'release', version);
+    if (info.tag_name === tag && (info.id !== confirmed.id || publishedRevision(info) !== publishedRevision(confirmed)))
+      throw new Error('补验期间公开资产已变化');
     await npm('release:archive');
     const github = `https://github.com/${repository}`;
     const link = `[${version}](${github}/releases/tag/${tag})`;
-    const history = `- ${link} 通过[构建与签名](${github}/actions/runs/${state.build})和[公开包验收](${github}/actions/runs/${state.runs.install ?? state.runs.publish})。`;
+    const history = `- ${link} 通过[构建与签名](${github}/actions/runs/${state.build})和[公开包验收](${github}/actions/runs/${state.runs.install ?? state.runs.verify ?? state.runs.publish})。`;
     const log = read('LOG.md')
       .replace(/^当前公开版本为 .*?\)。/m, `当前公开版本为 ${link}。`)
       .replace(`## ${version} 待发布`, `## ${version} 客户端改动`)

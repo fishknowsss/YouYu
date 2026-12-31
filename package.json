@@ -51,6 +51,8 @@
     "release:verify": "node scripts/release-sha256-manifest.mjs --verify",
     "test:update:archive": "node scripts/check-update-deltas.mjs",
     "release:run": "node scripts/release-run.mjs",
+    "release:preflight": "node scripts/release-preflight.mjs",
+    "release:rehearse": "node scripts/replay-updates.mjs",
     "release:prepare": "node scripts/prepare-build.mjs",
     "release:fetch": "node scripts/signed-build.mjs",
     "release:stage": "npm audit && node scripts/release-phase.mjs stage",
