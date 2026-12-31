@@ -1,8 +1,4 @@
 {
-  "../docs/assets/youyu-icon.png": {
-    "file": "assets/youyu-icon-BcIhgbtb.png",
-    "src": "../docs/assets/youyu-icon.png"
-  },
   "../node_modules/tldts/dist/es6/index.js": {
     "file": "assets/domain-RKlNuiOQ.js",
     "name": "domain",
@@ -25,22 +21,62 @@
     "file": "assets/youyu-icon-Bj1kyXHr.png",
     "src": "../src/renderer/assets/youyu-icon.png"
   },
-  "_motion-wY1Qkopd.js": {
-    "file": "assets/motion-wY1Qkopd.js",
+  "Trial.tsx": {
+    "file": "assets/Trial-Clj-fIOl.js",
+    "name": "Trial",
+    "src": "Trial.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_react-3zaDq1Qn.js",
+      "_index-e3AZCtTs.js",
+      "pet.tsx",
+      "_pet-sprite-CiRSVdBS.js",
+      "_motion-B_z8HbCM.js"
+    ],
+    "css": [
+      "assets/Trial-DBXyoB21.css"
+    ]
+  },
+  "_index-DeaDBc-3.css": {
+    "file": "assets/index-DeaDBc-3.css",
+    "src": "_index-DeaDBc-3.css"
+  },
+  "_index-e3AZCtTs.js": {
+    "file": "assets/index-e3AZCtTs.js",
+    "name": "index",
+    "imports": [
+      "_react-3zaDq1Qn.js",
+      "_pet-sprite-CiRSVdBS.js",
+      "_motion-B_z8HbCM.js"
+    ],
+    "dynamicImports": [
+      "../node_modules/tldts/dist/es6/index.js",
+      "Trial.tsx"
+    ],
+    "css": [
+      "assets/index-DeaDBc-3.css"
+    ],
+    "assets": [
+      "assets/youyu-icon-Bj1kyXHr.png",
+      "assets/InterVariable-DiVDrmQJ.woff2"
+    ]
+  },
+  "_motion-B_z8HbCM.js": {
+    "file": "assets/motion-B_z8HbCM.js",
     "name": "motion",
     "imports": [
-      "_react-CNc9mOjh.js"
+      "_react-3zaDq1Qn.js"
     ]
   },
   "_pet-sprite-BHC5akTT.css": {
     "file": "assets/pet-sprite-BHC5akTT.css",
     "src": "_pet-sprite-BHC5akTT.css"
   },
-  "_pet-sprite-BV1TX1dY.js": {
-    "file": "assets/pet-sprite-BV1TX1dY.js",
+  "_pet-sprite-CiRSVdBS.js": {
+    "file": "assets/pet-sprite-CiRSVdBS.js",
     "name": "pet-sprite",
     "imports": [
-      "_react-CNc9mOjh.js"
+      "_react-3zaDq1Qn.js"
     ],
     "css": [
       "assets/pet-sprite-BHC5akTT.css"
@@ -50,41 +86,19 @@
       "assets/extra-spritesheet-BsDP_gbH.webp"
     ]
   },
-  "_react-CNc9mOjh.js": {
-    "file": "assets/react-CNc9mOjh.js",
+  "_react-3zaDq1Qn.js": {
+    "file": "assets/react-3zaDq1Qn.js",
     "name": "react"
   },
-  "index.html": {
-    "file": "assets/demo-CY2ElmDT.js",
-    "name": "demo",
-    "src": "index.html",
-    "isEntry": true,
-    "imports": [
-      "_react-CNc9mOjh.js",
-      "_pet-sprite-BV1TX1dY.js",
-      "_motion-wY1Qkopd.js"
-    ],
-    "dynamicImports": [
-      "../node_modules/tldts/dist/es6/index.js"
-    ],
-    "css": [
-      "assets/demo-DQFF2Qf7.css"
-    ],
-    "assets": [
-      "assets/youyu-icon-BcIhgbtb.png",
-      "assets/youyu-icon-Bj1kyXHr.png",
-      "assets/InterVariable-DiVDrmQJ.woff2"
-    ]
-  },
   "pet.tsx": {
-    "file": "assets/pet-CldiR6jU.js",
+    "file": "assets/pet-qS4Z8aU0.js",
     "name": "pet",
     "src": "pet.tsx",
     "isEntry": true,
     "imports": [
-      "_react-CNc9mOjh.js",
-      "_pet-sprite-BV1TX1dY.js",
-      "_motion-wY1Qkopd.js"
+      "_react-3zaDq1Qn.js",
+      "_pet-sprite-CiRSVdBS.js",
+      "_motion-B_z8HbCM.js"
     ]
   }
 }

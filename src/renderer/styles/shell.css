@@ -266,8 +266,6 @@ textarea {
   .easy-update-action,
   .pro-node-trigger,
   .world-map-badge,
-  .traffic-viz-legend,
-  .traffic-viz-legend-item,
   .node-usage-label,
   .runtime-subscription-left,
   .runtime-subscription-right,
@@ -716,9 +714,16 @@ textarea {
   gap: 10px;
 }
 .node-exit-summary {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border-radius: 4px;
   gap: 2px;
   min-width: 0;
   max-width: 100%;
+}
+.node-exit-summary:hover {
+  color: var(--accent-strong);
 }
 .node-name-flag {
   min-width: 0;

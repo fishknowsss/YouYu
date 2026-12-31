@@ -38,6 +38,7 @@ function cadence(frames) {
 }
 
 const findings = [];
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 window.__youyuFrameProbeStep = 'baseline';
 const output = { baseline: cadence(await record(320, () => ({}))), modes: [], segments: [], navigation: [] };
 const mode = select('.mac-mode-button');
@@ -46,8 +47,16 @@ const getFrameLayout = () => {
   const banner = document.querySelector('.user-notice-layer.main .user-notice-banner')?.getBoundingClientRect();
   const main = select('.main-surface');
   const professional = !!document.querySelector('.advanced-shell');
+  const drop = document.querySelector('.ink-head');
+  const rect = drop?.getBoundingClientRect();
+  const ink =
+    rect && rect.width > 2 && Number(getComputedStyle(drop).opacity) > 0.5
+      ? [rect.left + rect.width / 2 - innerWidth / 2, rect.top + rect.height / 2 - innerHeight / 2].map(rounded)
+      : undefined;
   return {
     mode: professional ? 'advanced' : 'easy',
+    ink,
+    mask: getComputedStyle(select('.app-shell')).clipPath,
     view: [innerWidth, innerHeight],
     chrome: [innerWidth - chrome.right, chrome.top, chrome.width, chrome.height].map(rounded),
     banner: banner && [innerWidth - banner.right, banner.top, banner.width, banner.height].map(rounded),
@@ -87,9 +96,34 @@ for (const next of ['easy', 'advanced', 'easy', 'advanced']) {
     findings.push('fish visible during resize: ' + next);
   if (next === 'easy' && !(last.fish > 0.98)) findings.push('fish not restored after collapse');
   const labelCrossfade = samples.some((row) => row.labels.every((opacity) => opacity > 0.05 && opacity < 0.95));
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !labelCrossfade)
-    findings.push('mode label did not crossfade: ' + next);
-  output.modes.push({ to: next, ...cadence(samples), viewportChanges: viewportChanges.length, labelCrossfade });
+  if (!reduce && !labelCrossfade) findings.push('mode label did not crossfade: ' + next);
+  const flight = samples.filter((row) => row.phase === next && row.ink);
+  const revealSteps = new Set(samples.filter((row) => row.phase === next).map((row) => row.mask)).size;
+  if (last.mask !== 'none' || (!reduce && revealSteps < 4)) findings.push('workspace reveal skipped or stuck: ' + next);
+  if (!reduce && (flight.length < 4 || last.ink)) findings.push('ink flight missing or stuck: ' + next);
+  const sign = next === 'easy' ? 1 : -1;
+  const backtrack = [0, 1].map((axis) =>
+    rounded(Math.max(0, ...flight.slice(1).map((row, i) => sign * (flight[i].ink[axis] - row.ink[axis]))))
+  );
+  output.modes.push({
+    to: next,
+    ...cadence(samples),
+    viewportChanges: viewportChanges.length,
+    labelCrossfade,
+    inkFrames: flight.length,
+    revealSteps,
+    backtrack
+  });
+}
+if (!reduce) {
+  const original = getFrameLayout();
+  for (const delay of [54, 242]) {
+    window.__youyuFrameProbeStep = 'reverse-' + delay;
+    await record(delay, getFrameLayout, () => mode.click());
+    const end = (await record(990, getFrameLayout, () => mode.click())).at(-1);
+    if (end.phase || end.ink || end.mask !== 'none' || end.mode !== original.mode || !same(original.view, end.view))
+      findings.push('mode reversal left a partial window at ' + delay + ' ms');
+  }
 }
 const banner = document.querySelector('.user-notice-layer.main .user-notice-confirm');
 if (banner) {
@@ -119,7 +153,6 @@ const across = () => {
     on: style.visibility === 'visible' && Number(style.opacity) > 0.99
   };
 };
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 for (const index of [0, 1, 2, 0, 2, 1, 0]) {
   if (across().active === index) continue;
   window.__youyuFrameProbeStep = 'segment-' + index;
@@ -151,7 +184,7 @@ for (const index of [0, 1, 2, 0, 2, 1, 0]) {
 
 const nav = select('.nav-list');
 const navButtons = [...nav.querySelectorAll('button')];
-if (navButtons.length !== 6) findings.push('expected 6 sidebar navigation items, got ' + navButtons.length);
+if (navButtons.length !== 7) findings.push('expected 7 sidebar navigation items, got ' + navButtons.length);
 const readNavigation = () => {
   const plate = select('.mac-material', nav);
   const style = getComputedStyle(plate);
@@ -167,17 +200,18 @@ const readNavigation = () => {
 };
 for (const [index, title] of [
   [1, '节点'],
-  [2, '连接'],
-  [3, '测试'],
-  [4, '桌宠预览'],
-  [5, '设置'],
+  [2, '测试'],
+  [3, '流量'],
+  [4, '连接'],
+  [5, '桌宠预览'],
+  [6, '设置'],
   [0, '控制台']
 ]) {
   window.__youyuFrameProbeStep = 'navigation-' + title;
-  if (index === 4) {
+  if (index === 5) {
     const hover = await record(160, readNavigation, () => navButtons[index].focus());
     output.petFocus = cadence(hover);
-    if (document.activeElement !== navButtons[index] || hover.some((row) => row.active !== 3 || !row.visible))
+    if (document.activeElement !== navButtons[index] || hover.some((row) => row.active !== 4 || !row.visible))
       findings.push('pet preview focus changed the active page');
   }
   const rows = await record(320, readNavigation, () => navButtons[index].click());
@@ -237,7 +271,7 @@ if (
   findings.push('home content exceeded the native viewport');
 
 window.__youyuFrameProbeStep = 'pet-and-settings';
-navButtons[4].click();
+navButtons[5].click();
 await frame();
 await frame();
 const pets = [...document.querySelectorAll('.pet-preview-card')];
@@ -262,7 +296,7 @@ if (
 )
   findings.push('last pet pose did not switch active animation');
 
-navButtons[5].click();
+navButtons[6].click();
 await frame();
 await frame();
 const settingsTabs = [...document.querySelectorAll('.settings-tabs button[role="tab"]')];

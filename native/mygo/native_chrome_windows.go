@@ -546,8 +546,6 @@ func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 	})
 }
 
-func setMainTrafficLightsAlpha(_ *mygo.Window, _ float64, _ bool) {}
-
 func windowMonitor(w *mygo.Window) int64 {
 	monitor, _, _ := monitorFromWindow.Call(w.NativeHandle(), 2)
 	return int64(monitor)

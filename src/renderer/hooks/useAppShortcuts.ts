@@ -15,7 +15,15 @@ const advancedSequence = [
   'KeyA'
 ];
 
-export const shortcutPageOrder: readonly PageKey[] = ['home', 'nodes', 'connections', 'test', 'petPreview', 'settings'];
+export const shortcutPageOrder: readonly PageKey[] = [
+  'home',
+  'nodes',
+  'connections',
+  'test',
+  'petPreview',
+  'settings',
+  'traffic'
+];
 
 type AppShortcutOptions = {
   usageMode: UsageMode;
@@ -70,7 +78,7 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
         triggerRefresh();
         return;
       }
-      const match = /^page:([1-6])$/.exec(action);
+      const match = /^page:([1-7])$/.exec(action);
       if (match) {
         const target = shortcutPageOrder[Number(match[1]) - 1];
         if (target) navigateToPage(target);
@@ -105,7 +113,7 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
           triggerRefresh();
           return;
         }
-        if (key >= '1' && key <= '6') {
+        if (key >= '1' && key <= '7') {
           const target = shortcutPageOrder[Number(key) - 1];
           if (target) {
             event.preventDefault();

@@ -298,6 +298,50 @@ try {
   const dialStart = '\tremoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {';
   const dialResult =
     '\t\tlogMetadataErr(metadata, rule, proxy, err)\n\t})\n\tif err != nil {\n\t\treturn\n\t}\n\tlogMetadata(metadata, rule, remoteConn)';
+  patchSource(
+    'config/config.go',
+    ['type RawConfig struct {', 'type RawConfig struct {\n\tYouYuOwner string `yaml:"youyu-owner"`'],
+    ['type Config struct {', 'type Config struct {\n\tYouYuOwner string'],
+    ['config.Proxies = proxies', 'config.YouYuOwner = rawCfg.YouYuOwner\n\tconfig.Proxies = proxies']
+  );
+  patchSource(
+    'hub/executor/executor.go',
+    ['updateProxies(cfg.Proxies, cfg.Providers)', 'updateProxies(cfg.Proxies, cfg.Providers, cfg.YouYuOwner)'],
+    [
+      'func updateProxies(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider) {',
+      'func updateProxies(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider, owner string) {'
+    ],
+    ['tunnel.UpdateProxies(proxies, providers)', 'tunnel.UpdateProxies(proxies, providers, owner)']
+  );
+  patchSource('constant/metadata.go', [
+    'type Metadata struct {',
+    'type Metadata struct {\n\tYouYuOwner string `json:"-"`'
+  ]);
+  // Stamp the actual first adapter. A named DIRECT alias can sit behind a selector.
+  patchSource(
+    'adapter/outbound/base.go',
+    ['type conn struct {', 'func (c *conn) YouYuProxied() bool {return c.proxied}\ntype conn struct {\n\tproxied bool'],
+    [
+      'type packetConn struct {',
+      'func (c *packetConn) YouYuProxied() bool {return c.proxied}\ntype packetConn struct {\n\tproxied bool'
+    ],
+    [
+      'cc := &conn{N.NewExtendedConn(c)',
+      'cc := &conn{a.Type()>=C.Shadowsocks && a.Type()<=C.GostRelay,N.NewExtendedConn(c)'
+    ],
+    ['cpc := &packetConn{epc,', 'cpc := &packetConn{a.Type()>=C.Shadowsocks && a.Type()<=C.GostRelay,epc,']
+  );
+  patchSource(
+    'tunnel/statistic/tracker.go',
+    ['type TrackerInfo struct {', 'type TrackerInfo struct {\n\tusage *desktopMeter'],
+    ['manager.Join(t)', 'if pushToManager { t.usage = newDesktopMeter(conn, metadata) }\n\tmanager.Join(t)'],
+    ['manager.Join(ut)', 'if pushToManager { ut.usage = newDesktopMeter(conn, metadata) }\n\tmanager.Join(ut)']
+  );
+  patchSource(
+    'tunnel/statistic/manager.go',
+    ['type Manager struct {', 'type Manager struct {\n\tusage desktopLedger'],
+    ['m.connections.Delete(c.ID())', 'm.connections.Delete(c.ID())\n\tm.usage.count(c.Info(),time.Now().Unix()/3600)']
+  );
   const updateProxies = 'func UpdateProxies(newProxies map[string]C.Proxy, newProviders map[string]P.ProxyProvider) {';
   patchSource(
     'tunnel/tunnel.go',
@@ -305,10 +349,18 @@ try {
     [dialResult, dialResult.replace('\n\tif err', '\n\tdesktopDial.finish(proxy, remoteConn, err)\n\tif err')],
     [
       updateProxies,
-      updateProxies +
+      updateProxies.replace('Provider) {', 'Provider, owners ...string) {') +
         '\n\tnextGroups := indexDesktopGroups(newProxies)\n\tdesktopFailures.Store(nil)\n\tresetDesktopDials()'
     ],
-    ['\tproxies = newProxies', '\tproxies = newProxies\n\tdesktopGroups = nextGroups']
+    [
+      '\tproxies = newProxies',
+      '\tproxies = newProxies\n\tdesktopGroups = nextGroups\n\tdesktopOwner = ""\n\tif len(owners)>0 {desktopOwner=owners[0]}'
+    ],
+    ['\tvar rematchChain []string', '\tmetadata.YouYuOwner=desktopOwner\n\tvar rematchChain []string'],
+    [
+      '\t\tproxy = proxies["GLOBAL"]',
+      '\t\tconfigMux.RLock()\n\t\tmetadata.YouYuOwner=desktopOwner\n\t\tproxy = proxies["GLOBAL"]\n\t\tconfigMux.RUnlock()'
+    ]
   );
   patchSource(
     'component/fakeip/pool.go',
@@ -354,6 +406,10 @@ try {
       'adjust := m.desktopMemoryController()\n\tm.sampleRates(time.Now().UnixMilli())\n\tfor range ticker.C {\n\t\tm.sampleRates(time.Now().UnixMilli())\n\t\tadjust()'
     ]
   );
+  patchSource('tunnel/statistic/manager.go', [
+    '\t\tadjust()',
+    '\t\tm.rotateUsage(time.Now().Unix()/3600)\n\t\tadjust()'
+  ]);
   const outboundRoutes = 'r.Post("/bandwidth", measureBandwidth)\n\t\tr.Post("/region", measureRegion)';
   for (const [file, anchor, extra] of [
     [
@@ -396,6 +452,7 @@ try {
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds authenticated POST /proxies/{name}/update for fixed official hosts via a concrete non-direct outbound.',
     'YouYu adds summary, single-route, top-24 preview, desktop detail reads and DELETE /connections/group in hub/route/connections.go and youyu_connections.go.',
+    'YouYu tags the accepted route with its opaque profile ID and aggregates proxied tracker counters by hour, process, host and leaf for acknowledged desktop samples.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count, samples 60 seconds of local rates and adjusts the managed memory target on its existing tick.',
     'tunnel/tunnel.go aggregates final TCP outcomes per outbound using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
     'component/fakeip commits both directions and its allocation cursor in one durable transaction. DNS returns SERVFAIL if the commit fails.',

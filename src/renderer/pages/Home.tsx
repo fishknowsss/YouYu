@@ -39,6 +39,9 @@ export type HomeProps = {
   onModeChange: (mode: MihomoMode) => void;
   onOpenNodes: () => void;
   onOpenConnections?: () => void;
+  onOpenUsage?: () => void;
+  allUsage?: boolean;
+  onAllUsage?: (all: boolean) => void;
   onOpenSubscription?: (kind?: 'url' | 'manual', links?: string) => void;
   onUsageModeChange: (mode: UsageMode) => void;
   onCheckUpdate?: () => void;

@@ -1,104 +1,183 @@
-<section id="guide" class="section page-width">
-  <h2>使用指南</h2>
+<section id="guide" class="section page-width" aria-labelledby="guide-heading">
+  <h2 id="guide-heading">使用指南</h2>
+  <article id="start">
+    <h3>第一次连接</h3>
+    <ol class="first-steps">
+      <li>
+        <div class="guide-sample" aria-hidden="true">
+          <span class="address-sample"
+            ><svg viewBox="0 0 24 24">
+              <path d="m10 14 4-4m-5.5.5-2 2a4.24 4.24 0 0 0 6 6l2-2m1-3 2-2a4.24 4.24 0 0 0-6-6l-2 2" /></svg
+            >https://…</span
+          >
+        </div>
+        <h4>粘贴订阅地址</h4>
+        <p>在简洁视图粘贴服务商提供的 HTTPS 订阅地址。只有节点链接？点「识别剪贴板」，核对后保存。</p>
+      </li>
+      <li>
+        <div class="guide-sample" aria-hidden="true">
+          <span class="connect-sample"
+            >保存并连接<svg viewBox="0 0 32 32"><path d="M5 3 27 16l-9 1 6 10-5 3-6-10-6 7Z" /></svg
+          ></span>
+        </div>
+        <h4>点「保存并连接」</h4>
+        <p>看到「已连接」后，点节点名称可以搜索、测延迟或换一条线路。</p>
+      </li>
+      <li>
+        <div class="guide-sample" aria-hidden="true">
+          <span class="node-sample"
+            ><svg viewBox="0 0 24 24"><path d="m12 2 3 6.4 7 1-5 4.9 1.2 7L12 18l-6.2 3.3 1.2-7-5-4.9 7-1Z" /></svg>日本
+            01<span>96 ms</span></span
+          >
+        </div>
+        <h4>收藏常用节点</h4>
+        <p>到专业视图的「节点」页点星标。断开后也能预选下次要用的节点。每份订阅单独记住选择、收藏和用量。</p>
+      </li>
+    </ol>
+    <p>{{modeSwitch}}添加多份订阅、本机或局域网地址，或导入 Clash YAML 文件，请到专业视图的「设置 → 订阅」。</p>
+  </article>
   <div class="guide-grid">
-    <article id="start">
-      <h3>第一次连接</h3>
-      <ol>
-        <li>在简洁视图里粘贴 HTTPS 订阅地址，保存后连接。复制的是节点链接？点「识别剪贴板」，核对后再保存。</li>
-        <li>
-          {{modeSwitch}}要添加多份订阅、使用本机或局域网里的订阅，或导入 Clash YAML 文件，打开专业视图的「设置 →
-          订阅」。
-        </li>
-        <li>在「节点」里点星标收藏常用节点。断开后也能预选下次要用的节点。每份订阅会分别记住你的选择、收藏和用量。</li>
-      </ol>
-    </article>
-    <article id="modes">
-      <h3>怎么看应用走了哪条线路？</h3>
-      <p>
-        在「连接」里搜应用名或域名，点列名可以排序。展开一条连接，就能看到目标
-        IP、命中的规则和经过的节点。也能单独断开这条连接。
-      </p>
-      <p>
-        例如，想让一个网站及其子域名都走直连，打开「自定义规则」，选「域名后缀」，填入域名再选「直连」。也可以按关键词、网段或进程路径设置规则。
-      </p>
+    <article id="usage">
+      <div class="guide-copy">
+        <h3>没下载东西，流量怎么少了？</h3>
+        <div class="guide-backup" aria-hidden="true">
+          <span>明细</span><svg viewBox="0 0 56 24"><path d="M3 17Q23 1 52 12M43 4l9 8-11 5" /></svg><span>选时段</span
+          ><svg viewBox="0 0 56 24"><path d="M3 7Q23 23 52 12M40 6l12 6-10 8" /></svg><span>看应用</span>
+        </div>
+        <p>上传也会用掉套餐流量。在专业视图首页点「明细」，点曲线上的一天，再点用量最高的那个小时。</p>
+        <p>
+          比如这次，下午两点到三点，Codex 占了
+          81%。点应用名，右侧就能看到它访问了哪些域名、走的哪条线路，各传了多少数据。
+        </p>
+        <p class="guide-tip">
+          这里只记订阅代理流量，明细留在本机。想查含直连的旧记录，点「代理流量」旁的箭头，选「本机汇总」。
+        </p>
+        <a href="#features" data-try="traffic">试着查一次 Codex 的用量 ↑</a>
+      </div>
+      <figure class="guide-film">
+        <video
+          id="usage-film"
+          width="1152"
+          height="768"
+          muted
+          loop
+          playsinline
+          preload="none"
+          aria-label="从首页打开流量明细，逐小时查看 Codex 的上传和下载"
+          poster="assets/guide-usage-light-92125373.webp"
+          data-poster-light="assets/guide-usage-light-92125373.webp"
+          data-poster-dark="assets/guide-usage-dark-6ede94f3.webp"
+          data-light="assets/guide-usage-light-77be2e9d.mp4"
+          data-dark="assets/guide-usage-dark-c945bbd4.mp4"
+        ></video>
+        <button type="button" aria-label="暂停演示" aria-controls="usage-film" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10m6-10v10" /></svg>
+        </button>
+      </figure>
     </article>
     <article id="nodes">
-      <h3>连上了，网站还是打不开？</h3>
+      <h3>
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 17a10 10 0 1 1 18 0M12 14l5-6M5 20h14" />
+          <circle cx="12" cy="14" r="2" /></svg
+        >连上了，网站还是打不开？
+      </h3>
+      <div class="guide-backup" aria-hidden="true">
+        <span>测试</span><svg viewBox="0 0 56 24"><path d="M3 17Q23 1 52 12M43 4l9 8-11 5" /></svg><span>测全部</span
+        ><svg viewBox="0 0 56 24"><path d="M3 7Q23 23 52 12M40 6l12 6-10 8" /></svg><span>看出口</span>
+      </div>
       <p>
-        节点延迟低，访问某个网站也可能很慢。先在「测试」里选中网站，点开结果查看出口和耗时。再去「节点」按地区筛选、测速，换个节点试试。
+        打开「测试」，点「测全部」。如果只有一个服务失败，先看它实际走哪个节点，再换条线路复测。延迟低的节点也可能打不开某个网站。
       </p>
-      <p>
-        如果只有 AI 服务受影响，在智能规则模式下，可以到「设置 → 高级 → AI
-        服务出口」选择自动、跟随主节点或指定节点。地区由节点名推断，实际出口请看测试结果。
-      </p>
-      <p>{{repairGuide}}</p>
+      <p>只有 AI 服务连不上？在「设置 → 高级 → AI 服务出口」为它单独选一条线路。</p>
+      <a href="#features" data-try="test">看看 ChatGPT 走哪条线路 ↑</a>
     </article>
-    <article id="network">
-      <h3>终端或游戏怎么用代理？</h3>
+    <article id="modes">
+      <h3>
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M4 12h4c5 0 4-7 9-7h4m-4-3 4 3-4 3M8 12c5 0 4 7 9 7h4m-4-3 4 3-4 3" /></svg
+        >怎么让公司内网单独直连？
+      </h3>
+      <div class="guide-backup" aria-hidden="true">
+        <span>自定义规则</span><svg viewBox="0 0 56 24"><path d="M3 17Q23 1 52 12M43 4l9 8-11 5" /></svg
+        ><span>域名后缀</span><svg viewBox="0 0 56 24"><path d="M3 7Q23 23 52 12M40 6l12 6-10 8" /></svg
+        ><span>直连</span>
+      </div>
+      <p>切到「规则」模式，打开「连接 → 自定义规则」。选「域名后缀」，填入公司的域名，再选「直连」并添加。</p>
       <p>
-        连接后，在「设置 → 网络」点「复制终端命令」，粘贴到当前终端运行。遇到不使用系统代理的游戏或应用，可以开启
-        TUN，首次使用时按系统提示授权。
+        例如填入
+        <code>example.com</code>，它的子域名也会直连。重新打开网站，在「活动连接」里搜域名，看出口是否变成「直连」。
       </p>
+      <a href="#features" data-try="connections">试着添加规则 ↑</a>
+    </article>
+    <article id="allowance">
+      <h3>还剩七成，为什么提示「节奏偏快」？</h3>
+      <div class="quota-example">
+        <span>剩余 <b>72 GB</b></span> ÷ <span><b>18</b> 天</span> = <span>每天 <b>4 GB</b></span>
+      </div>
+
+      <p>进度条只看剩余比例。剩下 50% 及以上是绿色，15% 及以下是红色，中间是黄色。</p>
+      <div class="pace-example" hidden>
+        <label for="daily-usage">试着调整日均扣量</label>
+        <output for="daily-usage"><b>5.5 GB</b> <strong data-level="fast">节奏偏快</strong></output>
+        <input id="daily-usage" type="range" min="0" max="10" step="0.1" value="5.5" />
+      </div>
+
       <p>
-        IPv6、增强 DNS
-        和局域网共享也在「网络」里。「高级」里可以设置自动节点的优先地区、故障切换和测速超时，也能调整流量嗅探和系统 DNS
-        回退。
+        节奏看服务商实际扣了多少。上例中，日均扣量超过 4.8 GB 就偏快，达到 8 GB
+        会提示「预计不足」。同一订阅的两次记录相隔不到 24 小时，先显示「待估算」。
       </p>
+      <a href="#features" data-try="advanced">查看套餐余量 ↑</a>
     </article>
     <article id="pet">
-      <h3>收起窗口后怎么切节点？</h3>
-      <p>{{windowBehavior}}右键点桌宠，选「切换节点」。双击小鱿鱼就能打开主窗口。</p>
-      <p>
-        在 Mac 菜单栏或 Windows 托盘里，可以按地区挑节点、查看收藏、开关 TUN 或隐藏桌宠。Mac
-        菜单栏还可以显示网速或出口地区。
-      </p>
-    </article>
-    <article id="keys">
-      <h3>常用快捷键</h3>
-      <p>在 Mac 上按住 Command，在 Windows 上按住 Ctrl，再按下面的键。</p>
-      <dl class="shortcuts">
+      <h3>不打开主窗口，能换节点吗？</h3>
+      <div class="pet-how">
+        <figure class="guide-film">
+          <video
+            id="pet-film"
+            width="624"
+            height="600"
+            muted
+            loop
+            playsinline
+            preload="none"
+            aria-label="右键菜单里从香港切到新加坡，再把规则拖到全局"
+            poster="assets/guide-pet-light-17a9b606.webp"
+            data-poster-light="assets/guide-pet-light-17a9b606.webp"
+            data-poster-dark="assets/guide-pet-dark-4edc0107.webp"
+            data-light="assets/guide-pet-light-ad3d59e3.mp4"
+            data-dark="assets/guide-pet-dark-ca0a5baa.mp4"
+          ></video>
+          <button type="button" aria-label="暂停演示" aria-controls="pet-film" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10m6-10v10" /></svg>
+          </button>
+        </figure>
         <div>
-          <dt>1–6</dt>
-          <dd>切换页面</dd>
+          <svg class="pet-sketch" viewBox="-54 -55 108 110" aria-hidden="true"><use href="#youyu-swimmer" /></svg>
+          <p>右键点小鱿鱼，选「切换节点」。点一条线路，菜单就会滑回首页，显示新的地区和延迟。</p>
+          <p>下方的「规则、全局、直连」可以点选，也可以拖动。移到滑块外松手就能取消。</p>
         </div>
-        <div>
-          <dt>,</dt>
-          <dd>打开设置</dd>
-        </div>
-        <div>
-          <dt>R</dt>
-          <dd>刷新订阅</dd>
-        </div>
-        <div>
-          <dt>W</dt>
-          <dd>隐藏窗口</dd>
-        </div>
-      </dl>
+      </div>
+      <a href="demo/index.html?trial=1" target="_blank" rel="noopener">试试桌宠菜单 ↗</a>
     </article>
     <article id="update">
-      <h3>更新与迁移</h3>
+      <h3>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 10a8 8 0 0 1 14-4l2 3m0-6v6h-6m6 5a8 8 0 0 1-14 4l-2-3m0 6v-6h6" /></svg
+        >升级或换电脑，如何保留订阅？
+      </h3>
+      <div class="guide-backup" aria-hidden="true">
+        <span>加密备份</span><svg viewBox="0 0 56 24"><path d="M3 17Q23 1 52 12M43 4l9 8-11 5" /></svg
+        ><span>在新设备恢复</span><svg viewBox="0 0 56 24"><path d="M3 7Q23 23 52 12M40 6l12 6-10 8" /></svg
+        ><span>核对后替换</span>
+      </div>
       <p>打开「设置 → 常规」检查更新。{{updateGuide}}</p>
+      <p>从 1.x 升级前，先停止代理、关闭开机启动、退出旧版，再备份应用和数据目录。请勿同时运行两个版本。</p>
       <p>
-        从 1.x 升级前，先停止代理，关闭开机启动并退出旧版，备份旧应用和数据目录。两个版本请勿同时运行。<a
-          href="https://github.com/fishknowsss/YouYu#upgrade"
-          >查看迁移与回退步骤 ↗</a
-        >
+        换电脑时，在「设置 → 常规 →
+        配置备份」加密保存订阅、收藏和规则。在新电脑上点「恢复」，核对预览、断开代理后确认替换。需要撤销时，点「回退」并输入上次恢复的密码。流量记录保留在原电脑。
       </p>
-      <p>
-        换电脑时，到「设置 → 常规 →
-        配置备份」加密保存订阅、收藏和规则。在新电脑上点「恢复」，核对预览后断开代理，再确认替换。需要撤销时，点「回退」并输入上次恢复时的密码。
-      </p>
-    </article>
-    <article id="diagnosis">
-      <h3>排查连接问题</h3>
-      <p>某个域名走错了线路？打开「设置 → 网络 → 日志与规则」，在「规则命中测试」里输入域名，查看匹配的规则和出口。</p>
-      <p>
-        还可以按级别筛选日志。遇到偶尔才出现的问题，在「导出诊断」里点「开始记录」，等问题再次出现后，选「完成并导出」。
-      </p>
-      <p>
-        <a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a
-        >前可以取消勾选「包含连接详情」，避免分享地址、进程和节点名。
-      </p>
+      <a href="https://github.com/fishknowsss/YouYu#upgrade">迁移与回退步骤 ↗</a>
     </article>
   </div>
 </section>

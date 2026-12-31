@@ -13,7 +13,7 @@
   display: none;
 }
 html.youyu-desktop {
-  --mac-layout-width: calc(100vw / var(--mac-professional-scale, 1));
+  --mac-layout-width: calc(var(--mode-frame-width, 100vw) / var(--mac-professional-scale, 1));
   --mac-rail-width: clamp(138px, calc(var(--mac-layout-width) * 0.16), 162px);
   --mac-workspace-gutter: clamp(14px, calc(var(--mac-layout-width) * 0.02), 24px);
   --mac-chrome-inset: 16px;
@@ -43,11 +43,11 @@ html.youyu-desktop {
   & .app-shell.advanced-shell {
     zoom: var(--mac-professional-scale, 1);
     width: var(--mac-layout-width);
-    height: calc(100dvh / var(--mac-professional-scale, 1));
+    height: calc(var(--mode-frame-height, 100dvh) / var(--mac-professional-scale, 1));
     padding-top: calc(var(--mac-titlebar-height) / var(--mac-professional-scale, 1));
   }
   & .advanced-shell :is(.sidebar, .main-surface) {
-    height: calc((100dvh - var(--mac-titlebar-height)) / var(--mac-professional-scale, 1));
+    height: calc((var(--mode-frame-height, 100dvh) - var(--mac-titlebar-height)) / var(--mac-professional-scale, 1));
   }
   & .advanced-shell .main-surface {
     border: 1px solid var(--mac-frame-line);
@@ -203,6 +203,9 @@ html.youyu-desktop {
     &:has(> button.active:nth-of-type(6)) {
       --mac-selection: 5;
     }
+    &:has(> button.active:nth-of-type(7)) {
+      --mac-selection: 6;
+    }
   }
   & .mac-nav-icon {
     display: block;
@@ -242,72 +245,6 @@ html.youyu-desktop {
     transform: translateX(calc(var(--mac-selection) * (100% + 4px)));
   }
 
-  /* Native viewport resize freeze, handoff crossfade & focus styling */
-  &[data-youyu-transition]
-    .easy-shell
-    .main-surface
-    :not(
-      .easy-power-button,
-      .easy-connection-feedback,
-      .easy-status-capsule,
-      .easy-hover-hint,
-      .easy-onboarding-card,
-      .easy-notice-stack
-    ),
-  &[data-youyu-transition] .easy-shell .main-surface *::before,
-  &[data-youyu-transition] .easy-shell .main-surface *::after {
-    animation: none;
-    transition: none;
-  }
-  &:is([data-youyu-transition='out'], [data-youyu-resizing]) :is(.mac-titlebar, .easy-notice-stack),
-  &[data-youyu-transition='handoff']
-    :is(.mac-titlebar, .easy-notice-stack, .advanced-shell > .sidebar, .advanced-shell > .main-surface) {
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 130ms ease-out;
-  }
-  &[data-youyu-transition='in']
-    :is(.mac-titlebar, .easy-notice-stack, .advanced-shell > .sidebar, .advanced-shell > .main-surface) {
-    opacity: 1;
-    transition: opacity 160ms ease-out;
-  }
-  &:is([data-youyu-transition='out'], [data-youyu-transition='handoff'], [data-youyu-resizing])
-    .easy-shell
-    :is(
-      .easy-power-button,
-      .easy-connection-feedback,
-      .easy-status-capsule,
-      .easy-hover-hint,
-      .easy-onboarding-card,
-      .easy-notice-stack
-    ) {
-    opacity: 0;
-    pointer-events: none;
-    will-change: opacity;
-  }
-  &:is([data-youyu-transition], [data-youyu-resizing])
-    .easy-shell
-    :is(
-      .easy-power-button,
-      .easy-connection-feedback,
-      .easy-status-capsule,
-      .easy-hover-hint,
-      .easy-onboarding-card,
-      .easy-notice-stack
-    ) {
-    transition: opacity 180ms var(--ease-spring);
-  }
-  &[data-youyu-transition='in']
-    .easy-shell
-    :is(
-      .easy-power-button,
-      .easy-connection-feedback,
-      .easy-status-capsule,
-      .easy-onboarding-card,
-      .easy-notice-stack
-    ) {
-    opacity: 1;
-  }
   & :is(.nav-list > button, .node-main, .route-test-row, .settings-tab-btn, .mac-seg-option):focus-visible {
     background: var(--mac-focus-fill);
   }
@@ -415,5 +352,97 @@ html.youyu-desktop {
   .youyu-desktop .easy-power-button:focus-visible::after {
     forced-color-adjust: none;
     background: Highlight;
+  }
+}
+
+.youyu-desktop[data-youyu-transition] {
+  --ink-paint: #d9adf8;
+  & #root {
+    position: relative;
+    background: var(--mac-chrome, var(--surface));
+  }
+  & .app-shell {
+    pointer-events: none;
+  }
+  & .app-shell.easy-shell {
+    width: 380px;
+    height: 420px;
+  }
+  & .mac-titlebar-brand img {
+    visibility: hidden;
+  }
+  & .easy-power-button,
+  & .mac-titlebar-brand > span {
+    opacity: 0;
+  }
+  &[data-youyu-transition='advanced'] .mac-titlebar-brand > span {
+    animation: ink-signature 145ms var(--easy-curve) 312ms both;
+  }
+}
+.mode-transfer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  overflow: hidden;
+}
+.mode-transfer > * {
+  position: absolute;
+  transform: scale(0);
+  pointer-events: none;
+}
+.mode-transfer .ink-head {
+  top: -18px;
+  left: -18px;
+  width: 36px;
+  height: 36px;
+}
+.ink-head > i {
+  position: absolute;
+  left: -32px;
+  top: -8px;
+  width: 100px;
+  height: 96px;
+  background: var(--ink-paint);
+}
+@supports not (clip-path: path('M0 0L1 1Z')) {
+  .ink-head > i {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 49% 51% 22% 78% / 44% 53% 47% 56%;
+  }
+}
+.ink-head::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 10px;
+  width: 8px;
+  height: 3px;
+  border-radius: 60% 40%;
+  background: rgb(255 246 255 / 38%);
+  transform: rotate(-35deg);
+}
+.mode-transfer > img,
+.mode-transfer .ink-silhouette {
+  top: -73px;
+  left: -73px;
+  width: 146px;
+  height: 146px;
+  max-width: none;
+}
+.mode-transfer .ink-silhouette {
+  mask-size: contain;
+  background: var(--ink-paint);
+}
+@keyframes ink-signature {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }

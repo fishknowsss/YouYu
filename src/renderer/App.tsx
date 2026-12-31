@@ -5,6 +5,7 @@ import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { BandwidthResults } from './desktop/NodeBandwidth';
 import { DesktopTitlebar } from './desktop/shell';
 import { useAppController } from './hooks/useAppController';
+import { TrafficPage } from './pages/TrafficPage';
 import { Connections } from './pages/Connections';
 import { Home } from './pages/Home';
 import { NodeSelect } from './pages/NodeSelect';
@@ -24,6 +25,7 @@ export function App({
   demo = false
 }: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean } = {}) {
   const controller = useAppController({ demo });
+  const [allUsage, setAllUsage] = useState(false);
   useConnectivityCacheLifecycle(controller.snapshot);
 
   if (controller.snapshotState === 'loading') {
@@ -88,6 +90,9 @@ export function App({
               onModeChange={controller.setMode}
               onOpenNodes={controller.openNodes}
               onOpenConnections={controller.openConnections}
+              onOpenUsage={() => controller.setPage('traffic')}
+              allUsage={allUsage}
+              onAllUsage={setAllUsage}
               onOpenSubscription={controller.openSubscription}
               onUsageModeChange={controller.changeUsageMode}
               onCheckUpdate={controller.checkForUpdates}
@@ -96,6 +101,7 @@ export function App({
           )}
           {controller.page === 'nodes' && (
             <NodeSelect
+              key={controller.snapshot.activeSubscriptionId}
               snapshot={controller.snapshot}
               busy={controller.busy}
               message={controller.message.text}
@@ -112,6 +118,9 @@ export function App({
               onCancelStart={controller.operationKind === 'start' ? controller.stop : undefined}
               onCancelRefresh={controller.cancelRefresh}
             />
+          )}
+          {controller.page === 'traffic' && (
+            <TrafficPage snapshot={controller.snapshot} all={allUsage} onAll={setAllUsage} />
           )}
           {controller.page === 'connections' && (
             <Connections

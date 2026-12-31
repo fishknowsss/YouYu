@@ -357,21 +357,71 @@ func (s *TrafficStore) profileSnapshot(now time.Time, id string) (PersistentTraf
 	return s.cached.summary(now, true), scoped
 }
 
+// Count completed calendar days, including idle days after the first record.
+func (f *trafficFile) recentAverage(now time.Time) (days int, upload, download int64) {
+	if len(f.Daily) == 0 {
+		return
+	}
+	now = now.In(beijingZone)
+	var key string
+	for i := 1; i <= 7; i++ {
+		key = BeijingDateKey(now.AddDate(0, 0, -i))
+		if day, ok := f.Daily[key]; ok {
+			days = i
+			upload += day.Upload
+			download += day.Download
+		}
+	}
+	if days < 7 {
+		for date := range f.Daily {
+			if date < key {
+				days = 7
+				break
+			}
+		}
+	}
+	if days != 0 {
+		upload /= int64(days)
+		download /= int64(days)
+	}
+	return
+}
+
+func (s *TrafficStore) history(now time.Time, id string) TrafficHistory {
+	result := TrafficHistory{Today: BeijingDateKey(now), SubscriptionID: id, Days: []DailyTraffic{}}
+	s.mu.Lock()
+	f := s.cached
+	if id != "" {
+		f = f.Subscriptions[id]
+	}
+	if f != nil {
+		result.Days = make([]DailyTraffic, 0, len(f.Daily))
+		for date, d := range f.Daily {
+			if date <= result.Today {
+				result.Days = append(result.Days, DailyTraffic{Date: date, Upload: d.Upload, Download: d.Download})
+			}
+		}
+	}
+	s.mu.Unlock()
+	sort.Slice(result.Days, func(i, j int) bool { return result.Days[i].Date > result.Days[j].Date })
+	return result
+}
+
 func (f *trafficFile) summary(now time.Time, includeNodes bool) PersistentTrafficStats {
 	todayKey := BeijingDateKey(now)
 	today := f.Daily[todayKey]
-	var nodes TrafficNodeUsageStats
-	if includeNodes {
-		nodes = f.summarizeNodeUsage()
-	}
-	return PersistentTrafficStats{
+	stats := PersistentTrafficStats{
 		TotalUpload:   f.TotalUpload,
 		TotalDownload: f.TotalDownload,
 		TodayUpload:   today.Upload,
 		TodayDownload: today.Download,
-		NodeUsage:     nodes,
 		LastUpdatedAt: f.LastUpdatedAt,
 	}
+	if includeNodes {
+		stats.NodeUsage = f.summarizeNodeUsage()
+		stats.AverageDays, stats.AverageUpload, stats.AverageDownload = f.recentAverage(now)
+	}
+	return stats
 }
 
 type usageRanks struct{ most, longest string }

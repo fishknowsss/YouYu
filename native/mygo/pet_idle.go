@@ -12,6 +12,32 @@ type petDrop struct {
 	start    time.Time
 }
 
+// Keep the sprite in place while the pointer is in its menu. Resume the
+// rest of a fall or a pose instead of catching up in a single frame.
+func (d *Desktop) resumePet(now time.Time) {
+	w := d.pet
+	if w == nil || w.menuSince.IsZero() || w.menuVisible.Load() {
+		return
+	}
+	delta := now.Sub(w.menuSince)
+	shift := func(t *time.Time) {
+		if !t.IsZero() {
+			*t = t.Add(delta)
+		}
+	}
+	if d.drop != nil {
+		shift(&d.drop.start)
+	}
+	for i := range d.steps {
+		shift(&d.steps[i].until)
+	}
+	shift(&w.nextAmbient)
+	shift(&w.since)
+	d.dockSide = ""
+	w.menuSince = time.Time{}
+	w.nextFrame = now
+}
+
 func (d *Desktop) tickDock(now time.Time) {
 	if !d.petVisible || d.pet == nil || d.drag != nil {
 		d.resetDock()

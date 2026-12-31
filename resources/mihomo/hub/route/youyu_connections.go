@@ -99,7 +99,10 @@ func (c measuredConnection) row(preview bool) desktopConnection {
 			row.Host = ip
 		}
 	}
-	row.Process = strings.TrimSpace(md.Process)
+	row.Process = info.DesktopApp()
+	if row.Process == "" {
+		row.Process = strings.TrimSpace(md.Process)
+	}
 	if row.Process == "" {
 		if path := strings.TrimSpace(md.ProcessPath); path != "" {
 			row.Process = filepath.Base(path)
@@ -182,10 +185,11 @@ func (d *desktopCursor) sample(ctx context.Context, m *statistic.Manager, base s
 			return false
 		}
 		info := t.Info()
-		next[info.UUID] = true
+		// Send metadata once more when asynchronous attribution completes.
+		next[info.UUID] = info.DesktopApp() != ""
 		result.TotalCount++
 		up, down := info.UploadTotal.Load(), info.DownloadTotal.Load()
-		if prev[info.UUID] {
+		if had, ok := prev[info.UUID]; ok && had == next[info.UUID] {
 			result.Counters = append(result.Counters, desktopCounters{info.UUID.String(), up, down})
 		} else {
 			result.Rows = append(result.Rows, (measuredConnection{info, up, down}).row(false))
@@ -243,6 +247,7 @@ func desktopConnectionHandler(preview bool) http.HandlerFunc {
 }
 
 type connectionSummary struct {
+	Usage       *statistic.DesktopBatch             `json:"usage,omitempty"`
 	Dials       map[string]tunnel.DesktopDialTotals `json:"dials,omitempty"`
 	FailedLeaf  string                              `json:"failedLeaf,omitempty"`
 	Rates       []statistic.RateSample              `json:"rates,omitempty"`
@@ -280,6 +285,9 @@ func (s *connectionSummary) observeRelease(md *C.Metadata, chain C.Chain, start 
 func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 	sample := r.URL.Query().Get("sample")
 	result := readDesktopUsage(sample == "1")
+	if ack := r.URL.Query().Get("usage"); ack != "" && (sample == "1" || sample == "final") {
+		result.Usage = statistic.DefaultManager.DesktopUsage(ack)
+	}
 	switch sample {
 	case "rates":
 		result.Rates = statistic.DefaultManager.RecentRates(result.SampledAt)

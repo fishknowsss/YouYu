@@ -1,5 +1,6 @@
 import '../src/renderer/styles.css';
 import '../src/renderer/desktop/mainWindowStyles';
+import { installDesktopShell } from '../src/renderer/desktop/shell';
 import { createRoot } from 'react-dom/client';
 import { applyTheme } from '../src/renderer/desktop/appearance';
 import { DemoMacTitlebar } from './demo-mac-titlebar';
@@ -22,7 +23,36 @@ applyTheme(
       ? 'dark'
       : 'light'
 );
-document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
+const trial = params.has('trial');
+const viewport = document.getElementById('root')!;
+let resizeAnimation: Animation | undefined;
+installDesktopShell(params.get('mode') === 'easy' ? 'easy' : 'advanced', 1, async (mode, animated) => {
+  const from = [viewport.offsetWidth, viewport.offsetHeight];
+  resizeAnimation?.cancel();
+  if (!animated) return true;
+  const to = mode === 'easy' ? [380, 420] : [900, 600];
+  // Sample the desktop window's critically damped spring in CSS pixels.
+  const frames = Array.from({ length: 31 }, (_, i) => {
+    const t = (18.5 * i) / 60;
+    const fraction = i === 30 ? 1 : 1 - (1 + t) * Math.exp(-t);
+    const size = (axis: number) => from[axis] + (to[axis] - from[axis]) * fraction + 'px';
+    return { width: size(0), height: size(1) };
+  });
+  const animation = viewport.animate(frames, { duration: 500 });
+  resizeAnimation = animation;
+  return animation.finished.then(
+    () => true,
+    () => false
+  );
+});
+if (trial) {
+  const stage = document.createElement('section');
+  stage.className = 'trial-stage';
+  viewport.replaceWith(stage);
+  stage.append(viewport);
+  document.documentElement.classList.add('is-trial');
+  document.title = 'YouYu 桌面体验';
+}
 
 // Clean macOS showcase snapshot for interactive demo.
 function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
@@ -38,7 +68,7 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   };
 }
 
-const api = createDevYouYuApi({ preset: 'readme', liveTraffic: true });
+const api = createDevYouYuApi({ preset: 'readme', liveTraffic: true, syncActions: trial });
 const operations: Record<string, string> = {
   start: 'connect',
   stop: 'stop',
@@ -136,7 +166,7 @@ window.youyu = new Proxy(api, {
   }
 });
 
-const root = createRoot(document.getElementById('root')!);
+const root = createRoot(viewport);
 root.render(
   <RendererErrorBoundary>
     <App Titlebar={DemoMacTitlebar} demo />
@@ -150,6 +180,7 @@ const pages: Record<string, string> = {
   首页: 'advanced',
   节点: 'nodes',
   连接: 'connections',
+  流量: 'traffic',
   测试: 'test',
   桌宠: 'petPreview',
   设置: 'settings'
@@ -195,7 +226,7 @@ window.addEventListener('message', (event) => {
   if (
     event.data.type !== 'scene' ||
     !['easy', 'advanced'].includes(mode) ||
-    !['home', 'nodes', 'connections', 'test', 'settings', 'petPreview'].includes(page)
+    !['home', 'nodes', 'connections', 'traffic', 'test', 'settings', 'petPreview'].includes(page)
   )
     return;
   const url = new URL(location.href);
@@ -204,3 +235,5 @@ window.addEventListener('message', (event) => {
   history.replaceState(null, '', url);
   window.__youyuDemoNavigate?.(mode, page);
 });
+
+if (trial) void import('./Trial').then(({ mountTrial }) => mountTrial(window.youyu!));

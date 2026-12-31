@@ -6,37 +6,61 @@
       ? 'dark'
       : 'light';
 
-  const framework = document.querySelector('.framework-link');
-  const note = document.querySelector('#framework-note');
-  let pinned = false;
-  let leaveTimer;
-  function showNote(visible) {
-    clearTimeout(leaveTimer);
-    note.hidden = !visible;
-    framework.setAttribute('aria-expanded', String(visible));
-    if (!visible) pinned = false;
+  const tip = document.querySelector('.framework-tip');
+  const framework = tip.querySelector('.framework-link');
+  const note = tip.querySelector('[role="tooltip"]');
+  const header = document.querySelector('.header-shell');
+  const noteBody = note.querySelector('.note-body');
+  function placeNote() {
+    if (note.hidden) return;
+    const box = tip.getBoundingClientRect();
+    const top = header.getBoundingClientRect().bottom + 10;
+    const bottom = innerHeight - 12;
+    const space = [box.left - 26, innerWidth - box.right - 26].find((n) => n >= 396);
+    note.style.setProperty('--note-width', Math.min(516, Math.floor(space ?? 516)) + 'px');
+    const width = note.offsetWidth;
+    const left = box.left >= width + 26;
+    const right = innerWidth - box.right >= width + 26;
+    const above = box.top - top - 10,
+      below = bottom - box.bottom - 10;
+    if (left || right) {
+      note.dataset.side = left ? 'left' : 'right';
+      note.style.setProperty('--note-height', Math.max(110, bottom - top - 2) + 'px');
+      note.style.left = (left ? -width - 12 : box.width + 12) + 'px';
+      const h = note.offsetHeight;
+      note.style.top = Math.max(top - box.top, Math.min((box.height - h) / 2, bottom - h - box.top)) + 'px';
+    } else {
+      const onTop = above >= noteBody.scrollHeight + 2 || above >= below;
+      note.dataset.side = onTop ? 'above' : 'below';
+      note.style.setProperty('--note-height', Math.max(110, (onTop ? above : below) - 2) + 'px');
+      note.style.left =
+        Math.max(14, Math.min(innerWidth - width - 14, box.left + box.width / 2 - width / 2)) - box.left + 'px';
+      note.style.top = (onTop ? -note.offsetHeight - 10 : box.height + 10) + 'px';
+    }
   }
-  for (const target of [framework, note]) {
-    target.addEventListener('pointerenter', (event) => {
-      if (event.pointerType === 'mouse') showNote(true);
-    });
-    target.addEventListener('pointerleave', () => {
-      if (!pinned) leaveTimer = setTimeout(() => showNote(false), 130);
-    });
+  function showNote() {
+    note.hidden = false;
+    noteBody.scrollTop = 0;
+    placeNote();
   }
-  framework.addEventListener('click', () => {
-    pinned = !pinned;
-    showNote(pinned);
+  function hideNote() {
+    note.hidden = true;
+  }
+  tip.addEventListener('pointerenter', (event) => {
+    if (event.pointerType === 'mouse') showNote();
   });
+  tip.addEventListener('pointerleave', hideNote);
   framework.addEventListener('focus', () => {
-    if (framework.matches(':focus-visible')) showNote(true);
+    if (framework.matches(':focus-visible')) showNote();
   });
-  framework.addEventListener('blur', () => showNote(false));
-  document.addEventListener('pointerdown', (event) => {
-    if (!note.hidden && !framework.contains(event.target) && !note.contains(event.target)) showNote(false);
+  framework.addEventListener('blur', () => {
+    if (!tip.matches(':hover')) hideNote();
   });
+  window.addEventListener('resize', placeNote);
+  window.addEventListener('scroll', placeNote, { passive: true });
+  new ResizeObserver(placeNote).observe(note);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !note.hidden) showNote(false);
+    if (event.key === 'Escape') hideNote();
   });
 
   const screenshotsRev = document.querySelector('[data-screenshots-v]')?.dataset.screenshotsV || '';

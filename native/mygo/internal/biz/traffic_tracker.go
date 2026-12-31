@@ -8,6 +8,10 @@ import (
 )
 
 type TrafficTracker struct {
+	ledger          *proxyLedger
+	usageMu         sync.Mutex
+	ack             string
+	onUsageError    func()
 	flushMu         sync.Mutex
 	stateMu         sync.Mutex
 	appliedOrder    uint64
@@ -35,6 +39,7 @@ type TrafficTracker struct {
 func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess) *TrafficTracker {
 	return &TrafficTracker{
 		record: record,
+		ack:    "new",
 		mihomo: mihomo,
 	}
 }
@@ -128,6 +133,53 @@ func (t *TrafficTracker) observeUsage(order uint64, stats RuntimeStats, node str
 	}
 }
 
+// Reuse the ten-second sample and final read. Only the accounting reader
+// acknowledges batches, never a connection preview or rate display.
+func (t *TrafficTracker) readUsage(ctx context.Context, query string) (controllerStats, error) {
+	if t.ledger == nil || query == "" {
+		return t.mihomo.readSummary(ctx, query)
+	}
+	for {
+		t.usageMu.Lock()
+		ack := t.ack
+		t.usageMu.Unlock()
+		stats, err := t.mihomo.readSummary(ctx, query+"&usage="+ack)
+		batch := stats.Usage
+		stats.Usage = nil
+		if err != nil || batch == nil {
+			return stats, err
+		}
+		accepted, err := t.commitUsage(ack, batch)
+		if err != nil {
+			if t.onUsageError != nil {
+				t.onUsageError()
+			}
+			if query == "?sample=final" {
+				return stats, err
+			}
+			return stats, nil
+		}
+		if !batch.More && (accepted || query != "?sample=final") {
+			return stats, nil
+		}
+	}
+}
+
+// Concurrent samples may return out of order. Only the caller advancing
+// the current acknowledgement can commit, never a late duplicate.
+func (t *TrafficTracker) commitUsage(ack string, b *proxyBatch) (bool, error) {
+	t.usageMu.Lock()
+	defer t.usageMu.Unlock()
+	if t.ack != ack {
+		return false, nil
+	}
+	if err := t.ledger.commit(b); err != nil {
+		return false, err
+	}
+	t.ack = b.ID
+	return true, nil
+}
+
 func (t *TrafficTracker) finalSample() error {
 	t.CancelInFlight()
 	t.flushMu.Lock()
@@ -140,12 +192,16 @@ func (t *TrafficTracker) finalSample() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := errors.New("代理内核已退出")
-	for _, query := range []string{"?sample=final", ""} {
+	retry := ""
+	if t.ledger != nil {
+		retry = "?sample=final"
+	}
+	for _, query := range []string{"?sample=final", retry} {
 		if !t.mihomo.IsRunning() || ctx.Err() != nil {
 			break
 		}
 		var stats controllerStats
-		stats, err = t.mihomo.readSummary(ctx, query)
+		stats, err = t.readUsage(ctx, query)
 		if err == nil {
 			at := time.Now()
 			if t.onDials != nil {
@@ -172,7 +228,7 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	if !active || ctx.Err() != nil || !t.mihomo.IsRunning() {
 		return nil
 	}
-	stats, err := t.mihomo.readStats(ctx, true)
+	stats, err := t.readUsage(ctx, "?sample=1")
 	if err != nil {
 		return err
 	}

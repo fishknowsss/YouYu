@@ -15,6 +15,9 @@ type DesktopRoutes struct {
 }
 
 var desktopGroups map[string]C.Proxy
+var desktopOwner string
+
+func DesktopOwner() string { configMux.RLock(); defer configMux.RUnlock(); return desktopOwner }
 
 func ReadDesktopRoutes() DesktopRoutes {
 	configMux.RLock()

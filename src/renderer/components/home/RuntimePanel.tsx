@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../../shared/ipc';
 import { getActiveSubscription } from '../../../shared/subscription';
 import { isStrategyGroupNode } from '../../desktop/NodeControls';
 import { formatBytes } from '../../desktop/updatePresentation';
 import { formatSubscriptionInfo } from '../../utils/subscriptionInfo';
+import { SegmentedControl } from '../../desktop/SettingsControls';
 import { NodeNameWithFlag } from '../FlagIcon';
 
 type SubscriptionFallbackInput = Pick<
@@ -111,6 +112,12 @@ function TrafficRing({
           <circle className="traffic-viz-track" cx="32" cy="32" r="27" />
           {segment('down', down)}
           {segment('up', up)}
+          {Math.min(up, down) > total * 0.025 && (
+            <g transform="translate(32 32)" stroke="var(--panel)" strokeWidth="2">
+              <path d="M24 0h7" />
+              <path d="M24 0h7" transform={`rotate(${(360 * down) / total})`} />
+            </g>
+          )}
         </svg>
         <span>{scopeLabel}</span>
       </div>
@@ -129,16 +136,38 @@ function TrafficRing({
   );
 }
 
-export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
-  const [all, setAll] = useState(false);
-  const traffic = !all && snapshot.subscriptionTraffic ? snapshot.subscriptionTraffic : snapshot.traffic;
-  const mostUsedNode = traffic.nodeUsage.mostUsed;
-  const longestUsedNode = traffic.nodeUsage.longestUsed;
+export function RuntimePanel({
+  snapshot,
+  all = false,
+  onAll,
+  onOpenUsage
+}: {
+  snapshot: AppSnapshot;
+  all?: boolean;
+  onAll?: (all: boolean) => void;
+  onOpenUsage?: () => void;
+}) {
+  const scoped = !all && snapshot.subscriptionTraffic ? snapshot.subscriptionTraffic : snapshot.traffic;
+  const traffic = scoped.proxy ?? scoped;
+  const mostUsedNode = scoped.nodeUsage.mostUsed;
+  const longestUsedNode = scoped.nodeUsage.longestUsed;
   const { todayUpload, todayDownload, totalUpload, totalDownload } = traffic;
+  const [now, setNow] = useState(Date.now);
   const subscriptionSummary = useMemo(
-    () => formatSubscriptionInfo(snapshot.subscriptionUserinfo),
-    [snapshot.subscriptionUserinfo]
+    () => formatSubscriptionInfo(snapshot.subscriptionUserinfo, now, snapshot.subscriptionPace),
+    [snapshot.subscriptionUserinfo, now, snapshot.subscriptionPace]
   );
+  const nextChange = subscriptionSummary?.nextChangeAt;
+  useEffect(() => {
+    if (!nextChange) return;
+    const update = () => setNow(Date.now());
+    const timer = window.setTimeout(update, Math.max(0, nextChange - Date.now()));
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [nextChange]);
   const { subscriptions, activeSubscriptionId, nodes, subscriptionUrl, favoriteNodes } = snapshot;
   const subscriptionFallback = useMemo(
     () =>
@@ -151,7 +180,7 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
       }),
     [subscriptions, activeSubscriptionId, nodes, subscriptionUrl, favoriteNodes]
   );
-  const subscriptionTone = subscriptionSummary?.budget.tone;
+  const quotaTone = subscriptionSummary?.budget.quotaTone;
 
   return (
     <section
@@ -161,33 +190,60 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
       <div className="runtime-main-grid">
         <div className="runtime-traffic-section">
           <div className="runtime-section-head">
-            <h2>流量统计</h2>
+            <h2>
+              {!snapshot.activeSubscriptionId && !scoped.proxy && scoped.totalUpload + scoped.totalDownload > 0
+                ? '本机汇总'
+                : '流量统计'}
+            </h2>
             {snapshot.subscriptionTraffic && (
-              <button
-                type="button"
-                className="secondary-button is-tiny"
-                aria-label="显示全部订阅的流量和节点使用情况"
-                aria-pressed={all}
-                title={all ? '切换到当前订阅' : '查看全部订阅和历史累计'}
-                onClick={() => setAll(!all)}
-              >
-                {all ? '全部历史' : '当前订阅'}
-              </button>
+              <SegmentedControl
+                className="usage-scope"
+                label="流量和节点统计范围，累计跨套餐周期"
+                value={all ? 'all' : 'current'}
+                options={[
+                  { value: 'current', label: '本订阅', title: '本订阅在本机的代理流量，跨套餐周期' },
+                  { value: 'all', label: '全部', title: '本机所有订阅的代理流量，跨套餐周期' }
+                ]}
+                onChange={(value) => onAll?.(value === 'all')}
+              />
             )}
-            <div className="traffic-viz-legend" aria-hidden="true">
-              <span className="traffic-viz-legend-item is-down">
-                <i className="traffic-viz-swatch" />
-                下载
-              </span>
-              <span className="traffic-viz-legend-item is-up">
-                <i className="traffic-viz-swatch" />
-                上传
-              </span>
-            </div>
           </div>
           <div className="traffic-viz-rows">
             <TrafficRing scopeLabel="今日" download={todayDownload} upload={todayUpload} />
             <TrafficRing scopeLabel="累计" download={totalDownload} upload={totalUpload} />
+          </div>
+          <div
+            className="traffic-average"
+            title="按北京时间统计，最多取昨天及之前的 7 天。记录不足 7 天时，从首个记录日算起，期间没有流量的日期按零计算。"
+          >
+            {traffic.averageDays ? (
+              <>
+                <span>过去 {traffic.averageDays} 天日均</span>
+                <span>
+                  <i className="traffic-viz-swatch" />
+                  下载 <b>{formatBytes(traffic.averageDownload ?? 0)}</b>
+                </span>
+                <span>
+                  <i className="traffic-viz-swatch" />
+                  上传 <b>{formatBytes(traffic.averageUpload ?? 0)}</b>
+                </span>
+              </>
+            ) : (
+              <span>有完整一天的记录后显示日均用量</span>
+            )}
+            <button type="button" aria-label="查看流量明细" onClick={onOpenUsage}>
+              明细{' '}
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+                <path
+                  d="m4 2 4 4-4 4"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
           </div>
         </div>
 
@@ -227,9 +283,9 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
       </div>
 
       <div
-        className={`runtime-subscription${subscriptionTone ? ` is-${subscriptionTone}` : ' is-summary'}`}
+        className={`runtime-subscription${subscriptionSummary ? '' : ' is-summary'}`}
         data-subscription-state={subscriptionSummary ? 'quota' : 'summary'}
-        data-budget-tone={subscriptionTone}
+        data-budget-tone={quotaTone}
         aria-label="订阅套餐"
       >
         {subscriptionSummary ? (
@@ -237,12 +293,16 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
             <div className="runtime-subscription-head">
               <div className="runtime-subscription-left">
                 <span className="runtime-subscription-title">订阅套餐</span>
-                <span className={`runtime-subscription-status is-${subscriptionSummary.budget.tone}`}>
+                <span
+                  className={`runtime-subscription-status is-${subscriptionSummary.budget.tone}`}
+                  data-budget-tone={subscriptionSummary.budget.tone}
+                  title={subscriptionSummary.budget.explanation}
+                >
                   {subscriptionSummary.budget.statusLabel}
                 </span>
                 {subscriptionSummary.remainingQuotaText ? (
                   <span
-                    className={`subscription-quota-inline is-${subscriptionSummary.budget.tone}`}
+                    className="subscription-quota-inline"
                     title={
                       subscriptionSummary.usageText
                         ? `剩余 ${subscriptionSummary.remainingQuotaText}，已用 ${subscriptionSummary.usageText}`
@@ -262,11 +322,11 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
                   !subscriptionSummary.expired &&
                   !subscriptionSummary.exhausted && (
                     <span className="runtime-subscription-daily">
-                      日均 {subscriptionSummary.budget.dailyAllowanceText}
+                      剩余日均可用 {subscriptionSummary.budget.dailyAllowanceText.replace(/([KMGT]?B)$/, ' $1')}
                     </span>
                   )}
                 {subscriptionSummary.remainingPercent !== undefined && (
-                  <span className="runtime-subscription-percent">剩余 {subscriptionSummary.remainingPercent}%</span>
+                  <span className="runtime-subscription-percent">剩余 {subscriptionSummary.budget.percentText}</span>
                 )}
                 {subscriptionSummary.expireText && (
                   <span
@@ -284,7 +344,7 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
                   max={100}
                   value={subscriptionSummary.remainingPercent}
                   aria-label="订阅剩余流量比例"
-                  aria-valuetext={`剩余 ${subscriptionSummary.remainingQuotaText ?? ''}（${subscriptionSummary.remainingPercent}%），状态${subscriptionSummary.budget.statusLabel}`}
+                  aria-valuetext={`剩余 ${subscriptionSummary.remainingQuotaText ?? ''}（${subscriptionSummary.budget.percentText}）`}
                 />
               ) : (
                 <p className="runtime-subscription-summary-line">未提供流量配额，{subscriptionFallback.metaText}</p>

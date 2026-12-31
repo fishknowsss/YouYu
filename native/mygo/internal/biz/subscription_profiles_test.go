@@ -334,3 +334,53 @@ func TestDeleteSubscriptionProfileUnlockedFetchAndDegradeError(t *testing.T) {
 		t.Fatalf("deleted subscription not committed on degradation: %+v err=%v", st.Subscriptions, readErr)
 	}
 }
+
+func TestQuotaPaceUsesAcceptedProviderReadingsAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	store := newSubscriptionUserinfoStore(dir)
+	const url = "https://example.test/plan"
+	start := time.Unix(1800000000, 0)
+	read := func(source string, hours int, header string) *SubscriptionPace {
+		t.Helper()
+		if _, err := store.Set(source, parseSubscriptionUserinfo(header), start.Add(time.Duration(hours)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		_, pace := store.snapshot(source)
+		return pace
+	}
+	const first = "total=10000; upload=50; download=100; expire=1900000000"
+	const next = "total=10000; upload=70; download=280; expire=1900000000"
+	if read(url, 0, first) != nil || read(url, 8, next) != nil || read(url, 24, "") != nil {
+		t.Fatal("short interval or missing header produced an estimate")
+	}
+	store = newSubscriptionUserinfoStore(dir)
+	if read(url+"-other", 48, next) != nil {
+		t.Fatal("another subscription inherited the estimate")
+	}
+	pace := read(url, 48, next)
+	if pace == nil || pace.DailyBytes != 100 || pace.ElapsedSeconds != 172800 || pace.ObservedAt != start.Unix()+172800 {
+		t.Fatalf("unexpected estimate %+v", pace)
+	}
+	store = newSubscriptionUserinfoStore(dir)
+	if got := read(url, 54, ""); got == nil || *got != *pace {
+		t.Fatalf("missing header advanced the clock %+v", got)
+	}
+	if read(url, 60, "total=10000; upload=10; download=900; expire=1900000000") != nil {
+		t.Fatal("counter reset hidden by larger download")
+	}
+	if read(url, 90, "total=20000; upload=10; download=900; expire=1900000000") != nil {
+		t.Fatal("plan change retained old interval")
+	}
+	if read(url, 120, "total=20000; upload=10; download=900; expire=1910000000") != nil {
+		t.Fatal("renewal retained old interval")
+	}
+	if zero := read(url, 144, "total=20000; upload=10; download=900; expire=1910000000"); zero == nil || zero.DailyBytes != 0 {
+		t.Fatal("unchanged counters must yield zero usage")
+	}
+	if err := store.RetainOnly(url + "-other"); err != nil {
+		t.Fatal(err)
+	}
+	if read(url, 200, first) != nil {
+		t.Fatal("removed subscription retained history")
+	}
+}

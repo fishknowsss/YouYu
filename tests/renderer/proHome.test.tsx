@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useState } from 'react';
+import { TrafficPage } from '../../src/renderer/pages/TrafficPage';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
@@ -18,11 +19,7 @@ import { EasyHome } from '../../src/renderer/pages/EasyHome';
 import { validSubscriptionURL } from '../../src/shared/subscription';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { ProHome, type ProHomeProps } from '../../src/renderer/pages/ProHome';
-import {
-  evaluateSubscriptionBudget,
-  formatSubscriptionInfo,
-  inferSubscriptionCycleDays
-} from '../../src/renderer/utils/subscriptionInfo';
+import { evaluateSubscriptionBudget, formatSubscriptionInfo } from '../../src/renderer/utils/subscriptionInfo';
 import type { ActiveConnection, AppSnapshot, ConnectionsSnapshot, RateSample } from '../../src/shared/ipc';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -690,111 +687,64 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
   const gib = 1024 ** 3;
   const now = Date.parse('2026-08-01T00:00:00.000Z');
 
-  it('infers standard billing cycles and evaluates smart daily budget across expiry and no-expiry boundaries', () => {
-    expect(inferSubscriptionCycleDays(14)).toBe(30);
-    expect(inferSubscriptionCycleDays(31)).toBe(30);
-    expect(inferSubscriptionCycleDays(60)).toBe(90);
-    expect(inferSubscriptionCycleDays(150)).toBe(180);
-    expect(inferSubscriptionCycleDays(300)).toBe(365);
-    expect(inferSubscriptionCycleDays(400)).toBe(730);
-
-    // Spacious pace with expiry (60% remaining with 15/30 = 50% time left -> pace 1.2) -> success
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 60 * gib, remainingDays: 15 })
-    ).toMatchObject({
-      tone: 'success',
-      statusLabel: '充裕',
-      remainingPercent: 60,
-      inferredCycleDays: 30,
-      dailyAllowanceText: '4GB'
-    });
-
-    // Slightly fast pace (57.5% remaining with 24/30 = 80% time left -> pace 0.72) -> warning
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 57.5 * gib, remainingDays: 24 })
-    ).toMatchObject({
-      tone: 'warning',
-      statusLabel: '节奏偏快',
-      remainingPercent: 57,
-      inferredCycleDays: 30
-    });
-
-    // Expiring soon (<= 7 days) even with ample quota -> warning 临期
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 50 * gib, remainingDays: 5 })
-    ).toMatchObject({
-      tone: 'warning',
-      statusLabel: '临期',
-      remainingPercent: 50
-    });
-
-    // Remaining <= 25% with non-overspent pace (10 days -> expected 33.3%, 22/33.3 = 0.66) -> warning 余量偏紧
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 22 * gib, remainingDays: 10 })
-    ).toMatchObject({
-      tone: 'warning',
-      statusLabel: '余量偏紧',
-      remainingPercent: 22
-    });
-
-    // Severe overspending (30% left with 20/30 = 66.7% time left -> pace 0.45 < 0.65) -> danger 消耗过快
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 30 * gib, remainingDays: 20 })
-    ).toMatchObject({
-      tone: 'danger',
-      statusLabel: '消耗过快',
-      remainingPercent: 30
-    });
-
-    // Quarterly severe overspending (35% left with 60/90 = 66.7% time left -> pace 0.525) -> danger
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 200 * gib, remainingBytes: 70 * gib, remainingDays: 60 })
-    ).toMatchObject({
-      tone: 'danger',
-      statusLabel: '消耗过快',
-      inferredCycleDays: 90
-    });
-
-    // Remaining <= 10% with expiry -> danger 余量偏紧
-    expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 10 * gib, remainingDays: 3 })
-    ).toMatchObject({
-      tone: 'danger',
-      statusLabel: '余量偏紧',
-      remainingPercent: 10
-    });
-
-    // Exhausted -> danger 流量耗尽
-    expect(evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 0, remainingDays: 12 })).toMatchObject({
+  const pace = (dailyBytes: number) => ({ dailyBytes, elapsedSeconds: 86400, observedAt: now / 1000 });
+  it('colors quota by unrounded remaining fraction alone and waits for provider readings', () => {
+    for (const [remainingBytes, quotaTone] of [
+      [100, 'success'],
+      [50, 'success'],
+      [49.99, 'warning'],
+      [15.01, 'warning'],
+      [15, 'danger'],
+      [0.01, 'danger']
+    ] as const) {
+      for (const remainingDays of [undefined, 1, 29, 360]) {
+        expect(evaluateSubscriptionBudget({ totalBytes: 100, remainingBytes, remainingDays })).toMatchObject({
+          quotaTone,
+          tone: 'neutral',
+          statusLabel: '待估算'
+        });
+      }
+    }
+    expect(evaluateSubscriptionBudget({ totalBytes: 100, remainingBytes: 49.99 }).percentText).toBe('<50%');
+    expect(evaluateSubscriptionBudget({ totalBytes: 100, remainingBytes: 15.01 }).percentText).toBe('>15%');
+    expect(evaluateSubscriptionBudget({ totalBytes: 100, remainingBytes: 0, remainingDays: 12 })).toMatchObject({
+      quotaTone: 'danger',
       tone: 'danger',
       statusLabel: '流量耗尽',
       remainingPercent: 0
     });
+    expect(evaluateSubscriptionBudget({ totalBytes: 100, remainingBytes: 80, expired: true })).toMatchObject({
+      quotaTone: 'success',
+      tone: 'danger',
+      statusLabel: '已过期',
+      remainingPercent: 80
+    });
+    expect(evaluateSubscriptionBudget({ totalBytes: 100, remainingBytes: 60, pace: pace(3) }).tone).toBe('neutral');
+  });
 
-    // Expired -> danger 已过期 (takes precedence even if quota remains)
+  it('compares provider deductions to the daily allowance independently of expiry and quota thresholds', () => {
+    const assess = (dailyBytes: number, remainingBytes = 60, remainingDays = 30) =>
+      evaluateSubscriptionBudget({
+        totalBytes: 100,
+        remainingBytes,
+        remainingDays,
+        pace: pace(dailyBytes)
+      });
+    expect(assess(0, 10, 1)).toMatchObject({ quotaTone: 'danger', tone: 'success', statusLabel: '余量充裕' });
+    expect(assess(2.4)).toMatchObject({ tone: 'success', dailyAllowanceBytes: 2 });
+    expect(assess(2.41)).toMatchObject({ tone: 'warning', statusLabel: '节奏偏快' });
+    expect(assess(4)).toMatchObject({ quotaTone: 'success', tone: 'danger', statusLabel: '预计不足' });
+    expect(assess(2, 80, 29)).toMatchObject({ quotaTone: 'success', tone: 'success' });
+    expect(assess(4, 80, 29)).toMatchObject({ quotaTone: 'success', tone: 'warning' });
+    expect(assess(8, 80, 29)).toMatchObject({ quotaTone: 'success', tone: 'danger' });
     expect(
-      evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 80 * gib, remainingDays: 0, expired: true })
-    ).toMatchObject({
-      tone: 'danger',
-      statusLabel: '已过期'
-    });
-
-    // Without expiry: 3-tier remaining ratio (<=15% danger, <=35% warning, >35% success)
-    expect(evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 15 * gib })).toMatchObject({
-      tone: 'danger',
-      statusLabel: '余量偏紧',
-      remainingPercent: 15
-    });
-    expect(evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 35 * gib })).toMatchObject({
-      tone: 'warning',
-      statusLabel: '余量偏少',
-      remainingPercent: 35
-    });
-    expect(evaluateSubscriptionBudget({ totalBytes: 100 * gib, remainingBytes: 60 * gib })).toMatchObject({
-      tone: 'success',
-      statusLabel: '充裕',
-      remainingPercent: 60
-    });
+      evaluateSubscriptionBudget({
+        totalBytes: 100,
+        remainingBytes: 60,
+        remainingDays: 30,
+        pace: { ...pace(6), elapsedSeconds: 86399 }
+      })
+    ).toMatchObject({ tone: 'neutral', statusLabel: '待估算' });
   });
 
   it('enriches subscription summary with remaining quota, remaining percent, and budget assessment', () => {
@@ -811,8 +761,9 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
       remainingDays: 18,
       exhausted: false,
       budget: {
-        tone: 'success',
-        statusLabel: '充裕'
+        quotaTone: 'success',
+        tone: 'neutral',
+        statusLabel: '待估算'
       }
     });
 
@@ -832,8 +783,98 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     });
   });
 
+  it('recomputes the allowance and expiry at the next deadline without recoloring the remaining bar', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    const snapshot = await createBaseSnapshot({
+      subscriptionUserinfo: { total: 100 * gib, download: 20 * gib, expire: now / 1000 + 86401 },
+      subscriptionPace: pace(60 * gib)
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<ProHome {...createProHomeProps(snapshot)} />));
+    const status = () => container.querySelector('.runtime-subscription-status')?.textContent;
+    expect(status()).toBe('节奏偏快');
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(status()).toBe('余量充裕');
+    vi.setSystemTime(now + 86401000);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(status()).toBe('已过期');
+    expect(container.querySelector<HTMLElement>('.runtime-subscription')?.dataset.budgetTone).toBe('success');
+  });
+
+  it('loads daily records on demand, filters by calendar date, and respects the selected subscription', async () => {
+    const snapshot = await createBaseSnapshot();
+    const getTrafficHistory = vi.fn(async (scope: string) => ({
+      today: '2026-12-31',
+      subscriptionId: scope === 'current' ? snapshot.activeSubscriptionId : undefined,
+      days: ['2026-12-31', '2026-12-25', '2026-12-24', '2026-11-30'].map((date) => ({
+        date,
+        upload: 1024,
+        download: 3072
+      }))
+    }));
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const getProxyUsage = vi.fn(api.getProxyUsage);
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getTrafficHistory, getProxyUsage } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    function UsageHarness() {
+      const [all, onAll] = useState(false),
+        [detail, setDetail] = useState(false);
+      return detail ? (
+        <TrafficPage snapshot={snapshot} all={all} onAll={onAll} />
+      ) : (
+        <ProHome
+          {...createProHomeProps(snapshot, { allUsage: all, onAllUsage: onAll, onOpenUsage: () => setDetail(true) })}
+        />
+      );
+    }
+    root = createRoot(container);
+    await act(async () => root?.render(<UsageHarness />));
+    const tap = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+    const dates = () => [...container.querySelectorAll<HTMLTimeElement>('time')].map((item) => item.dateTime);
+    const openHistory = () =>
+      act(async () => {
+        const view = container.querySelector<HTMLSelectElement>('.usage-view select')!;
+        view.value = 'history';
+        view.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    expect(getProxyUsage).not.toHaveBeenCalled();
+    await tap('[aria-label="查看流量明细"]');
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(getProxyUsage).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'current', period: 'week' }));
+    expect(getTrafficHistory).not.toHaveBeenCalled();
+    await tap('.usage-columns button:nth-last-child(2)');
+    expect(container.querySelectorAll('.usage-columns button')).toHaveLength(24);
+    expect(container.querySelector('.usage-period [aria-checked="true"]')?.textContent).toBe('按日');
+    await tap('.usage-columns button:nth-child(15)');
+    expect(getProxyUsage).toHaveBeenLastCalledWith(expect.objectContaining({ hour: 14 }));
+    expect(container.querySelector('.usage-targets')?.textContent).toContain('api.openai.com');
+    await tap('.usage-app:nth-child(2)');
+    expect(container.querySelector('.usage-targets')?.textContent).toContain('storage.googleapis.com');
+    await openHistory();
+    expect(getTrafficHistory).toHaveBeenCalledExactlyOnceWith('current');
+    expect(dates()).toEqual(['2026-12-31', '2026-12-25']);
+    await tap('.history-range button:nth-of-type(2)');
+    expect(dates()).toHaveLength(3);
+    await tap('.history-range button:last-child');
+    expect(dates()).toHaveLength(4);
+    expect(getTrafficHistory).toHaveBeenCalledTimes(1);
+    await tap('.history-dialog .settings-confirm-actions button');
+    await tap('.usage-scope button:last-child');
+    expect(getProxyUsage).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' }));
+    await openHistory();
+    expect(getTrafficHistory).toHaveBeenLastCalledWith('all');
+  });
+
   it('draws proportional rings with independently rounded totals, directional shares and tiny nonzero values', async () => {
-    const withTraffic = await createBaseSnapshot();
+    const withTraffic = await createBaseSnapshot({ subscriptionTraffic: undefined });
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -874,6 +915,7 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     expect(totalRow.querySelectorAll('svg circle[stroke-dasharray]')).toHaveLength(1);
 
     const emptyTraffic = await createBaseSnapshot({
+      subscriptionTraffic: undefined,
       traffic: {
         ...withTraffic.traffic,
         todayDownload: 0,
@@ -889,7 +931,15 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
   });
 
   it('renders reversed remaining-filled progress bar, three-tier budget tones, concise 最常/最长 labels, and fixed-height fallback summary when userinfo is absent', async () => {
-    const withSub = await createBaseSnapshot();
+    const withSub = await createBaseSnapshot({
+      subscriptionPace: pace(3.5 * gib),
+      subscriptionUserinfo: {
+        upload: Math.round(6.4 * gib),
+        download: Math.round(36.1 * gib),
+        total: 100 * gib,
+        expire: Math.floor(Date.now() / 1000) + 24 * 86400
+      }
+    });
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -899,16 +949,15 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     const nodeLabels = [...container.querySelectorAll('.node-usage-label')].map((el) => el.textContent);
     expect(nodeLabels).toEqual(['最常', '最长']);
 
-    // Default readme demo: 42.5GB used / 100GB total, 24d left -> 57.5GB remaining (58%), pace 0.72 -> warning 节奏偏快
     const subSection = container.querySelector<HTMLElement>('.runtime-subscription')!;
     expect(subSection).toBeTruthy();
     expect(subSection.dataset.subscriptionState).toBe('quota');
-    expect(subSection.dataset.budgetTone).toBe('warning');
-    expect(subSection.classList.contains('is-warning')).toBe(true);
+    expect(subSection.dataset.budgetTone).toBe('success');
+    expect(subSection.querySelector<HTMLElement>('.runtime-subscription-status')?.dataset.budgetTone).toBe('warning');
     expect(subSection.querySelector('.runtime-subscription-status')?.textContent).toBe('节奏偏快');
     expect(subSection.querySelector('.subscription-quota-inline')?.textContent).toBe('剩余 57.5GB / 100GB');
     expect(subSection.textContent).toContain('剩余 57%');
-    expect(subSection.textContent).toContain('日均 2.4GB');
+    expect(subSection.textContent).toContain('剩余日均可用 2.4 GB');
 
     const progress = subSection.querySelector<HTMLProgressElement>('progress.runtime-subscription-progress')!;
     expect(progress).toBeTruthy();
@@ -916,22 +965,16 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     expect(progress.value).toBe(57);
     expect(progress.getAttribute('aria-label')).toBe('订阅剩余流量比例');
 
-    // Healthy budget -> soft green (success) with 70% solid remaining fill
-    const healthySnap = await createBaseSnapshot({
-      subscriptionUserinfo: {
-        upload: 10 * gib,
-        download: 20 * gib,
-        total: 100 * gib,
-        expire: Math.floor(Date.now() / 1000) + 15 * 86400
-      }
-    });
+    const healthySnap = await createBaseSnapshot();
     await act(async () => root?.render(<ProHome {...createProHomeProps(healthySnap)} />));
-    expect(container.querySelector<HTMLElement>('.runtime-subscription')?.classList.contains('is-success')).toBe(true);
-    expect(container.querySelector('.runtime-subscription-status')?.textContent).toBe('充裕');
-    expect(container.querySelector<HTMLProgressElement>('progress.runtime-subscription-progress')?.value).toBe(70);
+    expect(subSection.dataset.budgetTone).toBe('success');
+    expect(container.querySelector('.runtime-subscription-status')?.textContent).toBe('余量充裕');
+    expect(container.querySelector<HTMLProgressElement>('progress.runtime-subscription-progress')?.value).toBe(72);
+    expect(subSection.textContent).toContain('剩余日均可用 4 GB');
 
-    // Overspent / expired -> soft red (danger)
+    // Severe pace alert while the quota bar still shows the middle tier.
     const dangerSnap = await createBaseSnapshot({
+      subscriptionPace: pace(4 * gib),
       subscriptionUserinfo: {
         upload: 20 * gib,
         download: 50 * gib,
@@ -940,8 +983,9 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
       }
     });
     await act(async () => root?.render(<ProHome {...createProHomeProps(dangerSnap)} />));
-    expect(container.querySelector<HTMLElement>('.runtime-subscription')?.classList.contains('is-danger')).toBe(true);
-    expect(container.querySelector('.runtime-subscription-status')?.textContent).toBe('消耗过快');
+    expect(subSection.dataset.budgetTone).toBe('warning');
+    expect(subSection.querySelector<HTMLElement>('.runtime-subscription-status')?.dataset.budgetTone).toBe('danger');
+    expect(container.querySelector('.runtime-subscription-status')?.textContent).toBe('预计不足');
     expect(container.querySelector<HTMLProgressElement>('progress.runtime-subscription-progress')?.value).toBe(30);
 
     // No subscription userinfo -> keeps fixed-height .runtime-subscription container in summary mode

@@ -336,7 +336,7 @@ func trayModeItems(d *Desktop, mode string) []*mygo.MenuItem {
 	}
 	var items []*mygo.MenuItem
 	for _, value := range []string{"rule", "global", "direct"} {
-		items = append(items, &mygo.MenuItem{Label: modeDisplayLabel(value), Type: mygo.MenuItemRadio, Checked: mode == value, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("setMode", value) }})
+		items = append(items, &mygo.MenuItem{ID: value, Label: modeDisplayLabel(value), Type: mygo.MenuItemRadio, Checked: mode == value, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("setMode", value) }})
 	}
 	return items
 }
@@ -345,7 +345,7 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 	return nodeMenuItems(d, v, nil)
 }
 
-func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]string) []*mygo.MenuItem {
+func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]trayNodeView) []*mygo.MenuItem {
 	if len(v.Nodes) == 0 {
 		return nil
 	}
@@ -379,15 +379,13 @@ func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]st
 			if showStar && n.Favorite {
 				label = "★ " + label
 			}
-			var parts []string
-			if n.Delay > 0 {
-				parts = append(parts, fmt.Sprintf("%d ms", n.Delay))
-			}
-			if n.Name == v.FastestName {
-				parts = append(parts, "最快")
-			}
-			if details == nil && len(parts) > 0 {
-				label += " · " + strings.Join(parts, " · ")
+			if details == nil {
+				if n.Delay > 0 {
+					label += fmt.Sprintf(" · %d ms", n.Delay)
+				}
+				if n.Name == v.FastestName {
+					label += " · 最快"
+				}
 			}
 			name := n.Name
 			checked := v.Strategy == "manual" && (n.Active || n.Name == v.CurrentNode)
@@ -397,8 +395,8 @@ func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]st
 				Checked: checked,
 				Click:   func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectNode", name) },
 			}
-			if details != nil && len(parts) > 0 {
-				details[item] = strings.Join(parts, "  ")
+			if details != nil {
+				details[item] = n
 			}
 			if checked {
 				hasChecked = true
@@ -895,7 +893,7 @@ func (d *Desktop) updateTrayUsage(up, down int64) {
 	}
 }
 
-func (d *Desktop) runTrayCall(method string, args ...any) {
+func (d *Desktop) runTrayCall(method string, args ...any) *trayRefresh {
 	result, err := service.call(context.Background(), method, args...)
 	d.action(func() { d.notifySnapshot(0) })
 	if snap, ok := result.(biz.AppSnapshot); ok && method == "repair" && err == nil && snap.Diagnostics.Repair != nil {
@@ -916,4 +914,8 @@ func (d *Desktop) runTrayCall(method string, args ...any) {
 			Buttons: []string{"好"},
 		})
 	}
+	if snap, ok := result.(biz.AppSnapshot); ok && err == nil {
+		return newTrayRefresh(snap)
+	}
+	return nil
 }

@@ -56,7 +56,8 @@ static void showPetMenu(NSWindow *panel, NSEvent *event) {
 }
 - (void)mouseDragged:(NSEvent *)event {} // The shared player samples only during a drag.
 - (void)mouseUp:(NSEvent *)event { emitPet(self.window, "stopDrag"); }
-- (void)rightMouseUp:(NSEvent *)event { showPetMenu(self.window, event); }
+- (void)rightMouseDown:(NSEvent *)event { showPetMenu(self.window, event); }
+- (void)rightMouseUp:(NSEvent *)event {}
 - (void)keyDown:(NSEvent *)event {
     if (event.isARepeat) return;
     switch (event.keyCode) {
@@ -183,6 +184,10 @@ void YYPetDisplayID(uint32_t display, char *out, int size) {
 
 void YYPetMenuCorners(uintptr_t handle) {
     NSWindow *panel = (__bridge NSWindow *)(void *)handle;
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.acceptsMouseMovedEvents = YES;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.hasShadow = YES;
     NSView *view = panel.contentView;
     view.wantsLayer = YES;
     view.layer.cornerRadius = 16;

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { prepareModeMotion, rewindGather, stopModeMotion } from './modeMotion';
 import { BrandMark } from '../components/BrandMark';
 import type { UsageMode } from '../components/AppShell';
 
@@ -10,10 +11,7 @@ type DesktopHost = {
 
 let desktop: DesktopHost | undefined;
 let generation = 0;
-let revealTimer: ReturnType<typeof setTimeout> | undefined;
 let requestedMode: UsageMode | undefined;
-const modeRevealMs = 160;
-const modeFadeMs = 140;
 const modeListeners = new Set<() => void>();
 const subscribeMode = (listener: () => void) => {
   modeListeners.add(listener);
@@ -22,6 +20,7 @@ const subscribeMode = (listener: () => void) => {
   };
 };
 const getRequestedMode = () => requestedMode;
+export const useRequestedMode = () => useSyncExternalStore(subscribeMode, getRequestedMode, getRequestedMode);
 const publishMode = (mode: UsageMode | undefined) => {
   requestedMode = mode;
   modeListeners.forEach((listener) => listener());
@@ -84,49 +83,45 @@ export function setDesktopUsageMode(mode: unknown, apply: () => void) {
   const current = ++generation;
   const root = document.documentElement;
   const { resize, professionalScale } = desktop;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.matches('input, textarea, select')) active.blur();
+  const frame = document.getElementById('root');
+  const animated =
+    !!frame && !!frame.offsetWidth && !document.hidden && !reducedMotion() && typeof frame.animate === 'function';
+  const rewind = animated && mode === root.dataset.youyuMode && rewindGather();
+  const travel = animated && !rewind ? prepareModeMotion(frame, mode, professionalScale) : undefined;
+  if (!travel && !rewind) stopModeMotion();
+  if (travel) root.dataset.youyuTransition = 'gather';
+  root.dataset.youyuResizing = '';
   publishMode(mode);
-  if (revealTimer) clearTimeout(revealTimer);
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const textFocused = Boolean(active?.matches('input, textarea, select'));
-  if (textFocused) active?.blur();
-  const reduced = reducedMotion() || document.hidden || (!textFocused && Boolean(active?.matches(':focus-visible')));
-  root.dataset.youyuTransition = 'out';
-  const commit = () => {
-    root.dataset.youyuMode = mode;
-    apply();
+  const finish = () => {
+    if (current !== generation) return;
+    stopModeMotion();
+    if (mode === 'advanced') fitProfessionalLayout(professionalScale);
+    delete root.dataset.youyuResizing;
+    delete root.dataset.youyuTransition;
+    publishMode(undefined);
   };
-  // The compact layout fits either frame. Keep the artwork hidden during the
-  // spring and give the professional layout its final viewport on first paint.
-  if (mode === 'easy') commit();
   void (async () => {
     try {
-      if (!reduced) {
-        await new Promise<void>((resolve) => setTimeout(resolve, modeFadeMs));
+      if (rewind) {
+        await rewind;
+        if (current === generation) flushSync(apply);
+        return;
       }
+      const gather = travel?.gather();
+      if (gather) await gather;
       if (current !== generation) return;
-      root.dataset.youyuResizing = '';
-      const settled = await resize(mode, !reduced);
-      if (!settled || current !== generation) return;
-      if (!document.hidden) await waitForWindowLayout(current);
-      if (current !== generation) return;
-      if (mode === 'advanced') {
-        root.dataset.youyuTransition = 'handoff';
-        fitProfessionalLayout(professionalScale);
-        flushSync(commit);
-      }
+      if (travel) root.dataset.youyuTransition = mode;
+      const resized = resize(mode, !!travel);
+      root.dataset.youyuMode = mode;
+      flushSync(apply);
+      const moving = travel?.fly();
+      const settled = await resized;
+      if (!settled || current !== generation || document.hidden) return;
+      await Promise.all([waitForWindowLayout(current), moving]);
     } finally {
-      if (current === generation) {
-        delete root.dataset.youyuResizing;
-        publishMode(undefined);
-        if (reduced || document.hidden) {
-          delete root.dataset.youyuTransition;
-        } else {
-          root.dataset.youyuTransition = 'in';
-          revealTimer = setTimeout(() => {
-            if (current === generation) delete root.dataset.youyuTransition;
-          }, modeRevealMs);
-        }
-      }
+      finish();
     }
   })();
 }
@@ -141,7 +136,7 @@ export function DesktopTitlebar({
   onModeChange: (mode: UsageMode) => void;
 }) {
   const active = Boolean(desktop);
-  const pending = useSyncExternalStore(subscribeMode, getRequestedMode, getRequestedMode);
+  const pending = useRequestedMode();
   const targetMode = pending ?? usageMode;
   useLayoutEffect(() => {
     if (!active) return;

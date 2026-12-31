@@ -96,6 +96,7 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 }
 
 type controllerStats struct {
+	Usage      *proxyBatch `json:"usage,omitempty"`
 	generation uint64
 	RuntimeStats
 	routeOrder  uint64
@@ -120,7 +121,7 @@ func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerS
 
 func (m *MihomoProcess) readSummary(ctx context.Context, query string) (controllerStats, error) {
 	var result controllerStats
-	if query == "?sample=1" || query == "?sample=final" {
+	if strings.HasPrefix(query, "?sample=1") || strings.HasPrefix(query, "?sample=final") {
 		m.cacheMu.Lock()
 		result.generation = m.generation
 		m.cacheMu.Unlock()

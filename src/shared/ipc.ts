@@ -27,6 +27,12 @@ export type UserRuleInput = {
   action: UserRuleAction;
 };
 
+export type SubscriptionPace = {
+  dailyBytes: number;
+  elapsedSeconds: number;
+  observedAt: number;
+};
+
 export type SubscriptionUserinfo = {
   upload?: number;
   download?: number;
@@ -77,6 +83,7 @@ export type ActiveConnection = {
 
 export type ConnectionCounters = { id: string; up: number; down: number };
 export type ConnectionsSnapshot = {
+  appIcons?: Record<string, string>;
   cursor?: `conn-${string}`;
   basedOn?: string;
   counters?: ConnectionCounters[];
@@ -194,7 +201,61 @@ export type TrafficNodeUsageStats = {
   longestUsed?: TrafficNodeUsageSummary;
 };
 
+export type DailyTraffic = {
+  date: string;
+  upload: number;
+  download: number;
+};
+
+export type TrafficHistory = {
+  today: string;
+  subscriptionId?: string;
+  days: DailyTraffic[];
+};
+
+export type UsageQuery = {
+  scope: 'current' | 'all';
+  period: string;
+  until?: string;
+  hour?: number;
+  app?: string;
+  offset?: number;
+};
+
+export type UsagePoint = {
+  icon?: string;
+  label: string;
+  upload: number;
+  download: number;
+  node?: string;
+};
+
+export type ProxyUsage = {
+  today: string;
+  first?: string;
+  subscriptionId?: string;
+  timeline: UsagePoint[];
+  apps: UsagePoint[];
+  destinations: UsagePoint[];
+  destinationCount: number;
+  selectedApp: string;
+};
+
+export type ProxyTotals = {
+  totalUpload: number;
+  totalDownload: number;
+  todayUpload: number;
+  todayDownload: number;
+  averageDays: number;
+  averageUpload: number;
+  averageDownload: number;
+};
+
 export type PersistentTrafficStats = {
+  proxy?: ProxyTotals;
+  averageDays?: number;
+  averageDownload?: number;
+  averageUpload?: number;
   totalUpload: number;
   totalDownload: number;
   todayUpload: number;
@@ -427,6 +488,7 @@ export type AppSnapshot = {
   subscriptions: SubscriptionProfile[];
   activeSubscriptionId?: string;
   subscriptionUserinfo?: SubscriptionUserinfo;
+  subscriptionPace?: SubscriptionPace;
   favoriteNodes: string[];
   userRules: UserRule[];
   openAtLogin?: boolean;
@@ -512,6 +574,8 @@ export type YouYuApi = {
   ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
   getThroughput: () => Promise<RateSample[]>;
+  getProxyUsage: (query: UsageQuery) => Promise<ProxyUsage>;
+  getTrafficHistory: (scope: 'current' | 'all') => Promise<TrafficHistory>;
   getRuleDomain: (host: string) => Promise<string>;
   getConnections: (view?: 'preview' | `conn-${string}`) => Promise<ConnectionsSnapshot>;
   closeConnection: (id: string) => Promise<boolean>;
@@ -568,6 +632,8 @@ export const businessOperations = {
   testNodeBandwidth: 'result',
   closeConnections: 'snapshot',
   getThroughput: 'result',
+  getProxyUsage: 'result',
+  getTrafficHistory: 'result',
   getConnections: 'result',
   getRuleDomain: 'result',
   closeConnection: 'result',

@@ -204,7 +204,7 @@ func verifyProductWindow() {
 			return
 		}
 	}
-	fmt.Println("MyGo native checks passed: local startup, role isolation, mode switch, six pages, updates and keyboard focus")
+	fmt.Println("MyGo native checks passed: local startup, role isolation, mode switch, seven pages, updates and keyboard focus")
 	mygo.App.Quit()
 }
 func checkProductMotion(reportPath string) error {
@@ -862,7 +862,7 @@ return text.width>0 && text.left>=box.left-1 && text.right<=box.right+1 && chip.
 	if err := check("reject unknown desktop op", `try{await window.mygo.call("Desktop.Invoke","publishNotice",{});return false}catch{return true}`); err != nil {
 		return err
 	}
-	for _, label := range []string{"节点", "连接", "测试", "桌宠", "设置"} {
+	for _, label := range []string{"节点", "连接", "流量", "测试", "桌宠", "设置"} {
 		title := label
 		if label == "桌宠" {
 			title = "桌宠预览"

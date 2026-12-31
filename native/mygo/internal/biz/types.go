@@ -37,6 +37,12 @@ type FeatureSettings struct {
 	DelayTestTimeoutMs               int    `json:"delayTestTimeoutMs"`
 }
 
+type SubscriptionPace struct {
+	DailyBytes     float64 `json:"dailyBytes"`
+	ElapsedSeconds int64   `json:"elapsedSeconds"`
+	ObservedAt     int64   `json:"observedAt"`
+}
+
 type SubscriptionUserinfo struct {
 	Upload   *int64 `json:"upload,omitempty"`
 	Download *int64 `json:"download,omitempty"`
@@ -105,6 +111,7 @@ type ConnectionCounters struct {
 	Download int64  `json:"down"`
 }
 type ConnectionsSnapshot struct {
+	AppIcons      map[string]string    `json:"appIcons,omitempty"`
 	Cursor        string               `json:"cursor,omitempty"`
 	BasedOn       string               `json:"basedOn,omitempty"`
 	Counters      []ConnectionCounters `json:"counters,omitempty"`
@@ -388,13 +395,64 @@ type TrafficNodeUsageStats struct {
 	LongestUsed *TrafficNodeUsageSummary `json:"longestUsed,omitempty"`
 }
 
+type DailyTraffic struct {
+	Date     string `json:"date"`
+	Upload   int64  `json:"upload"`
+	Download int64  `json:"download"`
+}
+
+type TrafficHistory struct {
+	Today          string         `json:"today"`
+	SubscriptionID string         `json:"subscriptionId,omitempty"`
+	Days           []DailyTraffic `json:"days"`
+}
+
+type UsageQuery struct {
+	Scope  string `json:"scope"`
+	Period string `json:"period"`
+	Until  string `json:"until,omitempty"`
+	Hour   *int   `json:"hour,omitempty"`
+	App    string `json:"app,omitempty"`
+	Offset int    `json:"offset,omitempty"`
+}
+type UsagePoint struct {
+	Icon     string `json:"icon,omitempty"`
+	Label    string `json:"label"`
+	Upload   int64  `json:"upload"`
+	Download int64  `json:"download"`
+	Node     string `json:"node,omitempty"`
+}
+type ProxyUsage struct {
+	Today            string       `json:"today"`
+	First            string       `json:"first,omitempty"`
+	SubscriptionID   string       `json:"subscriptionId,omitempty"`
+	Timeline         []UsagePoint `json:"timeline"`
+	Apps             []UsagePoint `json:"apps"`
+	Destinations     []UsagePoint `json:"destinations"`
+	DestinationCount int          `json:"destinationCount"`
+	SelectedApp      string       `json:"selectedApp"`
+}
+type ProxyTotals struct {
+	TotalUpload     int64 `json:"totalUpload"`
+	TotalDownload   int64 `json:"totalDownload"`
+	TodayUpload     int64 `json:"todayUpload"`
+	TodayDownload   int64 `json:"todayDownload"`
+	AverageDays     int   `json:"averageDays"`
+	AverageUpload   int64 `json:"averageUpload"`
+	AverageDownload int64 `json:"averageDownload"`
+}
+
 type PersistentTrafficStats struct {
-	TotalUpload   int64                 `json:"totalUpload"`
-	TotalDownload int64                 `json:"totalDownload"`
-	TodayUpload   int64                 `json:"todayUpload"`
-	TodayDownload int64                 `json:"todayDownload"`
-	NodeUsage     TrafficNodeUsageStats `json:"nodeUsage"`
-	LastUpdatedAt string                `json:"lastUpdatedAt,omitempty"`
+	Proxy           *ProxyTotals          `json:"proxy,omitempty"`
+	AverageDays     int                   `json:"averageDays,omitzero"`
+	AverageDownload int64                 `json:"averageDownload,omitzero"`
+	AverageUpload   int64                 `json:"averageUpload,omitzero"`
+	TotalUpload     int64                 `json:"totalUpload"`
+	TotalDownload   int64                 `json:"totalDownload"`
+	TodayUpload     int64                 `json:"todayUpload"`
+	TodayDownload   int64                 `json:"todayDownload"`
+	NodeUsage       TrafficNodeUsageStats `json:"nodeUsage"`
+	LastUpdatedAt   string                `json:"lastUpdatedAt,omitempty"`
 }
 
 type RemoteControlConfig struct {
@@ -545,6 +603,7 @@ type AppSnapshot struct {
 	Subscriptions        []SubscriptionProfile   `json:"subscriptions"`
 	ActiveSubscriptionID string                  `json:"activeSubscriptionId,omitempty"`
 	SubscriptionUserinfo *SubscriptionUserinfo   `json:"subscriptionUserinfo,omitempty"`
+	SubscriptionPace     *SubscriptionPace       `json:"subscriptionPace,omitempty"`
 	FavoriteNodes        []string                `json:"favoriteNodes"`
 	UserRules            []UserRule              `json:"userRules"`
 	OpenAtLogin          *bool                   `json:"openAtLogin,omitempty"`

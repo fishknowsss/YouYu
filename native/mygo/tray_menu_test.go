@@ -70,7 +70,7 @@ func TestTrayIgnoresStaleDelaysAndKeepsNumberedRegions(t *testing.T) {
 	view.Status = "running"
 	busy := view
 	busy.DelayBatchID = "tray-delay-test"
-	if view.sameMenu(busy) || nodeMenuItems(&Desktop{}, busy, nil)[1].Label != "停止测速" || nodeMenuItems(&Desktop{}, busy, map[*mygo.MenuItem]string{})[1].Label != "停止测速" {
+	if view.sameMenu(busy) || nodeMenuItems(&Desktop{}, busy, nil)[1].Label != "停止测速" || nodeMenuItems(&Desktop{}, busy, map[*mygo.MenuItem]trayNodeView{})[1].Label != "停止测速" {
 		t.Fatal("tray and pet must both expose the active batch")
 	}
 	regionOrder := biz.RegionGroups()

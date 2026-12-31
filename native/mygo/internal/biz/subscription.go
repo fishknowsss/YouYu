@@ -71,10 +71,19 @@ type subscriptionAcceptedMeta struct {
 
 const subscriptionUserinfoCacheFile = "subscription-userinfo.json"
 
+// Only accepted provider readings advance this interval. Local traffic may
+// include direct connections and cannot account for other devices.
+type quotaInterval struct {
+	Start int64 `json:"start"`
+	Last  int64 `json:"last"`
+	Used  int64 `json:"used"`
+}
+
 type persistedUserinfoCache struct {
 	Version   int                              `json:"version"`
 	Entries   map[string]*SubscriptionUserinfo `json:"entries"`
 	UpdatedAt map[string]string                `json:"updatedAt,omitempty"`
+	Intervals map[string]quotaInterval         `json:"intervals,omitempty"`
 }
 
 // subscriptionUserinfoStore persists Subscription-Userinfo per source URL
@@ -86,6 +95,7 @@ type subscriptionUserinfoStore struct {
 	dirty     bool
 	entries   map[string]*SubscriptionUserinfo
 	updatedAt map[string]string
+	intervals map[string]quotaInterval
 }
 
 func userinfoCacheKey(source string) string {
@@ -102,6 +112,7 @@ func newSubscriptionUserinfoStore(dataDir string) *subscriptionUserinfoStore {
 		filePath:  filepath.Join(dataDir, subscriptionUserinfoCacheFile),
 		entries:   map[string]*SubscriptionUserinfo{},
 		updatedAt: map[string]string{},
+		intervals: map[string]quotaInterval{},
 	}
 	raw, err := regularFile(s.filePath, 256<<10)
 	if err != nil {
@@ -115,6 +126,9 @@ func newSubscriptionUserinfoStore(dataDir string) *subscriptionUserinfoStore {
 		if k != "" && v != nil {
 			s.entries[k] = cloneUserinfo(v)
 			s.updatedAt[k] = loaded.UpdatedAt[k]
+			if q, ok := loaded.Intervals[k]; ok {
+				s.intervals[k] = q
+			}
 		}
 	}
 	return s
@@ -141,6 +155,7 @@ func (s *subscriptionUserinfoStore) restoreProfiles(profiles []SubscriptionProfi
 		if s.entries[key] == nil || p.UpdatedAt > stamp {
 			if !userinfoEqual(s.entries[key], p.Userinfo) {
 				s.entries[key] = cloneUserinfo(p.Userinfo)
+				delete(s.intervals, key)
 				s.dirty = true
 			}
 			s.updatedAt[key] = p.UpdatedAt
@@ -161,16 +176,70 @@ func (s *subscriptionUserinfoStore) restoreProfiles(profiles []SubscriptionProfi
 }
 
 func (s *subscriptionUserinfoStore) Get(source string) *SubscriptionUserinfo {
+	info, _ := s.snapshot(source)
+	return info
+}
+
+func (s *subscriptionUserinfoStore) snapshot(source string) (*SubscriptionUserinfo, *SubscriptionPace) {
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 	key := userinfoCacheKey(source)
 	if key == "" {
-		return nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return cloneUserinfo(s.entries[key])
+	info := cloneUserinfo(s.entries[key])
+	q := s.intervals[key]
+	used, ok := quotaUsed(info)
+	seconds := q.Last - q.Start
+	if !ok || q.Start <= 0 || seconds < 86400 || q.Used < 0 || used < q.Used {
+		return info, nil
+	}
+	return info, &SubscriptionPace{DailyBytes: float64(used-q.Used) * 86400 / float64(seconds), ElapsedSeconds: seconds, ObservedAt: q.Last}
+}
+
+func quotaUsed(info *SubscriptionUserinfo) (int64, bool) {
+	if info == nil || info.Total == nil || *info.Total <= 0 || info.Expire == nil || *info.Expire <= 0 || (info.Upload == nil && info.Download == nil) {
+		return 0, false
+	}
+	var used int64
+	for _, n := range []*int64{info.Upload, info.Download} {
+		if n != nil {
+			if *n < 0 || *n > math.MaxInt64-used {
+				return 0, false
+			}
+			used += *n
+		}
+	}
+	return used, true
+}
+
+func (s *subscriptionUserinfoStore) observeQuota(key string, info *SubscriptionUserinfo, at int64) {
+	used, ok := quotaUsed(info)
+	if !ok {
+		delete(s.intervals, key)
+		return
+	}
+	prev := s.entries[key]
+	_, valid := quotaUsed(prev)
+	q := s.intervals[key]
+	continuous := func(before, after *int64) bool {
+		if before == nil || after == nil {
+			return before == after
+		}
+		return *after >= *before
+	}
+	if !valid || q.Start <= 0 || at < q.Last || *info.Total != *prev.Total || *info.Expire != *prev.Expire ||
+		!continuous(prev.Upload, info.Upload) || !continuous(prev.Download, info.Download) {
+		q = quotaInterval{Start: at, Used: used}
+	}
+	q.Last = at
+	if s.intervals[key] != q {
+		s.intervals[key] = q
+		s.dirty = true
+	}
 }
 
 // Both files need the same, strictly increasing source timestamp even if
@@ -182,6 +251,9 @@ func (s *subscriptionUserinfoStore) Set(source string, info *SubscriptionUserinf
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if info != nil {
+		s.observeQuota(key, info, at.Unix())
+	}
 	if prev, err := time.Parse(isoMillisLayout, s.updatedAt[key]); err == nil && at.Sub(prev) < time.Millisecond {
 		at = prev.Add(time.Millisecond)
 	}
@@ -212,6 +284,7 @@ func (s *subscriptionUserinfoStore) RetainOnly(sources ...string) error {
 		if !keep[k] {
 			delete(s.entries, k)
 			delete(s.updatedAt, k)
+			delete(s.intervals, k)
 			s.dirty = true
 		}
 	}
@@ -249,6 +322,7 @@ func (s *subscriptionUserinfoStore) persistLocked() error {
 		Version:   1,
 		Entries:   s.entries,
 		UpdatedAt: s.updatedAt,
+		Intervals: s.intervals,
 	})
 }
 
@@ -936,6 +1010,7 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 		cache = subscriptionSourcePath(m.userDataDir, *profile)
 	}
 	base := MihomoConfigInput{
+		UsageOwner:      st.ActiveSubscriptionID,
 		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, LogLevel: logLevel, RuleProfile: st.RuleProfile,
 		AdBlockEnabled: st.AdBlockEnabled, DNSEnhanced: st.DNSEnhanced, DNSSystemFallback: st.DNSSystemFallback,
 		SnifferEnabled: st.SnifferEnabled, IPv6Enabled: st.IPv6Enabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,

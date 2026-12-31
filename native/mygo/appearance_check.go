@@ -71,6 +71,33 @@ func checkConnectionRows(w *mygo.Window) error {
 	return nil
 }
 
+// Exercise the actual home link and the native usage RPC in each appearance.
+func checkUsageWindow(d *Desktop, theme string) error {
+	if _, err := nativeEval(d.main, `document.querySelector('.traffic-average button').click();return true;`); err != nil {
+		return err
+	}
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		value, err := nativeEvalContext(ctx, d.main, `const page=document.querySelector('.usage-workspace');
+ if(!page?.querySelector('.usage-breakdown'))return false;
+ const main=document.querySelector('.main-surface');
+ return page.getBoundingClientRect().bottom<=main.getBoundingClientRect().bottom+1 &&
+ [...page.querySelectorAll('section'),page,main].every(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1);`)
+		return err == nil && value == true
+	}); err != nil {
+		return fmt.Errorf("traffic details did not load or fit in %s: %w", theme, err)
+	}
+	if err := settlePresentation(d); err != nil {
+		return err
+	}
+	if err := screenshot(d.main, "appearance-"+theme+"-traffic"); err != nil {
+		return err
+	}
+	if _, err := nativeEval(d.main, `document.querySelector('.nav-list button').click();return true;`); err != nil {
+		return err
+	}
+	return settlePresentation(d)
+}
+
 // App-local overrides exercise real WebView media queries without changing the
 // user's system appearance. The focused check calls this only in its own app.
 func checkDesktopAppearance(d *Desktop) error {
@@ -148,6 +175,9 @@ return true;`, dark))
 			return err
 		}
 		if _, err := nativeEval(d.main, `document.querySelector('.pro-diagnostics-popover .pro-popover-close').click();return true;`); err != nil {
+			return err
+		}
+		if err := checkUsageWindow(d, string(source)); err != nil {
 			return err
 		}
 		if !dark {

@@ -34,20 +34,22 @@
       apply(true);
     });
   media.addEventListener('change', () => apply(choice === 'system'));
-  function openRelease() {
+  function openSection() {
     const id = location.hash.slice(1);
-    if (!id) return;
-    const target = document.getElementById(id);
-    if (!target) return;
-    const group = target.closest('details');
-    if (group instanceof HTMLDetailsElement) {
-      const wasClosed = !group.open;
-      group.open = true;
-      if (wasClosed && target !== group) target.scrollIntoView();
+    const section = document.getElementById(id);
+    if (!(section instanceof HTMLDetailsElement)) return;
+    const target = section.querySelector('.changelog-release:not([id])') ?? section;
+    const group = target.parentElement.closest('details');
+    if (group) group.open = true;
+    target.open = true;
+    if (group) {
+      requestAnimationFrame(() => {
+        if (location.hash.slice(1) === id) target.scrollIntoView({ behavior: 'instant' });
+      });
     }
   }
-  openRelease();
-  addEventListener('hashchange', openRelease);
+  openSection();
+  addEventListener('hashchange', openSection);
   const links = [...document.querySelectorAll('#site-nav a')];
   const targets = links.map((link) => document.getElementById(link.hash.slice(1)));
   if ('IntersectionObserver' in window) {

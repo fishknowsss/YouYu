@@ -7,7 +7,13 @@ import macPetStyles from './pet-pose.css?inline';
 import styles from './pet.css?inline';
 
 type Point = { x: number; y: number };
-type Options = { origin: Point; menuPoint?: Point; running: boolean; onReturn: () => void };
+type Options = {
+  origin: Point;
+  menuPoint?: Point;
+  running: boolean;
+  onReturn: () => void;
+  quick?: { open: (at: Point) => void; active: () => boolean; home: () => void };
+};
 
 const PET_W = 184;
 const PET_H = 194;
@@ -41,7 +47,7 @@ function getSiteTheme(): 'light' | 'dark' {
     : 'light';
 }
 
-export function mountPet(host: HTMLElement, { origin, menuPoint, running, onReturn }: Options) {
+export function mountPet(host: HTMLElement, { origin, menuPoint, running, onReturn, quick }: Options) {
   const keyboardLaunch = Boolean(document.activeElement?.matches?.(':focus-visible'));
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
@@ -222,7 +228,7 @@ export function mountPet(host: HTMLElement, { origin, menuPoint, running, onRetu
 
   // Real autonomous edge-dock lifecycle (port of native/mygo/pet_idle.go).
   dockTicker = setInterval(() => {
-    if (disposed || document.hidden || held || menu || animFrame) return;
+    if (disposed || document.hidden || held || menu || quick?.active() || animFrame) return;
     if (!currentDock || currentDock === 'bottomSleep') return;
     const now = Date.now();
     const elapsed = now - dockSince;
@@ -274,6 +280,11 @@ export function mountPet(host: HTMLElement, { origin, menuPoint, running, onRetu
 
   function showMenu(at: Point = { x: position.x + PET_W / 2, y: position.y + PET_H / 2 }) {
     closeMenu();
+    cancelMotion();
+    if (quick) {
+      quick.open(at);
+      return;
+    }
     windowFrame.dataset.theme = getSiteTheme();
     menu = document.createElement('div');
     menu.className = 'pet-menu';
@@ -447,7 +458,7 @@ export function mountPet(host: HTMLElement, { origin, menuPoint, running, onRetu
   }
 
   function dismiss(event: KeyboardEvent) {
-    if (event.key === 'Escape') smoothReturn();
+    if (!quick && event.key === 'Escape') smoothReturn();
   }
 
   function onThemeChange() {
@@ -456,6 +467,7 @@ export function mountPet(host: HTMLElement, { origin, menuPoint, running, onRetu
 
   windowFrame.addEventListener('pointerdown', down, true);
   window.addEventListener('pointermove', drag, true);
+  if (quick) windowFrame.addEventListener('dblclick', quick.home);
   windowFrame.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     showMenu({ x: event.clientX, y: event.clientY });
@@ -510,6 +522,7 @@ export function mountPet(host: HTMLElement, { origin, menuPoint, running, onRetu
         stepTimers.push(setTimeout(() => pushState(baseState), 380));
       }
     },
+    showMenu,
     setRunning(next: boolean) {
       baseState = next ? 'happy' : 'idle';
       if (!currentDock && !held) pushState(baseState);

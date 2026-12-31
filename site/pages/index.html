@@ -89,7 +89,7 @@
           ><img src="assets/youyu-icon.png" width="34" height="34" alt="" />YouYu</a
         >
         <nav id="site-nav" aria-label="页面导航">
-          <a href="#features">功能</a><a href="#companion">桌宠</a><a href="#download">下载</a><a href="#guide">指南</a
+          <a href="#features">试用</a><a href="#companion">桌宠</a><a href="#download">下载</a><a href="#guide">指南</a
           ><a href="#changelog">更新记录</a>
         </nav>
         <div class="header-actions">
@@ -138,18 +138,44 @@
             <p>
               YouYu 是一款跨平台开源网络代理客户端，<br />
               <span class="framework-line"
-                ><button
-                  class="framework-link"
-                  type="button"
-                  aria-describedby="framework-note"
-                  aria-controls="framework-note"
-                  aria-expanded="false"
-                >
-                  采用 MyGo 框架</button
-                >，内置定制版 Mihomo 内核。<span class="framework-note" role="tooltip" id="framework-note" hidden
-                  >YouYu 从 Electron 换到了
-                  MyGo，用系统的网页组件显示界面，不用再打包一整套浏览器。收起主窗口后，界面会自动休眠，需要时再快速唤醒。</span
-                ></span
+                ><span class="framework-tip"
+                  ><span class="framework-link" tabindex="0" aria-describedby="framework-note">采用 MyGo 框架</span
+                  ><span class="framework-note" role="tooltip" id="framework-note" hidden>
+                    <span class="note-body">
+                      <span class="note-title"
+                        ><svg viewBox="-54 -55 108 110" aria-hidden="true"><use href="#youyu-swimmer" /></svg
+                        ><!-- why-lettering --><span>为何选 MyGo？</span></span
+                      >
+                      <span class="note-reasons">
+                        <span
+                          ><svg aria-hidden="true" viewBox="0 0 26 26">
+                            <path
+                              d="M3 5Q7 4 21 4L22 18Q14 19 3 19Z M9 22L17 22M13 19V22M4 8L21 7M13 10Q11 15 18 14Q14 19 11 15Q9 12 13 10Z"
+                            /></svg
+                          ><span><b>主窗休眠，代理不停。</b>MyGo 能把界面占用的内存还给系统。</span></span
+                        >
+                        <span
+                          ><svg aria-hidden="true" viewBox="0 0 26 26">
+                            <path
+                              d="M7 6L21 14L15 15L18 21L15 23L12 17L8 21Z M3 5L1 4M7 2L6 1M12 5L14 3M4 11L2 12"
+                            /></svg
+                          ><span><b>鱿鱼照常值班。</b>Go 单独绘制菜单，右键换节点不用唤醒主窗。</span></span
+                        >
+                      </span>
+                      <span class="note-comparison">
+                        <span class="note-row note-head"
+                          ><span>Mac 客户端</span><span class="note-stack">主窗架构</span
+                          ><span class="note-core">代理内核</span><span>安装包</span></span
+                        >
+                        {{macClients}}
+                      </span>
+                      <span class="note-number"
+                        ><span>同用 Mihomo，YouYu 的安装包比 Clash Verge Rev 小约</span><b>{{savingInk}}</b></span
+                      >
+                      <span class="note-basis">按发布页标注的 Mac 包大小比较，优先选 Apple 芯片版。</span>
+                    </span>
+                  </span></span
+                >，内置定制版 Mihomo 内核。</span
               >
             </p>
             <p>界面轻巧而精致，交互细腻又直观。<br />简洁不简陋，专业不繁琐。</p>
@@ -159,13 +185,14 @@
             <a class="button" data-platform-cta="mac" href="{{macDownload}}"
               ><svg aria-hidden="true"><use href="#mac" /></svg
               ><span
-                >下载 YouYu<small>macOS 14+<span>arm64</span></small></span
+                >下载 YouYu <span class="cta-version">v{{macos}}</span><small>macOS 14+<span>arm64</span></small></span
               ></a
             >
             <a class="button windows" data-platform-cta="win" href="{{winDownload}}"
               ><svg aria-hidden="true"><use href="#win" /></svg
               ><span
-                >下载 YouYu<small>Windows 10/11<span>x64</span></small></span
+                >下载 YouYu <span class="cta-version">v{{windows}}</span
+                ><small>Windows 10/11<span>x64</span></small></span
               ></a
             >
           </div>
@@ -189,7 +216,7 @@
               <button type="button" data-mode="easy" aria-pressed="false">简洁视图</button>
               <button type="button" data-mode="advanced" aria-pressed="true">专业视图</button>
             </div>
-            <a class="preview-link" href="#features">在线试用 <span aria-hidden="true">↓</span></a>
+            <a class="preview-link" href="#features">实时试用 <span aria-hidden="true">↓</span></a>
           </div>
           <div id="hero-preview-stage" class="preview-stage">
             <img
@@ -211,15 +238,16 @@
       <section class="section screen-section page-width" id="features" aria-labelledby="features-title">
         <div class="tour-heading">
           <div class="section-heading">
-            <h2 id="features-title" data-reveal="rise">功能预览</h2>
-            <p data-reveal="rise">直接在窗口里切换节点，试试常用功能。</p>
+            <h2 id="features-title" data-reveal="rise">实时试用</h2>
+            <p data-reveal="rise">点进窗口，换个节点，查查流量。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
             <button type="button" data-scene="easy" aria-pressed="false">简洁视图</button>
             <button type="button" data-scene="advanced" aria-pressed="true">首页</button>
             <button type="button" data-scene="nodes" aria-pressed="false">节点</button>
-            <button type="button" data-scene="connections" aria-pressed="false">连接</button>
             <button type="button" data-scene="test" aria-pressed="false">测试</button>
+            <button type="button" data-scene="traffic" aria-pressed="false">流量</button>
+            <button type="button" data-scene="connections" aria-pressed="false">连接</button>
             <button type="button" data-scene="petPreview" aria-pressed="false">桌宠</button
             ><button type="button" data-scene="settings" aria-pressed="false">设置</button>
           </div>
@@ -241,6 +269,7 @@
             <div class="tour-footnote">
               <span>演示使用示例数据，不会改变你的网络设置。</span>
               <div class="tour-footnote-actions">
+                <a href="demo/index.html?trial=1" class="text-action" target="_blank" rel="noopener">体验桌宠菜单 ↗</a>
                 <button class="text-action" id="demo-start" data-demo-src="demo/index.html" type="button" hidden>
                   重试
                 </button>
@@ -254,8 +283,8 @@
           <aside class="tour-guide" aria-label="功能导览">
             <div class="tour-description" aria-live="polite" aria-atomic="true">
               <h3 id="tour-title">连接概览</h3>
-              <p id="tour-description">地图显示当前节点和其他服务的出口。</p>
-              <p class="tour-prompt" id="tour-prompt">点地图右上角的线路数，看看各条线路用在哪。</p>
+              <p id="tour-description">飞机沿着线路往返。同一条线路上，去程和回程可以各有一架飞机。</p>
+              <p class="tour-prompt" id="tour-prompt">点地图右上角的线路数，查看各服务的出口。</p>
             </div>
           </aside>
         </div>
@@ -304,7 +333,7 @@
       </section>
 
       <section class="section page-width" id="download" aria-labelledby="download-title">
-        <h2 id="download-title">下载 YouYu {{windows}}</h2>
+        <h2 id="download-title">下载 YouYu v{{windows}}</h2>
         <p>两个版本都内置 Mihomo。YouYu 不提供代理线路，连接前请准备好自己的订阅。</p>
         <div class="downloads">
           <article>
@@ -326,7 +355,7 @@
                 <code id="mac-xattr-cmd">xattr -dr com.apple.quarantine /Applications/YouYu.app</code>
               </button>
             </div>
-            <a class="button" href="{{macDownload}}">下载 macOS 版</a>
+            <a class="button" href="{{macDownload}}">下载 macOS 版 v{{macos}}</a>
             <p>
               <a class="story-link" href="{{macFile}}">从 GitHub 下载</a>　<a class="story-link" href="{{macPage}}"
                 >发布说明 ↗</a
@@ -348,7 +377,7 @@
               <span class="allow-visual-arrow" aria-hidden="true">→</span>
               <span class="allow-visual-step"><span class="allow-step-num">2</span>仍要运行</span>
             </div>
-            <a class="button windows" href="{{winDownload}}">下载 Windows 版</a>
+            <a class="button windows" href="{{winDownload}}">下载 Windows 版 v{{windows}}</a>
             <p>
               <a class="story-link" href="{{winMirror}}">备用下载</a>　<a class="story-link" href="{{winPage}}"
                 >发布说明 ↗</a
@@ -370,7 +399,7 @@
       </section>
     </main>
     <footer class="site-footer">
-      <p class="sign-off page-width">让网络代理更简单稳定<span>：）</span></p>
+      <p class="sign-off page-width"><!-- footer-lettering --><span>让网络代理更简单稳定：）</span></p>
       <div class="page-width">
         <span>© Fishknowsss</span><a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a
         ><a href="https://github.com/fishknowsss/YouYu/security/policy">安全策略</a

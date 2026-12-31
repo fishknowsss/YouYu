@@ -25,6 +25,7 @@ afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
+  localStorage.clear();
   Object.defineProperty(window, 'youyu', { configurable: true, value: undefined });
   resetConnectivityCacheForTests();
 });
@@ -605,22 +606,25 @@ describe('testing interactions', () => {
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () =>
-      root?.render(
-        <NodeSelect
-          snapshot={snapshot}
-          busy
-          message=""
-          testingAll
-          onSelect={() => undefined}
-          onTestNode={() => undefined}
-          onTestAll={() => undefined}
-          onCancelTestAll={() => undefined}
-          onRefresh={() => undefined}
-        />
-      )
-    );
+    const show = (profile: string) =>
+      act(async () =>
+        root?.render(
+          <NodeSelect
+            key={profile}
+            snapshot={{ ...snapshot, activeSubscriptionId: profile }}
+            busy
+            message=""
+            testingAll
+            onSelect={() => undefined}
+            onTestNode={() => undefined}
+            onTestAll={() => undefined}
+            onCancelTestAll={() => undefined}
+            onRefresh={() => undefined}
+          />
+        )
+      );
 
+    await show('one');
     expect(container.querySelector('.node-test-progress')?.textContent).toContain('已测 2/3');
     const testingDelayBtn = [...container.querySelectorAll<HTMLElement>('.node')]
       .find((row) => row.textContent?.includes('香港 01'))
@@ -643,6 +647,13 @@ describe('testing interactions', () => {
     const gridButton = container.querySelector<HTMLButtonElement>('button[aria-label="网格视图"]');
     await act(async () => gridButton?.click());
     expect(container.querySelector('.node-list')?.classList.contains('is-grid')).toBe(true);
+    await show('two');
+    expect(container.querySelectorAll('.node')).toHaveLength(3);
+    await show('one');
+    expect(container.querySelectorAll('.node')).toHaveLength(1);
+    expect(container.querySelector('.node')?.textContent).toContain('日本 01');
+    await act(async () => container.querySelector<HTMLButtonElement>('button[title="定位当前节点"]')!.click());
+    expect(container.querySelectorAll('.node')).toHaveLength(3);
   });
 
   it('marks the selected pet state without exposing a redundant header interaction', async () => {

@@ -16,9 +16,9 @@ export function createPageActions<Page, UsageMode>(dependencies: PageActionDepen
     advancedUnlockClicks = 0;
     setDesktopUsageMode(next, () => {
       dependencies.setUsageMode(next);
-      if (destination !== undefined) dependencies.setPage(destination);
+      if (next === dependencies.easyMode) dependencies.setPage(dependencies.homePage);
+      else if (destination !== undefined) dependencies.setPage(destination);
     });
-    if (next === dependencies.easyMode) dependencies.setPage(dependencies.homePage);
   }
 
   return {

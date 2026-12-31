@@ -16,3 +16,7 @@ YouYu 是 Fishknowsss 的个人作品。官方项目为 [fishknowsss/YouYu](http
 - `src/renderer/assets/pet/youyu/` 的原创桌宠图集。
 
 复用时注明 Fishknowsss、作品来源与许可链接，标明改动。分享改编作品时使用相同或兼容的许可。图集播放、绘制和交互代码适用项目的 GPL-3.0-only。第三方内容仍遵循各自的原许可，此声明不改变历史版本已经授予的权利。
+
+## 官网演示中的应用图标
+
+`site/app-icons/` 的 64 像素缩略图取自 macOS 应用资源，仅用于在示例连接和流量记录中识别相应应用。Codex、Safari、Antigravity、Chrome、Steam 的图标和商标归各自权利人所有，不在 YouYu 原创美术的授权范围内。客户端按需读取用户设备上的应用图标。

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -71,6 +72,40 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		}
 	case "getRuleDomain":
 		if name() && isValidRuleDomain(stringArg(a[0])) {
+			return nil
+		}
+	case "getProxyUsage":
+		if len(a) == 1 {
+			var q UsageQuery
+			if json.Unmarshal(a[0], &q) != nil || !oneOf(q.Scope, "current", "all") || q.Offset < 0 || q.Offset > 10000000 {
+				break
+			}
+			first, dateErr := time.Parse(time.DateOnly, q.Period)
+			if q.Until != "" {
+				last, e := time.Parse(time.DateOnly, q.Until)
+				if dateErr != nil || e != nil || first.Year() < 1970 || last.Before(first) || last.Sub(first) > 366*24*time.Hour || q.Hour != nil {
+					break
+				}
+			}
+			if dateErr != nil && !oneOf(q.Period, "week", "month", "all") || q.Hour != nil && (dateErr != nil || *q.Hour < 0 || *q.Hour > 23) {
+				break
+			}
+			if checkFields(a[0], func(k string, v json.RawMessage) bool {
+				switch k {
+				case "app":
+					return boundedText(v, 256, true)
+				case "scope", "period", "until":
+					return boundedText(v, 16, true)
+				case "hour", "offset":
+					return validJSONNonNegativeUint64(v)
+				}
+				return false
+			}) >= 2 {
+				return nil
+			}
+		}
+	case "getTrafficHistory":
+		if len(a) == 1 && oneOf(stringArg(a[0]), "current", "all") {
 			return nil
 		}
 	case "getConnections":

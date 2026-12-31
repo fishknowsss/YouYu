@@ -189,8 +189,8 @@ describe('Settings tabs and controls', () => {
     );
     expect(container.textContent).toContain('主线路订阅');
     expect(container.textContent).toContain('自建备用节点');
-    expect(container.textContent).toContain('剩余 57.5GB / 100GB');
-    expect(container.querySelector<HTMLElement>('.subscription-quota-bar > span')?.style.width).toBe('57%');
+    expect(container.textContent).toContain('剩余 72GB / 100GB');
+    expect(container.querySelector<HTMLElement>('.subscription-quota-bar > span')?.style.width).toBe('72%');
 
     const activateSecondary = container.querySelector<HTMLButtonElement>('button[aria-label="启用 自建备用节点"]');
     await act(async () => activateSecondary?.click());

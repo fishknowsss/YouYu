@@ -9,6 +9,7 @@ import {
   NodeSortToggle,
   sortNodes,
   useNodeLayout,
+  useNodeGroup,
   useNodeSort
 } from '../desktop/NodeControls';
 import { NodeNameWithFlag } from '../components/FlagIcon';
@@ -55,8 +56,8 @@ function NodeSelectView({
 }: NodeSelectProps) {
   const [nodeSort, setNodeSort] = useNodeSort();
   const [nodeLayout, setNodeLayout] = useNodeLayout();
-  const [regionKey, setRegionKey] = useState('all');
-  const [favorites, setFavorites] = useState(false);
+  const { regionKey, favorites, choose } = useNodeGroup(snapshot.activeSubscriptionId);
+  const [locate, setLocate] = useState(0);
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
   const testingAll = Boolean(task);
@@ -105,10 +106,19 @@ function NodeSelectView({
   ) : snapshot.nodeListUnavailable || !snapshot.currentNode ? (
     '暂时无法读取出口'
   ) : (
-    <span className="node-exit-summary">
+    <button
+      type="button"
+      className="node-exit-summary"
+      title="定位当前节点"
+      onClick={() => {
+        setFilter('');
+        choose('all', false);
+        setLocate((n) => n + 1);
+      }}
+    >
       <span>当前出口：</span>
       <NodeNameWithFlag name={snapshot.currentNode} size="sm" />
-    </span>
+    </button>
   );
   const hasSource = hasActiveSubscriptionSource(snapshot);
   const cancel = onCancelStart ?? onCancelRefresh;
@@ -215,11 +225,8 @@ function NodeSelectView({
                 region={activeRegion}
                 favorites={favoritesOnly}
                 onSelect={(key) => {
-                  if (key === 'favorites') setFavorites(!favoritesOnly);
-                  else {
-                    setRegionKey(key);
-                    if (key === 'all') setFavorites(false);
-                  }
+                  if (key === 'favorites') choose(activeRegion, !favoritesOnly);
+                  else choose(key, key !== 'all' && favoritesOnly);
                 }}
               />
             )}
@@ -246,6 +253,7 @@ function NodeSelectView({
           </div>
         )}
         <NodeList
+          key={`${activeRegion}:${favoritesOnly}:${!!query}:${locate}`}
           nodes={nodes}
           offline={offline}
           fastestCandidates={baseline}
@@ -308,6 +316,17 @@ function RegionStrip({
       list.removeEventListener('scroll', update);
     };
   }, [tabs]);
+  useLayoutEffect(() => {
+    const list = strip.current;
+    const selected = list
+      ?.querySelectorAll<HTMLButtonElement>('[aria-pressed="true"]')
+      .item(favorites && region !== 'all' ? 1 : 0);
+    if (!list || !selected) return;
+    const bounds = list.getBoundingClientRect(),
+      tab = selected.getBoundingClientRect();
+    if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
+    else if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
+  }, [region, favorites, edges.overflow]);
   function arrow(left: boolean) {
     return (
       edges.overflow && (

@@ -80,3 +80,31 @@ func TestLiveLedgerReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTrafficHistoryScopesAndCompletedDays(t *testing.T) {
+	s := &TrafficStore{filePath: filepath.Join(t.TempDir(), "local-usage.json"), localOnly: true}
+	if err := s.loadLocal(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 31, 16, 1, 0, 0, time.UTC)
+	add := func(id string, at time.Time, up, down int64) {
+		if err := s.addSubscriptionTraffic(id, up, down, "", 0, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("A", now, 900, 1500)
+	if s.Snapshot(now).AverageDays != 0 {
+		t.Fatal("partial first day counted")
+	}
+	add("B", now.AddDate(0, 0, -15), 88, 100)
+	add("A", now.AddDate(0, 0, -3), 21, 39)
+	add("A", now.Add(-2*time.Minute), 21, 45)
+	all, sub := s.profileSnapshot(now, "A")
+	if all.AverageDays != 7 || all.AverageUpload != 6 || all.AverageDownload != 12 || sub.AverageDays != 3 || sub.AverageUpload != 14 || sub.AverageDownload != 28 {
+		t.Fatalf("calendar window or scope mismatch: %+v, %+v", all, sub)
+	}
+	h := s.history(now, "A")
+	if h.Today != "2027-01-01" || len(h.Days) != 3 || h.Days[0].Upload != 900 || h.Days[1].Date != "2026-12-31" || h.Days[2].Download != 39 || len(s.history(now, "").Days) != 4 || len(s.history(now, "unknown").Days) != 0 {
+		t.Fatalf("unexpected history %+v", h)
+	}
+}

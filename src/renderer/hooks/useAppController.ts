@@ -305,7 +305,14 @@ function readUsageMode(): UsageMode {
 
 function readInitialPage(): PageKey {
   const page = new URLSearchParams(window.location.search).get('page');
-  if (page === 'nodes' || page === 'connections' || page === 'test' || page === 'petPreview' || page === 'settings')
+  if (
+    page === 'traffic' ||
+    page === 'nodes' ||
+    page === 'connections' ||
+    page === 'test' ||
+    page === 'petPreview' ||
+    page === 'settings'
+  )
     return page;
   return 'home';
 }
