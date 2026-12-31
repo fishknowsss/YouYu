@@ -1,8 +1,8 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.6](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.7](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.5.7 待发布
+## 2.5.7 客户端改动
 
 - 确认注销后先按原归属恢复系统代理，再停 TUN。取消注销、普通断开和更新保持原流程。独占实例遇到 WebView2 启动失败时，只有排除旧宿主并核实已有 v2 目录及记录才恢复，保留原代理指纹供下次启动核对。设置和代理记录只对共享冲突、锁冲突短暂重试。恢复副本被占用时仍可读取正常主文件，写入前复核副本版本。
 - Windows 出口要求同族有效源地址和默认路由。同成本优先保留本次会话的网卡，拨号核对活动 PPPoE，Hyper-V 候选限匹配适配器且排除已知内部网络。监听时每 30 秒复核，直连模式同样能发现漏掉的换网。实际绑定一致且仅 DNS 变化时刷新解析缓存。手选、端口和现有连接沿用原策略。
@@ -73,6 +73,8 @@
 - Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
+
+- [2.5.7](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52928380622)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52930742265)。
 
 - [2.5.6](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52905248108)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52907657138)。
 

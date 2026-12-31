@@ -1,48 +1,48 @@
 {
-  "version": "2.5.6",
+  "version": "2.5.7",
   "target": "mac-arm64",
-  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.6/YouYu-2.5.6-arm64-update.tar.gz",
-  "size": 26193811,
-  "sha256": "2ad116c950138e9ad0dd62bf6bd31a1863def080bb61fa65cd8bcd0e488f53bb",
-  "metadataSignature": "6SioD9jy6iBri29eSh4IOv8ah2ElcRyFPygifk0+oJPv4/7kGUyXuoRIQK9b930iZwrZuXTgFqq3/NYcsnTKAg==",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.7/YouYu-2.5.7-arm64-update.tar.gz",
+  "size": 26205990,
+  "sha256": "8c44a6ad9972873bc213bb6c439b01d92b0f4aef320a5b1a0ec5e96828e12285",
+  "metadataSignature": "c5/6aCXdYYM49NpClp/Me8mtyYQ5Gc8Fip4c43Rml8L2dsdYiIGXW6Nm8HC/a10m+jpOK8Wp1XiW1RXL5h50Dw==",
   "delta": {
-    "from": "2.5.5",
-    "size": 6326097,
-    "sha256": "aec8d0ddc5490d8526ed174da29029d7fff16da00411b66758ded87c25121121",
-    "signature": "V1sUMS6TmAwam+3zLTDm9BTfCzwOUfCvI7/ndDPnFgxGmIMsnHjmxhi5iHONS+19V0QtyIko5EYKf3T4v+4vAw=="
+    "from": "2.5.6",
+    "size": 6296431,
+    "sha256": "ea3f6977de87c576279e6fb209580f42ed2a2241e88bf221e3ff83836dbb5ad7",
+    "signature": "XhpmrJlrTk+/AMUVXitM/uc821azjNt9V2/zt+CditQF5r+gxJM3iiBVoTtezJE3BRaEy67SbE8B8GSMZFKyDQ=="
   },
   "deltas": [
     {
-      "from": "2.5.5",
-      "size": 2246198,
-      "sha256": "719ff00ed66e0c81540c1513871937f6e68334425727184569d6bc23df33152e",
-      "contentSize": 63001088,
-      "contentSHA256": "45b9a6a92511efb49368d5655ee81620973e5fdc9769f5b93e8953eeff03fcfa",
+      "from": "2.5.6",
+      "size": 2363194,
+      "sha256": "f80055beb5c38e4dc37c6d3792fa39f5934a28dd891a7a43e7c721019b7e3b18",
+      "contentSize": 63021056,
+      "contentSHA256": "c5669073757688e7c5a149002e4342ae9521a2acf38a645ccdf81da9fd16d46a",
       "algorithm": "add",
-      "signature": "Emne1RJUVFVY7qSS9pLF2/2+au4OHDsI18tXGKVTuKBm6VUXvufe99nVGw4rTvJ6E6P9JFV+fC+BRWWBQltcDA=="
+      "signature": "ywGlHZ6Rk2M+V6C5yyzlaJEjc7FnLlYMJboKSWxADYYZcvhyv7gF/d3Q7+OdX4d7c1NX+0O+UfsLE99xEHcwDA=="
+    },
+    {
+      "from": "2.5.5",
+      "size": 2588274,
+      "sha256": "6538aaa436f8d621c547e32207d950d4d147b036c124286bc9c811a9a8e07498",
+      "contentSize": 63021056,
+      "contentSHA256": "c5669073757688e7c5a149002e4342ae9521a2acf38a645ccdf81da9fd16d46a",
+      "algorithm": "add",
+      "signature": "7JnB1AAb5X8R4Ulq2/Qilg6mflXeEEDMdOwDVJv3Xvk8miX0aAiVDAaISsT/AdUDWOLTrDO2kKBAHyguRaXwDA=="
     },
     {
       "from": "2.5.4",
-      "size": 2406751,
-      "sha256": "caeac2c764131975b3b23203f9d93e036296b30be2d7b4ca0896b48a21fa9cda",
-      "contentSize": 63001088,
-      "contentSHA256": "45b9a6a92511efb49368d5655ee81620973e5fdc9769f5b93e8953eeff03fcfa",
+      "size": 2640333,
+      "sha256": "c479da5151ebb9204d21c09c394b324317698b9acc645e29a33b98b2f70807a7",
+      "contentSize": 63021056,
+      "contentSHA256": "c5669073757688e7c5a149002e4342ae9521a2acf38a645ccdf81da9fd16d46a",
       "algorithm": "add",
-      "signature": "6Bibr1KLyLfkaJTvS24Slx6ODeb5LXDq/cabRy85Wppf0VX55d2l9jks7xWn4Fu/f6/Bfrcyx6eNimtoajQZAA=="
-    },
-    {
-      "from": "2.5.3",
-      "size": 2720546,
-      "sha256": "03721958288d2e7a76b1e9b95e904ecfb97db505d80765d1fbad87c6494f0971",
-      "contentSize": 63001088,
-      "contentSHA256": "45b9a6a92511efb49368d5655ee81620973e5fdc9769f5b93e8953eeff03fcfa",
-      "algorithm": "add",
-      "signature": "q285AhQL0bOcefA72iZgqwpxrXsrPFcSEZv4HNKtX7PtUDozZZM2C1jf407lsGGeyW6s8xV+upIHvOS+a9ZyCg=="
+      "signature": "X8h4RAeo0SlRhNSUxR1inEqLmsWymkECw5xOotyNb3SfY2T4A8ueiXxHQQh7LHX+GyEsGgVXYF4ELSwzCNnvAw=="
     }
   ],
-  "tunnelHost": "8a1591a2df8867a140fd36a6253598eb5cfc06a9",
-  "tunnelHelper": "1c768fb7537707f3caa05dde498fe03ce07af87f",
-  "tunnelSignature": "FZ0Svp8DBuuu7hMHNSn0VsJdFn0zGpr1GIHx9HZtq3jbpRUomwWUecrvHBTOwoutmdEt/2zB6dwJrUvzw0tqDg==",
+  "tunnelHost": "64dbdc8a88a688f2415eb22022f03943ae52a5e6",
+  "tunnelHelper": "79afff9ce04c2818432279d796ac58d900ab605c",
+  "tunnelSignature": "g6Wj08lLe+22k/SHht6Tuq+1j0AeazfbjxCaRofQ/Qq8jKDalfz/uHIWHDAckEY/98z384lYzE1LLGZiCq4EBw==",
   "signed": true,
-  "signature": "Cz5rypiPil4oYVpUsQPehN1hynIMlYw2p6NsqZOqqlYemxKzPVRYHLxfOEgQX7ujIghhUfb9PnQOQXKSM/qpCQ=="
+  "signature": "aHjZ7MOp2xDtdvGesUE2lCrYYI6+5pE+UqLMUFqgFXVK2XzD3FpLadYUbgm5v2urTA/kkNetSMPuE6SDpawfCQ=="
 }

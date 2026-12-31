@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 主下载 | 备用下载 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.5.6（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.5.6/YouYu-2.5.6-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.5.6/YouYu-2.5.6-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.5.6](https://dl.fishknowsss.com/v2.5.6/YouYu-2.5.6-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.5.6/YouYu-2.5.6-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.5.7（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.5.7/YouYu-2.5.7-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.5.7/YouYu-2.5.7-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.5.7](https://dl.fishknowsss.com/v2.5.7/YouYu-2.5.7-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.5.7/YouYu-2.5.7-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
