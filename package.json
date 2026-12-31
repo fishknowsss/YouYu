@@ -93,7 +93,7 @@
     "minimatch": "11.0.31",
     "zod": "4.6.7",
     "miniflare": {
-      "ws": "8.23.3"
+      "ws": "8.23.4"
     }
   },
   "prettier": {
