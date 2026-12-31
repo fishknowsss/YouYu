@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"github.com/metacubex/mihomo/tunnel"
 	"io"
 	"net"
 	"strconv"
@@ -200,6 +201,8 @@ func dialNamedOutbound(ctx context.Context, proxy C.Proxy, md *C.Metadata, proxy
 	if proxyOnly && (proxy.Type() < C.Shadowsocks || proxy.Type() > C.GostRelay) {
 		return nil, errors.New("update requires a proxy outbound")
 	}
+	md.YouYuOwner = tunnel.DesktopOwner()
+	md.Process = "YouYu"
 	out, err := proxy.DialContext(ctx, md)
 	if err != nil {
 		return nil, err

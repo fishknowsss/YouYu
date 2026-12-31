@@ -1,4 +1,4 @@
-import type { SubscriptionUserinfo } from '../../shared/ipc';
+import type { SubscriptionPace, SubscriptionUserinfo } from '../../shared/ipc';
 
 export type SubscriptionBudgetTone = 'success' | 'warning' | 'danger';
 
@@ -7,15 +7,16 @@ export type SubscriptionBudgetInput = {
   remainingBytes?: number;
   remainingDays?: number;
   expired?: boolean;
+  pace?: SubscriptionPace;
 };
 
 export type SubscriptionBudgetAssessment = {
-  tone: SubscriptionBudgetTone;
+  quotaTone?: SubscriptionBudgetTone;
+  tone: SubscriptionBudgetTone | 'neutral';
   statusLabel: string;
+  explanation: string;
   remainingPercent?: number;
-  inferredCycleDays?: number;
-  expectedRemainingRatio?: number;
-  paceRatio?: number;
+  percentText?: string;
   dailyAllowanceBytes?: number;
   dailyAllowanceText?: string;
 };
@@ -33,6 +34,7 @@ export type SubscriptionInfoSummary = {
   remainingQuotaText?: string;
   remainingDays?: number;
   expireText?: string;
+  nextChangeAt?: number;
   expired: boolean;
   expiringSoon: boolean;
   nearLimit: boolean;
@@ -41,7 +43,6 @@ export type SubscriptionInfoSummary = {
 };
 
 const dayMs = 24 * 60 * 60 * 1000;
-const EPS = 1e-9;
 
 export function formatQuotaBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0B';
@@ -52,99 +53,55 @@ export function formatQuotaBytes(bytes: number): string {
   return `${trimDecimal(bytes / 1024 ** 4)}TB`;
 }
 
-export function inferSubscriptionCycleDays(remainingDays: number): number {
-  if (!Number.isFinite(remainingDays) || remainingDays <= 31) return 30;
-  if (remainingDays <= 92) return 90;
-  if (remainingDays <= 184) return 180;
-  if (remainingDays <= 366) return 365;
-  return Math.ceil(remainingDays / 365) * 365;
-}
-
 export function evaluateSubscriptionBudget(input: SubscriptionBudgetInput): SubscriptionBudgetAssessment {
-  const hasTotal = typeof input.totalBytes === 'number' && Number.isFinite(input.totalBytes) && input.totalBytes > 0;
-  const remainingBytes = hasTotal
-    ? Math.max(0, Math.min(input.totalBytes!, Number.isFinite(input.remainingBytes) ? input.remainingBytes! : 0))
-    : undefined;
-  const remainingRatio = hasTotal ? remainingBytes! / input.totalBytes! : undefined;
-  const remainingPercent =
-    remainingRatio !== undefined
-      ? remainingBytes! > 0
-        ? Math.min(100, Math.max(1, Math.round(remainingRatio * 100)))
-        : 0
+  const { totalBytes, remainingBytes, remainingDays, pace } = input;
+  const ratio =
+    totalBytes && totalBytes > 0 && remainingBytes !== undefined && Number.isFinite(remainingBytes)
+      ? Math.max(0, Math.min(1, remainingBytes / totalBytes))
       : undefined;
-  const hasValidDays =
-    typeof input.remainingDays === 'number' && Number.isFinite(input.remainingDays) && input.remainingDays > 0;
-  const inferredCycleDays = hasValidDays ? inferSubscriptionCycleDays(input.remainingDays!) : undefined;
-  const expectedRemainingRatio =
-    hasValidDays && inferredCycleDays ? Math.min(1, input.remainingDays! / inferredCycleDays) : undefined;
-  const paceRatio =
-    remainingRatio !== undefined && expectedRemainingRatio !== undefined && expectedRemainingRatio > 0
-      ? remainingRatio / expectedRemainingRatio
-      : undefined;
+  const remainingPercent = ratio === undefined ? undefined : ratio > 0 ? Math.max(1, Math.round(ratio * 100)) : 0;
+  const quotaTone: SubscriptionBudgetTone | undefined =
+    ratio === undefined ? undefined : ratio >= 0.5 ? 'success' : ratio <= 0.15 ? 'danger' : 'warning';
+  let percentText = remainingPercent === undefined ? undefined : remainingPercent + '%';
+  if (quotaTone === 'warning' && remainingPercent === 50) percentText = '<50%';
+  if (quotaTone === 'warning' && remainingPercent === 15) percentText = '>15%';
+  if (ratio && ratio < 0.01) percentText = '<1%';
   const dailyAllowanceBytes =
-    hasValidDays && remainingBytes !== undefined && remainingBytes > 0
-      ? remainingBytes / input.remainingDays!
+    ratio && remainingBytes && remainingDays && remainingDays > 0 && Number.isFinite(remainingDays)
+      ? remainingBytes / remainingDays
       : undefined;
-  const dailyAllowanceText = dailyAllowanceBytes !== undefined ? formatQuotaBytes(dailyAllowanceBytes) : undefined;
-
-  const base = {
-    remainingPercent,
-    inferredCycleDays,
-    expectedRemainingRatio,
-    paceRatio,
-    dailyAllowanceBytes,
-    dailyAllowanceText
-  };
-
-  if (input.expired) {
-    return { ...base, tone: 'danger', statusLabel: '已过期' };
+  const dailyAllowanceText = dailyAllowanceBytes ? formatQuotaBytes(dailyAllowanceBytes) : undefined;
+  const base = { remainingPercent, percentText, quotaTone, dailyAllowanceBytes, dailyAllowanceText };
+  if (input.expired) return { ...base, tone: 'danger', statusLabel: '已过期', explanation: '订阅已到期。' };
+  if (ratio === 0) return { ...base, tone: 'danger', statusLabel: '流量耗尽', explanation: '套餐流量已用完。' };
+  if (
+    !dailyAllowanceBytes ||
+    !pace ||
+    pace.elapsedSeconds < 86400 ||
+    !Number.isFinite(pace.dailyBytes) ||
+    pace.dailyBytes < 0
+  ) {
+    return {
+      ...base,
+      tone: 'neutral',
+      statusLabel: '待估算',
+      explanation: dailyAllowanceBytes
+        ? '需要同一订阅至少两次相隔 24 小时的用量记录。刷新订阅后更新。'
+        : '服务商未提供完整的流量配额和到期时间。'
+    };
   }
-
-  if (hasTotal && remainingBytes! <= 0) {
-    return { ...base, tone: 'danger', statusLabel: '流量耗尽' };
-  }
-
-  if (hasValidDays) {
-    if (remainingRatio !== undefined) {
-      if (remainingRatio <= 0.1 + EPS) {
-        return { ...base, tone: 'danger', statusLabel: '余量偏紧' };
-      }
-      if (paceRatio !== undefined && paceRatio < 0.65 - EPS) {
-        return { ...base, tone: 'danger', statusLabel: '消耗过快' };
-      }
-      if (input.remainingDays! <= 7) {
-        return { ...base, tone: 'warning', statusLabel: '临期' };
-      }
-      if (remainingRatio <= 0.25 + EPS) {
-        return { ...base, tone: 'warning', statusLabel: '余量偏紧' };
-      }
-      if (paceRatio !== undefined && paceRatio < 0.9 - EPS) {
-        return { ...base, tone: 'warning', statusLabel: '节奏偏快' };
-      }
-      return { ...base, tone: 'success', statusLabel: '充裕' };
-    }
-    if (input.remainingDays! <= 7) {
-      return { ...base, tone: 'warning', statusLabel: '临期' };
-    }
-    return { ...base, tone: 'success', statusLabel: '正常' };
-  }
-
-  if (remainingRatio !== undefined) {
-    if (remainingRatio <= 0.15 + EPS) {
-      return { ...base, tone: 'danger', statusLabel: '余量偏紧' };
-    }
-    if (remainingRatio <= 0.35 + EPS) {
-      return { ...base, tone: 'warning', statusLabel: '余量偏少' };
-    }
-    return { ...base, tone: 'success', statusLabel: '充裕' };
-  }
-
-  return { ...base, tone: 'success', statusLabel: '正常' };
+  const explanation = `截至 ${formatDateYMD(pace.observedAt * 1000)}，${trimDecimal(pace.elapsedSeconds / 86400)} 天内服务商日均扣量 ${formatQuotaBytes(pace.dailyBytes)}，到期前日均可用 ${dailyAllowanceText}。`;
+  if (pace.dailyBytes >= dailyAllowanceBytes * 2)
+    return { ...base, tone: 'danger', statusLabel: '预计不足', explanation };
+  if (pace.dailyBytes > dailyAllowanceBytes * 1.2)
+    return { ...base, tone: 'warning', statusLabel: '节奏偏快', explanation };
+  return { ...base, tone: 'success', statusLabel: '余量充裕', explanation };
 }
 
 export function formatSubscriptionInfo(
   userinfo?: SubscriptionUserinfo,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  pace?: SubscriptionPace
 ): SubscriptionInfoSummary | null {
   if (!userinfo) return null;
   const total =
@@ -168,7 +125,6 @@ export function formatSubscriptionInfo(
   let remainingText: string | undefined;
   let remainingQuotaText: string | undefined;
   let percent: number | undefined;
-  let remainingPercent: number | undefined;
   let remainingRatio: number | undefined;
   let usageText: string | undefined;
   let nearLimit = false;
@@ -179,15 +135,15 @@ export function formatSubscriptionInfo(
     remainingText = formatQuotaBytes(remainingBytes);
     remainingRatio = Math.max(0, Math.min(1, remainingBytes / total));
     percent = Math.min(100, Math.max(0, Math.round((usedBytes / total) * 100)));
-    remainingPercent = remainingBytes > 0 ? Math.min(100, Math.max(1, Math.round(remainingRatio * 100))) : 0;
     usageText = `${formatQuotaBytes(usedBytes)} / ${totalText}`;
     remainingQuotaText = `${remainingText} / ${totalText}`;
     exhausted = usedBytes >= total;
-    nearLimit = percent >= 85;
+    nearLimit = remainingRatio <= 0.15;
   }
 
   let remainingDays: number | undefined;
   let expireText: string | undefined;
+  let nextChangeAt: number | undefined;
   let expired = false;
   let expiringSoon = false;
   if (expireRaw) {
@@ -199,6 +155,7 @@ export function formatSubscriptionInfo(
       expireText = '已过期';
     } else {
       remainingDays = Math.ceil(remainingMs / dayMs);
+      nextChangeAt = expireMs - (remainingDays - 1) * dayMs;
       if (remainingDays <= 7) expiringSoon = true;
       if (remainingDays <= 90) {
         expireText = `剩余 ${remainingDays} 天`;
@@ -212,6 +169,7 @@ export function formatSubscriptionInfo(
     totalBytes: total,
     remainingBytes,
     remainingDays,
+    pace,
     expired
   });
 
@@ -221,13 +179,14 @@ export function formatSubscriptionInfo(
     totalText,
     remainingBytes,
     percent,
-    remainingPercent,
+    remainingPercent: budget.remainingPercent,
     remainingRatio,
     usageText,
     remainingText,
     remainingQuotaText,
     remainingDays,
     expireText,
+    nextChangeAt,
     expired,
     expiringSoon,
     nearLimit,

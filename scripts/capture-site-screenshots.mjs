@@ -19,6 +19,7 @@ const scenes = [
   { slug: 'home', mode: 'advanced', page: 'home' },
   { slug: 'nodes', mode: 'advanced', page: 'nodes' },
   { slug: 'connections', mode: 'advanced', page: 'connections' },
+  { slug: 'traffic', mode: 'advanced', page: 'traffic', ready: '.usage-app' },
   { slug: 'test', mode: 'advanced', page: 'test' },
   { slug: 'pet', mode: 'advanced', page: 'petPreview', ready: '.pet-preview-card' },
   { slug: 'settings', mode: 'advanced', page: 'settings' }
@@ -30,6 +31,7 @@ const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.mp4': 'video/mp4',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
@@ -172,8 +174,17 @@ async function waitForDemoReady(cdp, { mode, ready, slug }) {
       while (Date.now() < deadline) {
         const map = document.querySelector('.world-map-svg');
         const pins = Array.from(map?.querySelectorAll('.route-pin-code') ?? [], el => el.textContent);
-        if (['CHN', 'JPN', 'SGP'].every(code => pins.includes(code)) &&
-            map.querySelector('.route-map-flow') && map.querySelector('.route-branch')) return true;
+        if (['CHN', 'JPN', 'HKG'].every(code => pins.includes(code)) &&
+            map.querySelector('.route-map-flow') && map.querySelector('.route-branch') &&
+            map.querySelectorAll('.route-flights').length === 2) {
+          // Freeze the real outbound and return flights away from the pins.
+          map.pauseAnimations();
+          map.setCurrentTime(5.04);
+          await new Promise(requestAnimationFrame);
+          const planes = [...map.querySelectorAll('.world-map-plane')];
+          const visible = planes.filter(plane => Number(getComputedStyle(plane.parentElement).opacity) > 0.9);
+          return visible.length === 3 && !!document.querySelector('.runtime-subscription[data-budget-tone="success"] .runtime-subscription-status[data-budget-tone="success"]');
+        }
         await new Promise(requestAnimationFrame);
       }
       return false;
@@ -272,19 +283,20 @@ async function run() {
           deviceScaleFactor: 2,
           mobile: false
         });
-        let lastTheme = '';
+        let lastMedia = '';
 
         while (queue.length > 0) {
           const job = queue.shift();
           if (!job) break;
-          if (lastTheme !== job.theme) {
+          const motion = job.scene.slug === 'home' ? 'no-preference' : 'reduce';
+          if (lastMedia !== job.theme + motion) {
             await pageCdp.send('Emulation.setEmulatedMedia', {
               features: [
                 { name: 'prefers-color-scheme', value: job.theme },
-                { name: 'prefers-reduced-motion', value: 'reduce' }
+                { name: 'prefers-reduced-motion', value: motion }
               ]
             });
-            lastTheme = job.theme;
+            lastMedia = job.theme + motion;
           }
           const url = `http://127.0.0.1:${port}/demo/index.html?mode=${job.scene.mode}&page=${job.scene.page}&theme=${job.theme}`;
           const loaded = pageCdp.once('Page.loadEventFired');

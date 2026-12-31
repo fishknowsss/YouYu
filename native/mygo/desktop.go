@@ -604,19 +604,20 @@ func (d *Desktop) run() {
 				interval = 120 * time.Millisecond
 			}
 		}
+		paused := d.pet != nil && d.pet.menuVisible.Load()
 		if d.frame != nil {
 			// Match ProMotion 120Hz display refresh during active mode-switch spring.
 			interval = 8 * time.Millisecond
-		} else if d.drag != nil || d.drop != nil {
+		} else if !paused && (d.drag != nil || d.drop != nil) {
 			interval = 16 * time.Millisecond
 		}
-		if !d.screenLocked && d.pet != nil && !d.fullscreen.suppressed {
+		if !paused && !d.screenLocked && d.pet != nil && !d.fullscreen.suppressed {
 			interval = d.pet.nextPaint(interval)
 		}
 		if !d.mainHibernateAt.IsZero() {
 			interval = min(interval, time.Until(d.mainHibernateAt))
 		}
-		if len(d.steps) > 0 {
+		if !paused && len(d.steps) > 0 {
 			interval = min(interval, time.Until(d.steps[0].until))
 		}
 		var alarm <-chan time.Time
@@ -672,11 +673,15 @@ func (d *Desktop) run() {
 func (d *Desktop) tick(now time.Time) {
 	d.tickMainFrame(now)
 	d.updateFullscreen(now)
-	if !d.screenLocked && !d.fullscreen.suppressed {
-		d.tickDock(now)
-	}
 	if !d.mainHibernateAt.IsZero() && !now.Before(d.mainHibernateAt) {
 		d.hibernateMainLocked()
+	}
+	if d.pet != nil && d.pet.menuVisible.Load() {
+		return
+	}
+	d.resumePet(now)
+	if !d.screenLocked && !d.fullscreen.suppressed {
+		d.tickDock(now)
 	}
 	if len(d.steps) > 0 && !now.Before(d.steps[0].until) {
 		d.setState(d.steps[0].state)

@@ -71,6 +71,7 @@ var healthCheckGroupTypes = map[string]bool{
 }
 
 type MihomoConfigInput struct {
+	UsageOwner             string
 	SubscriptionURL        string
 	Secret                 string
 	Mode                   string
@@ -182,6 +183,7 @@ type mihomoProfileOptions struct {
 // on map-key alphabetical sorting.
 type mihomoRuntimeOptions struct {
 	AllowLan           bool                 `json:"allow-lan"`
+	UsageOwner         string               `json:"youyu-owner,omitempty"`
 	BindAddress        string               `json:"bind-address,omitempty"`
 	MixedPort          int                  `json:"mixed-port"`
 	Mode               string               `json:"mode"`
@@ -207,6 +209,7 @@ type mihomoRuntimeOptions struct {
 func (o mihomoRuntimeOptions) asMap() map[string]any {
 	m := map[string]any{
 		"allow-lan":           o.AllowLan,
+		"youyu-owner":         o.UsageOwner,
 		"mixed-port":          o.MixedPort,
 		"mode":                o.Mode,
 		"log-level":           o.LogLevel,
@@ -272,6 +275,7 @@ func buildRuntimeOptions(in MihomoConfigInput) mihomoRuntimeOptions {
 	logLevel := normalizeKernelLogLevel(in.LogLevel)
 	opts := mihomoRuntimeOptions{
 		AllowLan:           in.AllowLan,
+		UsageOwner:         in.UsageOwner,
 		MixedPort:          mixedPort,
 		Mode:               in.Mode,
 		LogLevel:           logLevel,

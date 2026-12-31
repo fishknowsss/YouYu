@@ -10,6 +10,7 @@ type Rates = { upload: number; download: number };
 const listRequests = new WeakMap<YouYuApi, Promise<void>>();
 const previewRequests = new WeakMap<YouYuApi, Promise<void>>();
 export type ConnectionsFrame = {
+  appIcons?: Record<string, string>;
   at: number;
   rows: ActiveConnection[];
   totalCount?: number;
@@ -58,6 +59,10 @@ function measure(result: ConnectionsSnapshot, at: number, previous?: Connections
   }
   rows.sort(compareTraffic);
   const frame: ConnectionsFrame = { at, rows, totals, cursor: result.cursor, seconds: elapsed / 1000 };
+  if (result.appIcons || (result.basedOn && previous?.appIcons)) {
+    const icons = { ...(result.basedOn ? previous?.appIcons : undefined), ...result.appIcons };
+    frame.appIcons = Object.keys(icons).length > 96 ? result.appIcons : icons;
+  }
   // Only materialize rates for rows mounted by the virtual list.
   if (continuous) frame.previous = lookup;
   return frame;

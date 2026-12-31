@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { flushSync } from 'react-dom';
+import { useCallback, useEffect } from 'react';
 import type { PageKey, UsageMode } from '../src/renderer/components/AppShell';
-import iconUrl from '../docs/assets/youyu-icon.png';
+import { useRequestedMode } from '../src/renderer/desktop/shell';
+import { BrandMark } from '../src/renderer/components/BrandMark';
 
 declare global {
   interface Window {
@@ -15,38 +15,18 @@ export function DemoMacTitlebar({
   onPageChange
 }: {
   usageMode: UsageMode;
-  onModeChange: (mode: UsageMode) => void;
+  onModeChange: (mode: UsageMode, destination?: PageKey) => void;
   onPageChange: (page: PageKey) => void;
 }) {
-  const advanced = usageMode === 'advanced';
-  const revision = useRef(0);
-  const active = useRef<ViewTransition | null>(null);
+  const pending = useRequestedMode();
+  const advanced = (pending ?? usageMode) === 'advanced';
   const transitionTo = useCallback(
-    (nextMode: UsageMode, nextPage?: PageKey) => {
-      const request = ++revision.current;
-      active.current?.skipTransition();
-      const update = () => {
-        if (request !== revision.current) return;
-        if (nextMode !== usageMode) onModeChange(nextMode);
-        if (nextMode === 'advanced' && nextPage) onPageChange(nextPage);
-      };
-      if (
-        nextMode === usageMode ||
-        !document.startViewTransition ||
-        matchMedia('(prefers-reduced-motion: reduce)').matches
-      ) {
-        update();
-        return;
-      }
-      const transition = document.startViewTransition(() => flushSync(update));
-      active.current = transition;
-      void transition.finished.then(() => {
-        if (active.current === transition) active.current = null;
-      });
+    (mode: UsageMode, page?: PageKey) => {
+      if (mode !== usageMode || (pending && mode !== pending)) onModeChange(mode, page);
+      else if (page && mode === 'advanced') onPageChange(page);
     },
-    [usageMode, onModeChange, onPageChange]
+    [pending, usageMode, onModeChange, onPageChange]
   );
-
   useEffect(() => {
     window.__youyuDemoNavigate = transitionTo;
     return () => {
@@ -61,9 +41,9 @@ export function DemoMacTitlebar({
         <i />
         <i />
       </span>
-      {advanced && (
+      {usageMode === 'advanced' && (
         <span className="mac-titlebar-brand">
-          <img className="mac-demo-title-icon" src={iconUrl} width={22} height={22} alt="" />
+          <BrandMark size="sm" />
           <span>YouYu</span>
         </span>
       )}

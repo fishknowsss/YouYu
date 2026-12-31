@@ -1,3 +1,4 @@
+import { demoProxyUsage, demoAppIcons } from './demo-usage';
 import type {
   ActiveConnection,
   AppSnapshot,
@@ -9,6 +10,7 @@ import type {
   KernelLogEntry,
   KernelLogLevel,
   MihomoMode,
+  PersistentTrafficStats,
   ProxyNode,
   RateSample,
   RuleMatchInput,
@@ -41,6 +43,7 @@ const baseNodes: ProxyNode[] = [
   { name: '英国 01', delay: 228 }
 ];
 
+const githubExit = { service: 'GitHub 下载', node: '香港 01' };
 const demoAIRestrictedCodes = new Set(['CN', 'HK', 'MO', 'RU']);
 
 function demoHost(target: string) {
@@ -105,6 +108,7 @@ export function createDevYouYuApi(
     preset?: 'readme';
     updateStatus?: 'installing' | 'rerouting' | 'resume';
     liveTraffic?: boolean;
+    syncActions?: boolean;
   } = {}
 ): YouYuApi {
   const patchListeners = new Set<(patch: AppSnapshotPatch) => void>();
@@ -266,6 +270,10 @@ export function createDevYouYuApi(
   function publish(next: Partial<AppSnapshot>, sourceChanged = false): AppSnapshot {
     const previous = snapshot;
     snapshot = { ...snapshot, ...next };
+    if (snapshot.activeSubscriptionId !== previous.activeSubscriptionId) {
+      snapshot.subscriptionTraffic = demoSubscriptionUsage(snapshot.activeSubscriptionId);
+      snapshot.subscriptionPace = snapshot.activeSubscriptionId === 'demo-main' ? demoSubscriptionPace() : undefined;
+    }
     const newNetwork = sourceChanged || nodeScope(previous) !== nodeScope(snapshot);
     if (activeBatch && (newNetwork || measurementScope(previous) !== measurementScope(snapshot)))
       activeBatch = undefined;
@@ -278,7 +286,9 @@ export function createDevYouYuApi(
       if (newNetwork || !activeBandwidth?.target) activeBandwidth = undefined;
       snapshot.routeEpoch = (previous.routeEpoch ?? 0) + 1;
     }
-    return structuredClone(snapshot);
+    const current = structuredClone(snapshot);
+    if (options.syncActions) snapshots.forEach((listener) => listener(current));
+    return current;
   }
 
   function hasSubscriptionSource(): boolean {
@@ -326,10 +336,9 @@ export function createDevYouYuApi(
     };
     return {
       checkingExit: false,
-      exits: [
-        { service: 'AI', node: demoAI(nodeName, featuresOverride) },
-        { service: 'GitHub 下载', node: '新加坡 01' }
-      ].filter((item) => item.node !== nodeName),
+      exits: [{ service: 'AI', node: demoAI(nodeName, featuresOverride) }, githubExit].filter(
+        (item) => item.node !== nodeName
+      ),
       publicIP: exit.publicIP,
       region: exit.region,
       colo: exit.colo,
@@ -368,7 +377,10 @@ export function createDevYouYuApi(
     return {
       status: 'running',
       nodes: withNodes(),
-      nodeHealth: createDevNodeHealth(snapshot.currentNode, 92),
+      nodeHealth: createDevNodeHealth(
+        snapshot.currentNode,
+        snapshot.nodes.find((n) => n.name === snapshot.currentNode)?.delay
+      ),
       runtime: {
         activeConnections: demoConnections.length,
         uploadTotal: 728493,
@@ -471,7 +483,7 @@ export function createDevYouYuApi(
         strategy: 'manual',
         currentNode: name,
         nodes: withNodes(name),
-        nodeHealth: createDevNodeHealth(name, 96),
+        nodeHealth: createDevNodeHealth(name, snapshot.nodes.find((n) => n.name === name)?.delay),
         strategies: createStrategies('manual'),
         network: demoNetworkFor(name, snapshot.status === 'running')
       });
@@ -580,6 +592,17 @@ export function createDevYouYuApi(
       for (const result of results) siteResults.set(result.key, result);
       return results;
     },
+    async getProxyUsage(query) {
+      const current = query.scope === 'current';
+      const { today, days } = demoDays(current ? snapshot.subscriptionTraffic : snapshot.traffic);
+      return demoProxyUsage(query, today, days, current ? snapshot.activeSubscriptionId : undefined);
+    },
+    async getTrafficHistory(scope) {
+      const current = scope === 'current';
+      const stats = current ? snapshot.subscriptionTraffic : snapshot.traffic;
+      const { today, days } = demoDays(stats);
+      return { today, subscriptionId: current ? snapshot.activeSubscriptionId : undefined, days };
+    },
     async getThroughput() {
       if (snapshot.status !== 'running') return [];
       const now = Date.now();
@@ -623,6 +646,7 @@ export function createDevYouYuApi(
       return structuredClone({
         uploadTotal,
         downloadTotal,
+        appIcons: view === 'preview' ? undefined : demoAppIcons,
         totalCount: demoConnections.length,
         connections:
           view === 'preview'
@@ -1029,7 +1053,7 @@ export function createDevYouYuApi(
     async recordDiagnostics(enabled) {
       const recordingUntil = enabled ? Date.now() + 300000 : 0;
       const current = publish({ diagnostics: { ...snapshot.diagnostics, recordingUntil } });
-      snapshots.forEach((listener) => listener(current));
+      if (!options.syncActions) snapshots.forEach((listener) => listener(current));
       return recordingUntil;
     },
     async exportBackup() {
@@ -1045,7 +1069,7 @@ export function createDevYouYuApi(
       if (detail && detail !== 'connections') throw new Error('未知诊断选项');
       if (snapshot.diagnostics.recordingUntil) {
         const current = publish({ diagnostics: { ...snapshot.diagnostics, recordingUntil: 0 } });
-        snapshots.forEach((listener) => listener(current));
+        if (!options.syncActions) snapshots.forEach((listener) => listener(current));
       }
       return {
         canceled: false,
@@ -1109,7 +1133,7 @@ function createDemoConnections(exitNode: string): ActiveConnection[] {
       destinationIP: '172.64.155.209',
       destinationPort: '443',
       network: 'tcp',
-      process: 'Chrome',
+      process: 'Codex',
       rule: 'RULE-SET',
       rulePayload: 'OpenAI',
       chains: isDemoAIRestricted(proxyNode) ? ['日本 01', 'AI 自动避坑', 'AI'] : [proxyNode, '节点选择', 'AI'],
@@ -1133,13 +1157,13 @@ function createDemoConnections(exitNode: string): ActiveConnection[] {
     },
     {
       id: 'demo-conn-4',
-      host: 'dns.google',
-      destinationIP: '8.8.8.8',
+      host: 'cloudcode-pa.googleapis.com',
+      destinationIP: '142.250.196.106',
       destinationPort: '443',
-      network: 'udp',
-      process: 'mihomo',
-      rule: 'IP-CIDR',
-      rulePayload: '8.8.8.8/32',
+      network: 'tcp',
+      process: 'Antigravity',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: 'googleapis.com',
       chains: [proxyNode, '节点选择'],
       upload: 18 * 1024,
       download: 42 * 1024,
@@ -1260,15 +1284,80 @@ function strategyLabel(strategy: StrategyKey): string {
   return '自动节点';
 }
 
+function demoDays(stats?: PersistentTrafficStats) {
+  const now = Date.now() + 8 * 3600000;
+  const date = (ago: number) => new Date(now - ago * 86400000).toISOString().slice(0, 10);
+  const days = [];
+  if (stats && stats.totalDownload + stats.totalUpload > 0) {
+    days.push({ date: date(0), upload: stats.todayUpload, download: stats.todayDownload });
+    const prior = {
+      upload: stats.totalUpload - stats.todayUpload,
+      download: stats.totalDownload - stats.todayDownload
+    };
+    const weights = [6, 2, 7, 4, 9, 3, 5, 11, 4, 7, 5, 3, 8, 6, 4, 2, 5, 3, 4, 2];
+    let total = weights.reduce((sum, value) => sum + value, 0);
+    for (const weight of weights) {
+      const upload = Math.round((prior.upload * weight) / total);
+      const download = Math.round((prior.download * weight) / total);
+      days.push({ date: date(days.length), upload, download });
+      prior.upload -= upload;
+      prior.download -= download;
+      total -= weight;
+    }
+  }
+  return { today: date(0), days };
+}
+
+function demoAverages(stats: PersistentTrafficStats) {
+  const recent = demoDays(stats).days.slice(1, 8);
+  if (!recent.length) return stats;
+  return {
+    ...stats,
+    averageDays: recent.length,
+    averageUpload: Math.floor(recent.reduce((n, d) => n + d.upload, 0) / recent.length),
+    averageDownload: Math.floor(recent.reduce((n, d) => n + d.download, 0) / recent.length)
+  };
+}
+
+function demoSubscriptionPace() {
+  return { dailyBytes: 2 * 1024 ** 3, elapsedSeconds: 7 * 86400, observedAt: Math.floor(Date.now() / 1000) };
+}
+
+function demoSubscriptionUsage(id?: string) {
+  if (!id) return undefined;
+  const gib = 1024 ** 3;
+  if (id !== 'demo-main') return { todayUpload: 0, todayDownload: 0, totalDownload: 0, totalUpload: 0, nodeUsage: {} };
+  return demoAverages({
+    todayUpload: Math.round(0.42 * gib),
+    todayDownload: Math.round(2.3 * gib),
+    totalUpload: 6 * gib,
+    totalDownload: 22 * gib,
+    nodeUsage: {
+      mostUsed: {
+        name: '日本 01',
+        download: Math.round(13.4 * gib),
+        upload: Math.round(3.8 * gib),
+        durationMs: 24720000
+      },
+      longestUsed: {
+        name: '香港 01',
+        download: Math.round(5.2 * gib),
+        upload: Math.round(1.1 * gib),
+        durationMs: 66960000
+      }
+    }
+  });
+}
+
 function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
   const gib = 1024 ** 3;
   const checkedAt = '2026-08-02T09:26:12.000Z';
   const favorites = ['日本 01', '香港 01'];
   const demoUserinfo: SubscriptionUserinfo = {
-    upload: Math.round(6.4 * gib),
-    download: Math.round(36.1 * gib),
+    upload: 6 * gib,
+    download: 22 * gib,
     total: 100 * gib,
-    expire: Math.floor(Date.now() / 1000) + 24 * 24 * 60 * 60
+    expire: Math.floor(Date.now() / 1000) + 18 * 86400
   };
   return {
     ...base,
@@ -1300,7 +1389,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       downloadPerSecond: 8.6 * 1024 * 1024
     },
     network: {
-      exits: [{ service: 'GitHub 下载', node: '新加坡 01' }],
+      exits: [githubExit],
       publicIP: '203.0.113.24',
       region: '日本',
       colo: 'Tokyo',
@@ -1308,7 +1397,8 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       dnsEndpoint: '127.0.0.1:11053',
       mixedPort: 7890
     },
-    traffic: {
+    subscriptionTraffic: demoSubscriptionUsage('demo-main'),
+    traffic: demoAverages({
       totalUpload: Math.round(12.4 * gib),
       totalDownload: Math.round(86.7 * gib),
       todayUpload: Math.round(1.2 * gib),
@@ -1330,12 +1420,13 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
         }
       },
       lastUpdatedAt: checkedAt
-    },
+    }),
     subscriptionUrl: 'https://example.com/sub/demo-profile',
     subscriptionRevision: 1,
     testEpoch: 0,
     activeSubscriptionId: 'demo-main',
     subscriptionUserinfo: demoUserinfo,
+    subscriptionPace: demoSubscriptionPace(),
     subscriptions: [
       {
         id: 'demo-main',

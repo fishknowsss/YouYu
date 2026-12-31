@@ -1,7 +1,16 @@
 import { useScrollRef } from '../desktop/scrollbar';
 import { NodeBandwidth } from '../desktop/NodeBandwidth';
 import { findFastestNodeName, isStrategyGroupNode, type NodeLayout } from '../desktop/NodeControls';
-import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  memo,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode
+} from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 import { NodeNameWithFlag } from './FlagIcon';
 
@@ -35,24 +44,31 @@ export function resolveGridColumns(containerWidth: number): number {
   return Math.max(1, Math.floor((innerWidth + NODE_GAP) / (GRID_MIN_COL_WIDTH + NODE_GAP)));
 }
 
-function useListPosition(layout: NodeLayout, mounted = true) {
+function useListPosition(layout: NodeLayout, nodes: ProxyNode[], mounted = true) {
   const list = useRef<HTMLDivElement>(null);
-  const first = useRef(0);
+  const first = useRef<number | undefined>(undefined);
+  const activeIndex = useEffectEvent(() => nodes.findIndex((node) => node.active));
   useLayoutEffect(() => {
     const element = list.current;
     if (!element || !mounted) {
-      first.current = 0;
+      first.current = undefined;
       return;
     }
     const grid = layout === 'grid';
     const pitch = grid ? GRID_ROW_HEIGHT + NODE_GAP : LIST_ROW_HEIGHT + NODE_GAP;
     const columns = () => (grid ? resolveGridColumns(element.clientWidth) : 1);
     // The same pixel offset can land hundreds of nodes away after a layout change.
-    if (first.current) element.scrollTop = Math.floor(first.current / columns()) * pitch;
+    if (first.current === undefined) {
+      const index = activeIndex();
+      if (index > 0) {
+        const center = Math.floor(index / columns()) * pitch + (pitch - NODE_GAP) / 2;
+        element.scrollTop = Math.max(0, center - (element.clientHeight || DEFAULT_VIEWPORT_HEIGHT) / 2);
+      }
+    } else if (first.current) element.scrollTop = Math.floor(first.current / columns()) * pitch;
     const remember = () => {
       const width = columns();
       const index = Math.max(0, Math.ceil(element.scrollTop / pitch)) * width;
-      if (first.current < index || first.current >= index + width) first.current = index;
+      if (first.current === undefined || first.current < index || first.current >= index + width) first.current = index;
     };
     remember();
     element.addEventListener('scroll', remember, { passive: true });
@@ -63,7 +79,7 @@ function useListPosition(layout: NodeLayout, mounted = true) {
 
 export function NodeList(props: NodeListProps) {
   const { nodes, layout = 'list', emptyText = '先更新订阅' } = props;
-  const list = useListPosition(layout, nodes.length > 0 && nodes.length <= NODE_WINDOW_THRESHOLD);
+  const list = useListPosition(layout, nodes, nodes.length > 0 && nodes.length <= NODE_WINDOW_THRESHOLD);
   const listScroll = useScrollRef(list);
   const candidates = props.fastestCandidates ?? nodes;
   const fastest = useMemo(() => findFastestNodeName(candidates), [candidates]);
@@ -103,7 +119,7 @@ function WindowedNodes({
   layout: NodeLayout;
   row: (node: ProxyNode, index: number) => ReactNode;
 }) {
-  const list = useListPosition(layout);
+  const list = useListPosition(layout, nodes);
   const listScroll = useScrollRef(list);
   const isGrid = layout === 'grid';
   const rowHeight = isGrid ? GRID_ROW_HEIGHT : LIST_ROW_HEIGHT;

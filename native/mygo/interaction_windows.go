@@ -326,11 +326,8 @@ func checkWindowsPetMenu() error {
 			return
 		}
 		fmt.Printf("Windows pet menu at %+v opened at %+v\n", at, parent)
-		if expanded, ok, _ := petCascadeBounds(work, parent); ok {
-			positionWindow(menu, expanded, screen.ScaleFactor)
-			if got := menu.Bounds(); menu.IsMovable() || abs(got.X-expanded.X) > 1 || abs(got.Width-expanded.Width) > 1 {
-				problem = fmt.Errorf("pet submenu expected %+v, got %+v", expanded, got)
-			}
+		if got := menu.ContentBounds(); abs(got.Width-parent.Width) > 1 || abs(got.Height-parent.Height) > 1 {
+			problem = fmt.Errorf("menu content %+v moved outside frame %+v", got, parent)
 		}
 	})
 	return problem

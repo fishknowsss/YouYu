@@ -28,6 +28,7 @@ export type SegmentedOption<T extends string | number> = {
   readonly value: T;
   readonly label: string;
   readonly icon?: React.ReactNode;
+  readonly title?: string;
 };
 
 type SegmentedProps<T extends string | number> = {
@@ -125,7 +126,7 @@ export function SegmentedControl<T extends string | number>({
             role="radio"
             aria-checked={active}
             aria-label={option.icon ? option.label : undefined}
-            title={option.icon ? option.label : undefined}
+            title={option.title ?? (option.icon ? option.label : undefined)}
             className={`mac-seg-option${active ? ' is-active' : ''}`}
             disabled={disabled && !applying}
             tabIndex={active ? 0 : -1}

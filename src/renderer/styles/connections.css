@@ -445,6 +445,18 @@
 .conn-duration-text {
   color: var(--muted);
 }
+.conn-app-icon {
+  width: 17px;
+  height: 17px;
+  vertical-align: -4px;
+  margin-right: 4px;
+}
+.conn-detail-dialog .conn-app-icon {
+  width: 20px;
+  height: 20px;
+  vertical-align: -5px;
+  margin-right: 6px;
+}
 .conn-process {
   font-weight: 500;
   line-height: 14px;

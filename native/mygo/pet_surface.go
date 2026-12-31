@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,6 +19,8 @@ import (
 type petWindow struct {
 	surface                       petSurface
 	quick                         *mygo.Window // UI thread only
+	menuVisible                   atomic.Bool
+	menuSince                     time.Time
 	bounds                        mygo.Rectangle
 	dpi                           float64
 	art                           *pet.Art

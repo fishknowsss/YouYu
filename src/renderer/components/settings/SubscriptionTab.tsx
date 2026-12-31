@@ -494,7 +494,7 @@ export function SubscriptionTab({
                         : undefined
                     }
                   >
-                    <div className="subscription-item-main" data-budget-tone={info?.budget.tone}>
+                    <div className="subscription-item-main" data-budget-tone={info?.budget.quotaTone}>
                       <div className="subscription-item-title">
                         <strong title={profile.name}>{profile.name}</strong>
                         <span className="subscription-kind-tag">

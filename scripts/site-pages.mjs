@@ -27,6 +27,59 @@ function releaseLinks(release) {
   return entries.map(([platform, url]) => '<a href="' + url + '">' + platform + label + '</a>').join(' / ');
 }
 
+// Hand-drawn numerals share the slant and rounded strokes of the title.
+
+const strokes = {
+  0: [17, 'M10 3C5 3 2 11 2 18C2 28 14 24 15 11Q16 2 10 3'],
+  1: [11, 'M1 9Q6 6 9 3L7 23'],
+  2: [16, 'M1 8C6 1 16 0 14 8Q13 12 2 22Q8 21 15 22'],
+  3: [16, 'M2 6Q16 -1 14 6Q13 10 7 12C21 10 13 28 1 21'],
+  4: [17, 'M9 3L1 16L16 15M13 4L11 23'],
+  5: [16, 'M15 3L5 4L3 12C18 5 17 26 2 22'],
+  6: [17, 'M14 3C6 4 -2 19 5 23C13 27 19 12 12 12Q8 11 3 16'],
+  7: [17, 'M1 5L16 3Q9 12 6 23M5 14L14 13'],
+  8: [17, 'M13 4C8 0 -1 8 8 13C23 21 4 28 2 21C0 14 19 9 13 4'],
+  9: [17, 'M14 10C17 1 5 1 2 10C0 17 9 17 14 9Q13 19 5 24'],
+  '.': [4, 'M2 22l.4-1'],
+  ' ': [4, ''],
+  M: [22, 'M1 23Q2 11 5 3L10 18Q15 8 20 3L19 23'],
+  B: [18, 'M4 4L2 23M2 5C15 -1 23 8 5 13C20 10 19 24 2 23']
+};
+function handwriting(value) {
+  let width = 2;
+  const paths = Array.from(value, (key) => {
+    const [advance, path] = strokes[key];
+    const x = width;
+    width += advance + 2;
+    return `<path transform="translate(${x})" d="${path}"/>`;
+  }).join('');
+  return `<svg aria-hidden="true" viewBox="0 0 ${width + 4} 28" height="25" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(4 0) skewX(-8)">${paths}</g></svg><span>${value}</span>`;
+}
+
+// A pinned comparison, independent of the download buttons. Versions and
+// sizes refer to the same Mac disk images on the projects' release pages.
+const macPackages = [
+  ['YouYu', '2.5.5', 'MyGo + WebKit', '定制 Mihomo', 19],
+  ['Clash Verge Rev', '2.6.0', 'Tauri + WebKit', 'Mihomo', 77.5],
+  ['V2rayU', '5.4.2', 'SwiftUI + AppKit', 'Xray / sing-box', 79],
+  ['Karing', '1.2.29.3212', 'Flutter + Dart', '定制 sing-box', 115],
+  ['Hiddify', '5.9.15', 'Flutter + Dart', '定制 sing-box', 119],
+  ['v2rayN', '7.25.6', 'Avalonia + .NET', 'Xray / sing-box 等', 129]
+];
+
+function compareMacPackages() {
+  const size = macPackages[0][4];
+  const largest = Math.max(...macPackages.map((row) => row[4]));
+  const rows = macPackages.map(
+    ([name, version, desktop, core, mb], index) =>
+      `<span class="note-row${index ? '' : ' note-youyu'}"><span class="note-client"><b>${name}</b> <small>${version}</small></span><span class="note-stack">${desktop}</span><span class="note-core">${core}</span><span class="note-size"><i aria-hidden="true" style="width:${((mb * 100) / largest).toFixed(1)}%"></i>${mb} MB</span></span>`
+  );
+  return {
+    macClients: rows.join(''),
+    savingInk: handwriting((macPackages[1][4] - size).toFixed(1) + ' MB')
+  };
+}
+
 // Keep the published guide and the download links on the same release.
 export function renderReleaseText(template, release = published) {
   const copy = release.unified
@@ -48,7 +101,12 @@ export function renderReleaseText(template, release = published) {
         repairGuide: '停止代理后仍不能联网，先尝试设置页的“修复”。需要重启应用时，可使用托盘里的“网络修复”。',
         updateGuide: '手动安装前，请先停止代理并退出应用。'
       };
-  const data = { ...release, ...copy, releaseLinks: releaseLinks(release) };
+  const data = {
+    ...release,
+    ...copy,
+    ...compareMacPackages(),
+    releaseLinks: releaseLinks(release)
+  };
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (!Object.hasOwn(data, key)) throw new Error('Unknown website token ' + key);
     return data[key];
@@ -71,68 +129,79 @@ export function publishedReleases(changelog, version, stable) {
   return releases.slice(first);
 }
 
+function renderNotes(body) {
+  const [, ...sections] = body.split(/^### /m);
+  return sections
+    .map((section) => {
+      const [title, ...lines] = section.trim().split(/\r?\n/);
+      if (title.trim() === '验证') return '';
+      const content = lines
+        .join('\n')
+        .trim()
+        .split(/\n\s*\n/)
+        .map((block) => {
+          if (!block.startsWith('- ')) return '<p>' + inline(block) + '</p>';
+          return (
+            '<ul>' +
+            block
+              .slice(2)
+              .split(/\n- /)
+              .map((item) => '<li>' + inline(item) + '</li>')
+              .join('') +
+            '</ul>'
+          );
+        })
+        .join('');
+      return '<h4>' + escape(title.trim()) + '</h4>' + content;
+    })
+    .join('');
+}
+
+function renderHistory(releases) {
+  const series = Map.groupBy(
+    releases.filter(([, tag]) => tag.split('.')[0] === published.windows.split('.')[0]),
+    ([, tag]) => tag.slice(0, tag.lastIndexOf('.'))
+  );
+  return [...series]
+    .map(([minor, items], index) => {
+      const base = minor + '.0';
+      const latest = items[0][2];
+      const earliest = items.at(-1)[2];
+      const dates = earliest === latest ? latest : earliest + ' – ' + latest;
+      const children = items
+        .map(([, tag, date, body]) => {
+          const id = tag === base ? '' : ' id="v' + tag + '"';
+          const headline = body.split(/^### /m, 1)[0].trim();
+          const open = tag === published.windows ? ' open' : '';
+          return `<details${id} class="changelog-release"${open}>
+      <summary><span class="changelog-release-title">v${tag}</span><span>${inline(headline)}</span><time>${date}</time></summary>
+      <div>${renderNotes(body)}<a class="changelog-release-link" href="${repository}/releases/tag/v${tag}">在 GitHub 查看此版本 ↗</a></div>
+    </details>`;
+        })
+        .join('\n');
+      return `<details id="v${base}" class="changelog-group"${index === 0 ? ' open' : ''}>
+    <summary><span class="changelog-series-title">${minor} 系列</span><span class="changelog-series-meta">${items.length} 个版本</span><time>${dates}</time></summary>
+    <div class="changelog-body">${children}</div>
+  </details>`;
+    })
+    .join('\n');
+}
+
 export async function renderSitePages(template) {
   const root = new URL('../', import.meta.url);
   const lettering = await readFile(new URL('docs/assets/youyu-title.svg', root), 'utf8');
+  const why = await readFile(new URL('docs/assets/youyu-why.svg', root), 'utf8');
+  const signature = await readFile(new URL('docs/assets/youyu-signature.svg', root), 'utf8');
   const guide = await readFile(new URL('site/pages/guide.html', root), 'utf8');
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
   const releases = publishedReleases(changelog, packageJson.version, published.windows);
-  // Keep the public page about supported channels, collapsing patch releases
-  // under each minor series (e.g. 2.3.x under v2.3.0) to keep the page compact.
-  const renderNotes = (body, headingTag) =>
-    [...body.matchAll(/^### (.+)\r?\n([\s\S]*?)(?=^### |$(?![\s\S]))/gm)]
-      .filter((group) => group[1].trim() !== '验证')
-      .map(([, heading, text]) => {
-        const items = text
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith('- '))
-          .map((line) => '<li>' + inline(line.slice(2)) + '</li>')
-          .join('');
-        return items ? `<${headingTag}>${escape(heading.trim())}</${headingTag}><ul>${items}</ul>` : '';
-      })
-      .join('');
-
-  const seriesOrder = [];
-  const seriesMap = new Map();
-  for (const [, tag, date, body] of releases) {
-    const parts = tag.split('.');
-    if (parts[0] !== published.windows.split('.')[0]) continue;
-    const base = `${parts[0]}.${parts[1]}.0`;
-    if (!seriesMap.has(base)) {
-      seriesMap.set(base, []);
-      seriesOrder.push(base);
-    }
-    seriesMap.get(base).push({ tag, date, body });
-  }
-
-  const history = seriesOrder
-    .map((base, i) => {
-      const items = seriesMap.get(base);
-      const openAttr = i === 0 ? ' open' : '';
-      if (items.length === 1) {
-        const { tag, date, body } = items[0];
-        const notes = renderNotes(body, 'h3');
-        return `<details id="v${tag}" class="changelog-group"${openAttr}><summary><span class="changelog-series-title">v${tag}</span><time>${date}</time></summary><div class="changelog-body">${notes}<a class="changelog-release-link" href="${repository}/releases/tag/v${tag}">GitHub Release ↗</a></div></details>`;
-      }
-      const latest = items[0];
-      const earliest = items[items.length - 1];
-      const dateLabel = earliest.date === latest.date ? latest.date : `${earliest.date} – ${latest.date}`;
-      const metaLabel = `${earliest.tag} – ${latest.tag}，共 ${items.length} 个版本`;
-      const children = items
-        .map(({ tag, date, body }) => {
-          const idAttr = tag === base ? '' : ` id="v${tag}"`;
-          const notes = renderNotes(body, 'h4');
-          return `<article${idAttr} class="changelog-release"><header class="changelog-release-head"><h3 class="changelog-release-title">v${tag}</h3><time>${date}</time><a class="changelog-release-link" href="${repository}/releases/tag/v${tag}">GitHub Release ↗</a></header>${notes}</article>`;
-        })
-        .join('');
-      return `<details id="v${base}" class="changelog-group"${openAttr}><summary><span class="changelog-series-title">v${base}</span><span class="changelog-series-meta">${metaLabel}</span><time>${dateLabel}</time></summary><div class="changelog-body">${children}</div></details>`;
-    })
-    .join('\n');
   const releaseDate = releases[0]?.[2];
   if (!releaseDate) throw new Error('CHANGELOG.md 缺少稳定版发布日期');
   const index = renderReleaseText(template.replace('<!-- guide -->', guide))
     .replace('<!-- hero-lettering -->', () => lettering.trim())
-    .replace('<!-- history -->', () => history);
+    .replace('<!-- why-lettering -->', () => why.trim())
+    .replace('<!-- footer-lettering -->', () => signature.trim())
+    .replace('<!-- history -->', () => renderHistory(releases));
   const pages = new Map([
     ['index.html', index.replace(/\r\n/g, '\n')],
     [

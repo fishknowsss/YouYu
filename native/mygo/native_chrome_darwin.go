@@ -23,13 +23,9 @@ var (
 	macObjcOnce        sync.Once
 	macMsgSetSize      func(obj objc.ID, sel objc.SEL, s cgSize)
 	macMsgGetSize      func(obj objc.ID, sel objc.SEL) cgSize
-	macMsgSetFloat     func(obj objc.ID, sel objc.SEL, v float64)
 	selSetMinSize      objc.SEL
 	selMinSize         objc.SEL
 	selSetToolbarStyl  objc.SEL
-	selStandardWinBtn  objc.SEL
-	selAnimator        objc.SEL
-	selSetAlphaValue   objc.SEL
 	selSetAppearance   objc.SEL
 	selAppearanceNamed objc.SEL
 	selStringWithUTF8  objc.SEL
@@ -47,13 +43,9 @@ func initMacObjc() {
 		}
 		purego.RegisterFunc(&macMsgSetSize, sym)
 		purego.RegisterFunc(&macMsgGetSize, sym)
-		purego.RegisterFunc(&macMsgSetFloat, sym)
 		selSetMinSize = objc.RegisterName("setMinSize:")
 		selMinSize = objc.RegisterName("minSize")
 		selSetToolbarStyl = objc.RegisterName("setToolbarStyle:")
-		selStandardWinBtn = objc.RegisterName("standardWindowButton:")
-		selAnimator = objc.RegisterName("animator")
-		selSetAlphaValue = objc.RegisterName("setAlphaValue:")
 		selSetAppearance = objc.RegisterName("setAppearance:")
 		selAppearanceNamed = objc.RegisterName("appearanceNamed:")
 		selStringWithUTF8 = objc.RegisterName("stringWithUTF8String:")
@@ -152,34 +144,6 @@ func readMainMinSize(w *mygo.Window) (int, int) {
 		height = int(math.Round(s.Height))
 	})
 	return width, height
-}
-
-// setMainTrafficLightsAlpha fades macOS standard window buttons (close/min/zoom)
-// in lockstep with the web titlebar during Easy <-> Professional mode transitions.
-func setMainTrafficLightsAlpha(w *mygo.Window, alpha float64, animated bool) {
-	if w == nil {
-		return
-	}
-	initMacObjc()
-	mygo.RunOnMain(func() {
-		win := objc.ID(w.NativeHandle())
-		if win == 0 || macMsgSetFloat == nil {
-			return
-		}
-		for i := int64(0); i < 3; i++ {
-			btn := win.Send(selStandardWinBtn, i)
-			if btn == 0 {
-				continue
-			}
-			target := btn
-			if animated {
-				if anim := btn.Send(selAnimator); anim != 0 {
-					target = anim
-				}
-			}
-			macMsgSetFloat(target, selSetAlphaValue, alpha)
-		}
-	})
 }
 
 func macAppearanceName(pref string) string {

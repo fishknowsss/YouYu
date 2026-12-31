@@ -32,6 +32,23 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+export function useNodeGroup(profile?: string) {
+  const key = 'youyu:node-group:' + (profile ?? 'local');
+  const [group, setGroup] = useState(() => {
+    try {
+      return localStorage.getItem(key) || 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const choose = (region: string, favorites: boolean) => {
+    const value = (favorites ? 'favorites:' : '') + region;
+    setGroup(value);
+    writeStorage(key, value);
+  };
+  return { regionKey: group.replace(/^favorites:/, ''), favorites: group.startsWith('favorites:'), choose };
+}
+
 export function useNodeSort(): [NodeSort, (next: NodeSort) => void] {
   const [sort, setSortState] = useState<NodeSort>(() => readStorage(SORT_STORAGE_KEY, ['default', 'delay'], 'default'));
   const setSort = useCallback((next: NodeSort) => {

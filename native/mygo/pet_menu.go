@@ -13,41 +13,52 @@ import (
 const petMenuWidth = 278
 
 type petMenuPage struct {
-	title                  string
-	items                  []*mygo.MenuItem
-	scroll                 ui.ScrollState
-	focus                  *mygo.MenuItem
-	focused                bool
-	width, scale           float32
-	height                 int
-	opened                 time.Time
-	hover, anchor, blocked *mygo.MenuItem
-	hoverAt                time.Time
-	over                   bool
+	title        string
+	items        []*mygo.MenuItem
+	scroll       ui.ScrollState
+	focus        *mygo.MenuItem
+	focused      bool
+	width, scale float32
+	height       int
+	anchor       *mygo.MenuItem
+	direction    float32
+	exit         ui.Motion
 }
 
 // All navigation stays inside one native panel. The items are a snapshot,
 // separate from the tray's live menu and never registered as web commands.
 type petMenu struct {
-	status, node, delay, mode, theme string
-	connected, tun                   bool
-	nodes                            *mygo.MenuItem
-	loadNodes                        func() []*mygo.MenuItem
-	pages                            []*petMenuPage
-	details                          map[*mygo.MenuItem]string
-	done                             func(*mygo.MenuItem)
-	fit                              func(int, float32)
-	side, left                       bool
+	status, node, delay, theme string
+	connected, tun             bool
+	nodes                      *mygo.MenuItem
+	loadNodes                  func() []*mygo.MenuItem
+	pages                      []*petMenuPage
+	details                    map[*mygo.MenuItem]trayNodeView
+	done                       func(*mygo.MenuItem)
+	fit                        func(int, float32)
+	flag                       *ui.SVG
+	labels                     map[*mygo.MenuItem]routeLabel
+	modeFocus                  *mygo.MenuItem
+	preview                    *mygo.MenuItem
+	pending                    *mygo.MenuItem
+	fastest                    string
 }
 
 func newPetMenu(d *Desktop, v traySnapshotView, theme string) *petMenu {
-	m := &petMenu{theme: theme, mode: modeDisplayLabel(v.Mode), connected: v.Status == "running"}
+	m := &petMenu{theme: theme}
+	m.setView(d, v)
+	return m
+}
+
+func (m *petMenu) setView(d *Desktop, v traySnapshotView) {
+	*m = petMenu{theme: m.theme, done: m.done, fit: m.fit, connected: v.Status == "running", fastest: v.FastestName}
 	items := quickMenuActions(d, v, true, true)
 	for _, item := range items {
 		if item.ID == "nodes" {
 			m.nodes = item
 			m.loadNodes = func() []*mygo.MenuItem {
-				m.details = make(map[*mygo.MenuItem]string)
+				m.details = make(map[*mygo.MenuItem]trayNodeView)
+				m.labels = make(map[*mygo.MenuItem]routeLabel)
 				return nodeMenuItems(d, v, m.details)
 			}
 		}
@@ -56,7 +67,14 @@ func newPetMenu(d *Desktop, v traySnapshotView, theme string) *petMenu {
 		m.status = "已连接"
 		m.tun = v.TUN
 		if v.Mode != "direct" && v.CurrentNode != "未连接" {
-			m.node = strings.TrimSpace(v.CurrentNode)
+			m.node, m.flag = petRoute(strings.TrimSpace(v.CurrentNode))
+			if m.flag == nil {
+				code := resolveExitRegionCode(v)
+				if code == "UK" {
+					code = "GB"
+				}
+				m.flag = petFlags()[code]
+			}
 			if m.node != "" && v.CurrentDelay > 0 {
 				m.delay = fmt.Sprintf("%d ms", v.CurrentDelay)
 			}
@@ -65,7 +83,39 @@ func newPetMenu(d *Desktop, v traySnapshotView, theme string) *petMenu {
 		m.status = formatTrayStatusLine(v)
 	}
 	m.pages = []*petMenuPage{{items: items}}
-	return m
+}
+
+// Only an acknowledged snapshot replaces the menu. Keep the same native
+// window and the same root identity so the mode thumb can travel in place.
+func (m *petMenu) applied(d *Desktop, v traySnapshotView) {
+	root := m.pages[0]
+	fromList := len(m.pages) > 1
+	m.setView(d, v)
+	root.items = m.pages[0].items
+	root.anchor, root.focus = nil, nil
+	root.direction = 0
+	if fromList {
+		root.direction = -1
+		root.focus = m.nodes
+	}
+	m.pages[0] = root
+}
+
+func (m *petMenu) selection(choice *mygo.MenuItem) (string, []any) {
+	if choice == nil || choice.Type != mygo.MenuItemRadio {
+		return "", nil
+	}
+	if node, ok := m.details[choice]; ok {
+		return "selectNode", []any{node.Name}
+	}
+	if m.nodes != nil && len(m.nodes.Submenu) > 0 && choice == m.nodes.Submenu[0] {
+		return "selectBestAutoNode", nil
+	}
+	switch choice.ID {
+	case "rule", "global", "direct":
+		return "setMode", []any{choice.ID}
+	}
+	return "", nil
 }
 
 func petMenuBounds(work mygo.Rectangle, at mygo.Point, height int, textScale float32) mygo.Rectangle {
@@ -84,29 +134,20 @@ func petMenuBounds(work mygo.Rectangle, at mygo.Point, height int, textScale flo
 		}
 		return max(origin+margin, min(v, origin+size-margin-length)), length
 	}
+	// On a narrow work area reserve space beside the pointer when a
+	// readable single column still fits. At smaller sizes the Y gap wins.
+	if available := max(at.X-work.X, work.X+work.Width-at.X) - 2*margin; available >= 180 {
+		width = min(width, available)
+	}
 	x, width := axis(at.X, work.X, work.Width, width, width)
 	y, height := axis(at.Y, work.Y, work.Height, min(height, maxHeight), maxHeight)
 	return mygo.Rectangle{X: x, Y: y, Width: width, Height: height}
 }
 
-// Keep the parent anchored while the child grows toward the free side.
-func petCascadeBounds(work, parent mygo.Rectangle) (mygo.Rectangle, bool, bool) {
-	left := parent.X - work.X - 6
-	right := work.X + work.Width - 6 - parent.X - parent.Width
-	if max(left, right) < parent.Width {
-		return parent, false, false
-	}
-	reverse := right < parent.Width
-	if reverse {
-		parent.X -= parent.Width
-	}
-	parent.Width *= 2
-	return parent, true, reverse
-}
-
 func (w *petWindow) closeMenu() {
 	if menu := w.quick; menu != nil {
 		w.quick = nil
+		w.menuVisible.Store(false)
 		menu.Destroy()
 	}
 }
@@ -121,6 +162,9 @@ func (d *Desktop) openPetMenu(at mygo.Point) {
 	}
 	m := newPetMenu(d, d.renderedTray, currentThemePreference())
 	mygo.RunOnMain(func() {
+		if d.stopping.Load() {
+			return
+		}
 		w.closeMenu()
 		b := petMenuBounds(screen.WorkArea, at, m.initialHeight(), 1)
 		menu := mygo.NewWindow(mygo.WindowOptions{
@@ -129,14 +173,45 @@ func (d *Desktop) openPetMenu(at mygo.Point) {
 			X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, Content: ui.View(m.view),
 		})
 		w.quick = menu
+		w.menuVisible.Store(true)
 		menu.OnClosed(func() {
 			if w.quick == menu {
 				w.quick = nil
+				w.menuVisible.Store(false)
 			}
 		})
 		var closing bool
 		m.done = func(choice *mygo.MenuItem) {
 			if closing || w.quick != menu {
+				return
+			}
+			if choice != nil && m.pending != nil {
+				return
+			}
+			if op, args := m.selection(choice); op != "" {
+				if shownPet != w || d.stopping.Load() {
+					return
+				}
+				m.pending = choice
+				menu.Invalidate()
+				go func() {
+					refresh := d.runTrayCall(op, args...)
+					var v traySnapshotView
+					if refresh != nil {
+						v = refresh.menuView()
+					}
+					mygo.RunOnMain(func() {
+						if closing || w.quick != menu || d.stopping.Load() {
+							return
+						}
+						if refresh != nil {
+							m.applied(d, v)
+						} else {
+							m.pending = nil
+						}
+						menu.Invalidate()
+					})
+				}()
 				return
 			}
 			closing = true
@@ -156,13 +231,6 @@ func (d *Desktop) openPetMenu(at mygo.Point) {
 		positionWindow(menu, b, screen.ScaleFactor)
 		m.fit = func(height int, scale float32) {
 			next := petMenuBounds(screen.WorkArea, at, height, scale)
-			m.side = false
-			if len(m.pages) > 1 {
-				parent := petMenuBounds(screen.WorkArea, at, max(m.initialHeight(), m.pages[0].height), scale)
-				if expanded, ok, left := petCascadeBounds(screen.WorkArea, parent); ok {
-					next, m.side, m.left = expanded, true, left
-				}
-			}
 			if next == b {
 				return
 			}
@@ -184,7 +252,9 @@ func (m *petMenu) initialHeight() int {
 		h += 20
 	}
 	for _, it := range m.pages[0].items {
-		if it.Type == mygo.MenuItemSeparator {
+		if it.ID == "mode" {
+			h += 42
+		} else if it.Type == mygo.MenuItemSeparator {
 			h += 11
 		} else {
 			h += 34
@@ -200,10 +270,8 @@ func (m *petMenu) back() {
 	}
 	m.pages = m.pages[:len(m.pages)-1]
 	parent := m.pages[len(m.pages)-1]
-	parent.blocked = parent.anchor
+	parent.direction = -1
 	parent.focus, parent.anchor = parent.anchor, nil
-	parent.opened = time.Time{}
-	parent.width = 0
 }
 
 func (m *petMenu) choose(item *mygo.MenuItem) {
@@ -211,15 +279,8 @@ func (m *petMenu) choose(item *mygo.MenuItem) {
 }
 
 func (m *petMenu) chooseFrom(page *petMenuPage, item *mygo.MenuItem) {
-	if item.Disabled {
+	if m.pending != nil || item.Disabled || page != m.pages[len(m.pages)-1] {
 		return
-	}
-	if page == m.pages[0] && page.anchor == item && len(m.pages) == 2 {
-		m.pages[1].focused = false
-		return
-	}
-	if page == m.pages[0] {
-		m.pages = m.pages[:1]
 	}
 	if item == m.nodes && m.loadNodes != nil {
 		item.Submenu = m.loadNodes()
@@ -227,7 +288,12 @@ func (m *petMenu) chooseFrom(page *petMenuPage, item *mygo.MenuItem) {
 	}
 	if len(item.Submenu) > 0 {
 		page.anchor = item
-		m.pages = append(m.pages, &petMenuPage{title: item.Label, items: petMenuGroups(item.Submenu)})
+		// A nested list can leave in either direction. Its last frame owns
+		// the exit motion until MyGo removes that page from the tree.
+		if page.exit.X > 0 {
+			page.exit.X = -page.exit.X
+		}
+		m.pages = append(m.pages, &petMenuPage{direction: 1, title: item.Label, items: petMenuGroups(item.Submenu)})
 	} else if item.Click != nil && !item.Disabled {
 		m.done(item)
 	}
@@ -269,14 +335,14 @@ func petMenuGroups(items []*mygo.MenuItem) []*mygo.MenuItem {
 	return groups
 }
 
-type petMenuColors struct{ fill, text, muted, hover, line, selected, ok ui.Color }
+type petMenuColors struct{ fill, text, muted, hover, line, selected, ok, danger ui.Color }
 
 func (m *petMenu) palette(c *ui.Context) petMenuColors {
 	dark := m.theme == "dark" || m.theme != "light" && c.Theme().Dark
 	h := ui.Hex
-	p := petMenuColors{h("#ffffff"), h("#1e162a"), h("#5d556b"), h("#ebe8f2"), h("#dedbe6"), h("#6539a3"), h("#27ae78")}
+	p := petMenuColors{h("#ffffff"), h("#1e162a"), h("#5d556b"), h("#eeeaf7"), h("#dedbe6"), h("#6539a3"), h("#20bf91"), h("#a62f56")}
 	if dark {
-		p = petMenuColors{h("#252230"), h("#f3effa"), h("#cec6de"), h("#3d364f"), h("#514c5c"), h("#d2b4fc"), h("#73dbac")}
+		p = petMenuColors{h("#252230"), h("#f3effa"), h("#cec6de"), h("#433953"), h("#514c5c"), h("#d2b4fc"), h("#73dbac"), h("#ff9cb4")}
 	}
 	if c.Preferences().HighContrast {
 		p.muted = p.text
@@ -295,69 +361,54 @@ func (m *petMenu) view(c *ui.Context) {
 	if len(m.pages) > 1 {
 		c.OnShortcut(0, ui.KeyLeft, m.back)
 	}
-	width, _ := c.Size()
 	if m.fit != nil {
-		h := page.height
+		// Only the root sizes the panel. Every page shares its anchor and
+		// viewport, including when the active row is on the last screenful.
+		h := m.pages[0].height
 		if h == 0 {
 			h = m.initialHeight()
 		}
 		m.fit(h, scale)
 	}
-	c.Root().Row().Background(p.fill).Role(ui.RoleMenu).Label("桌宠快捷菜单")
-	// SetBounds may commit after the input frame. Keep the parent in its
-	// original column until the window actually has room for the other one.
-	columnWidth := float32(math.Round(petMenuWidth * math.Sqrt(max(1, float64(scale)))))
-	expanded := width >= 2*columnWidth-1
-	split := m.side && len(m.pages) > 1
-	if split && !expanded {
-		m.column(c, m.pages[0], p, scale, false)
-		return
-	}
-	if !split && expanded && len(m.pages) == 1 {
-		if m.left {
-			ui.Box(c).Width(columnWidth).Shrink(0)
-		}
-		m.column(c, page, p, scale, false)
-		if !m.left {
-			ui.Box(c).Width(columnWidth).Shrink(0)
-		}
-		return
-	}
-	if split && !m.left {
-		m.column(c, m.pages[0], p, scale, false)
-		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.line)
-	}
-	m.column(c, page, p, scale, !split || len(m.pages) > 2)
-	if split && m.left {
-		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.line)
-		m.column(c, m.pages[0], p, scale, false)
-	}
+	c.Root().Radius(15).Clip().Background(p.fill).Role(ui.RoleMenu).Label("桌宠快捷菜单")
+	m.column(c, page, p, scale)
 }
 
-func (m *petMenu) column(c *ui.Context, page *petMenuPage, p petMenuColors, scale float32, back bool) {
+func (m *petMenu) column(c *ui.Context, page *petMenuPage, p petMenuColors, scale float32) {
 	parent := page == m.pages[0]
-	col := ui.Column(c.Key(page)).Grow(1).Width(0).FillHeight().MinWidth(0).Padding(7).Clip().FocusGroup(ui.Vertical)
-	now := c.Now()
-	if page.opened.IsZero() {
-		page.opened = now
-	}
-	if !parent && !c.Preferences().ReduceMotion {
-		if t := float32(now.Sub(page.opened)) / float32(155*time.Millisecond); t < 1 {
-			dx := float32(-9)
-			if m.left {
-				dx = -dx
-			}
-			rest := (1 - t) * (1 - t) * (1 - t)
-			col.Opacity(1-.72*rest).Translate(dx*rest, 0)
-			c.After(time.Second / 60)
+	col := ui.Column(c.Key(page)).Fill().MinWidth(0).Padding(7).Clip().FocusGroup(ui.Vertical)
+	if !c.Preferences().ReduceMotion {
+		width, _ := c.Size()
+		page.exit = ui.Motion{X: float32(width), Opacity: 1}
+		if parent || page.anchor != nil {
+			page.exit.X = -page.exit.X
 		}
+		anim := ui.ElementTransition{Duration: 240 * time.Millisecond, Exit: &page.exit}
+		if page.direction != 0 {
+			anim.Enter = &ui.Motion{X: page.direction * float32(width), Opacity: 1}
+		}
+		col.Transition(anim)
 	}
-	page.over = false
 	col.Children(func() {
-		scroll := ui.Scroll(c).Fill().TrackScroll(&page.scroll)
-		scroll.Children(func() {
+		if !parent {
+			ui.Column(c).FillWidth().Shrink(0).Children(func() {
+				btn := ui.ButtonBase(c).MinHeight(34).FillWidth().Justify(ui.Start).Padding(5, 10).Gap(9).Role(ui.RoleMenuItem).Label("返回" + page.title).OnClick(m.back)
+				stylePetButton(btn, p)
+				btn.Children(func() {
+					petIcon(c, "back", p.selected)
+					ui.Text(c, page.title).FontSize(14 * scale).FontWeight(600).TextColor(p.text).Grow(1).MinWidth(0)
+					if m.pending != nil {
+						ui.Text(c, "切换中…").FontSize(12 * scale).TextColor(p.muted).Shrink(0)
+					} else if scale < 1.4 {
+						ui.Text(c, "返回").Shrink(0).FontSize(12 * scale).TextColor(p.selected)
+					}
+				})
+				petDivider(c, p)
+			})
+		}
+		ui.Scroll(c).Fill().TrackScroll(&page.scroll).Children(func() {
 			body := ui.Column(c).FillWidth().Shrink(0)
-			if m.fit != nil {
+			if parent && m.fit != nil {
 				width, _ := c.Size()
 				if page.width != width || page.scale != scale {
 					page.width, page.scale = width, scale
@@ -374,21 +425,14 @@ func (m *petMenu) column(c *ui.Context, page *petMenuPage, p petMenuColors, scal
 				if parent {
 					m.header(c, p, scale)
 					petDivider(c, p)
-				} else if back {
-					btn := ui.ButtonBase(c).MinHeight(34).FillWidth().Justify(ui.Start).Padding(5, 10).Gap(10).Role(ui.RoleMenuItem).Label("返回" + page.title).OnClick(m.back)
-					stylePetButton(btn, p)
-					btn.Children(func() {
-						petIcon(c, "back", p.muted)
-						ui.Text(c, page.title).FontSize(14 * scale).FontWeight(600).TextColor(p.text).Grow(1)
-					})
-					petDivider(c, p)
-				} else {
-					ui.Text(c, page.title).FontSize(13*scale).FontWeight(600).TextColor(p.muted).Padding(7, 10)
-					petDivider(c, p)
 				}
 				for _, item := range page.items {
 					if item.Type == mygo.MenuItemSeparator {
 						petDivider(c, p)
+						continue
+					}
+					if item.ID == "mode" {
+						m.modePicker(c, p, scale, item)
 						continue
 					}
 					m.row(c, p, scale, page, item)
@@ -396,27 +440,116 @@ func (m *petMenu) column(c *ui.Context, page *petMenuPage, p petMenuColors, scal
 			})
 		})
 	})
-	if !page.over {
-		page.hover = nil
+}
+
+func (m *petMenu) modePicker(c *ui.Context, p petMenuColors, scale float32, item *mygo.MenuItem) {
+	ui.Row(c.Key("mode")).Padding(4, 3).FillWidth().Shrink(0).Children(func() {
+		track := ui.Row(c).Grow(1).MinWidth(0).Role(ui.RoleRadioGroup).Label(item.Label).FocusGroup(ui.Horizontal).Radius(9).Background(p.hover).Padding(3)
+		x, _, inside := track.PointerPosition()
+		cell := (track.LayoutBounds().W - 6) / float32(len(item.Submenu))
+		hit := -1
+		if inside && cell > 0 {
+			hit = max(0, min(len(item.Submenu)-1, int((x-3)/cell)))
+		}
+		active := 0
+		target := m.preview
+		if target == nil && m.pending != nil && m.pending.ID != "" {
+			target = m.pending
+		}
+		for i, option := range item.Submenu {
+			if option == target || target == nil && option.Checked {
+				active = i
+			}
+		}
+		pos := track.Animate("mode", float32(active), 110*time.Millisecond)
+		choose := func(v *mygo.MenuItem) {
+			if m.pending == nil && !v.Checked && !v.Disabled {
+				m.done(v)
+			}
+		}
+		track.Draw(func(painter *ui.Painter, r ui.Rect) {
+			width := (r.W - 6) / float32(len(item.Submenu))
+			thumb := ui.Rect{X: r.X + 3 + pos*width, Y: r.Y + 3, W: width, H: r.H - 6}
+			painter.Shadow(thumb, 6, 0, 1, 2, 0, p.text.Alpha(.12))
+			painter.Fill(thumb, p.fill, 6)
+		})
+		var preview *mygo.MenuItem
+		track.Children(func() {
+			for i, option := range item.Submenu {
+				btn := ui.ButtonBase(c.Key(option)).Width(0).Grow(1).MinWidth(0).MinHeight(28).Padding(3, 0).Center().Radius(6).Role(ui.RoleRadio).Checked(option.Checked).Label(option.Label).FocusRing(false)
+				btn.OnClick(func() { choose(option) })
+				if m.modeFocus == option {
+					btn.Focus()
+					m.modeFocus = nil
+				}
+				btn.OnShortcut(0, ui.KeyRight, func() { m.modeFocus = item.Submenu[(i+1)%len(item.Submenu)] })
+				btn.OnShortcut(0, ui.KeyLeft, func() { m.modeFocus = item.Submenu[(i+len(item.Submenu)-1)%len(item.Submenu)] })
+				if _, _, held := btn.Dragged(); held && hit >= 0 {
+					preview = item.Submenu[hit]
+				}
+				if _, _, ended := btn.DragEnded(); ended && hit >= 0 && hit != i {
+					choose(item.Submenu[hit])
+				}
+				ink := p.muted
+				if active == i {
+					ink = p.selected
+				}
+				if btn.Hovered() && i != active {
+					btn.Background(p.fill.Alpha(.45))
+				}
+				if btn.FocusVisible() {
+					btn.Border(1, p.muted)
+				}
+				btn.Children(func() {
+					ui.Text(c, option.Label).FontSize(13 * scale).FontWeight(600).TextColor(ink)
+				})
+			}
+		})
+		if preview != m.preview {
+			m.preview = preview
+			c.Invalidate()
+		}
+	})
+}
+
+type routeLabel struct {
+	text string
+	flag *ui.SVG
+}
+
+func (m *petMenu) route(item *mygo.MenuItem) routeLabel {
+	if m.labels == nil || item.Type != mygo.MenuItemRadio || item.Label == "自动节点" {
+		return routeLabel{text: item.Label}
 	}
+	if v, ok := m.labels[item]; ok {
+		return v
+	}
+	name, flag := petRoute(item.Label)
+	v := routeLabel{name, flag}
+	m.labels[item] = v
+	return v
 }
 
 func (m *petMenu) header(c *ui.Context, p petMenuColors, s float32) {
-	ui.Column(c).FillWidth().Padding(5, 10).Gap(3).Children(func() {
+	head := ui.Column(c).FillWidth().Padding(5, 10).Gap(3)
+	head.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).MinHeight(24).Children(func() {
 			dot := p.muted
 			if m.connected {
 				dot = p.ok
 			}
-			ui.Box(c).Size(8, 8).Shrink(0).Radius(4).Background(dot)
+			ui.Row(c).Width(20).Shrink(0).Center().Children(func() { ui.Box(c).Size(8, 8).Radius(4).Background(dot) })
 			ui.Text(c, m.status).FontWeight(600).FontSize(14 * s).TextColor(p.text).Grow(1)
 			if m.tun {
 				ui.Text(c, "TUN").FontSize(12 * s).TextColor(p.muted).Shrink(0)
 			}
 		})
 		if m.node != "" {
-			ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
-				ui.Text(c, m.node).Grow(1).MinWidth(0).FontSize(12 * s).TextColor(p.muted)
+			ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+				if m.flag != nil {
+					ui.Image(c, m.flag).Size(20, 15).Radius(2).Clip().Shrink(0)
+				}
+				ui.Text(c, m.node).Grow(1).MinWidth(0).FontSize(13 * s).TextColor(p.text)
 				if m.delay != "" {
 					ui.Text(c, m.delay).Shrink(0).FontSize(12 * s).TextColor(p.muted)
 				}
@@ -431,7 +564,9 @@ func petDivider(c *ui.Context, p petMenuColors) {
 
 func stylePetButton(btn ui.Element, p petMenuColors) {
 	btn.Radius(9).FocusRing(false)
-	if btn.Hovered() || btn.FocusVisible() {
+	if btn.Pressed() {
+		btn.Background(p.selected.Alpha(.23))
+	} else if btn.Hovered() || btn.FocusVisible() {
 		btn.Background(p.hover)
 	}
 	if btn.FocusVisible() {
@@ -440,13 +575,17 @@ func stylePetButton(btn ui.Element, p petMenuColors) {
 }
 
 func (m *petMenu) row(c *ui.Context, p petMenuColors, s float32, page *petMenuPage, item *mygo.MenuItem) {
-	detail := m.details[item]
-	if item.ID == "mode" {
-		detail = m.mode
+	node, isNode := m.details[item]
+	route := m.route(item)
+	label := route.text
+	delay := ""
+	fastest := isNode && node.Name == m.fastest
+	if node.Delay > 0 {
+		delay = fmt.Sprintf("%d ms", node.Delay)
+		label += " " + delay
 	}
-	label := item.Label
-	if detail != "" {
-		label += " " + detail
+	if fastest {
+		label += " 最快"
 	}
 	btn := ui.ButtonBase(c.Key(item)).MinHeight(34).FillWidth().Padding(6, 10).Gap(10).Justify(ui.Start).
 		Role(ui.RoleMenuItem).Label(label).Disabled(item.Disabled).OnClick(func() { m.chooseFrom(page, item) })
@@ -457,30 +596,6 @@ func (m *petMenu) row(c *ui.Context, p petMenuColors, s float32, page *petMenuPa
 	if submenu {
 		btn.OnShortcut(0, ui.KeyRight, func() { m.chooseFrom(page, item) })
 	}
-	if btn.Hovered() && item != page.blocked && !page.opened.IsZero() && c.Now().Sub(page.opened) > 80*time.Millisecond {
-		page.blocked = nil
-	}
-	if submenu && btn.Hovered() && !item.Disabled && item != page.blocked {
-		page.over = true
-		if page.hover != item {
-			page.hover = item
-			page.hoverAt = c.Now().Add(185 * time.Millisecond)
-		}
-		if !page.hoverAt.IsZero() {
-			if remaining := page.hoverAt.Sub(c.Now()); remaining > 0 {
-				c.After(remaining)
-			} else {
-				page.hoverAt = time.Time{}
-				if page.anchor != item {
-					m.chooseFrom(page, item)
-					c.Invalidate()
-				}
-			}
-		}
-	}
-	if page.anchor == item {
-		btn.Background(p.hover)
-	}
 	if page.focus == item || !page.focused && item == page.items[0] {
 		btn.Focus()
 		page.focus = nil
@@ -489,34 +604,49 @@ func (m *petMenu) row(c *ui.Context, p petMenuColors, s float32, page *petMenuPa
 	stylePetButton(btn, p)
 	btn.Children(func() {
 		icon, ink, tone := item.ID, p.muted, p.text
-		if item.Checked {
-			icon, ink, tone = "check", p.selected, p.selected
+		if item.Type == mygo.MenuItemRadio && route.text == "自动节点" {
+			icon = "auto"
 		}
-		petIcon(c, icon, ink)
-		if detail != "" && s > 1.3 && !submenu {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, item.Label).FontSize(14 * s).TextColor(tone)
-				ui.Text(c, detail).FontSize(12 * s).TextColor(p.muted)
-			})
+		if item.ID == "power" && m.connected {
+			ink, tone = p.danger, p.danger
+			if btn.Hovered() || btn.Pressed() {
+				btn.Background(p.danger.Alpha(.13))
+			}
+		}
+		if item.Checked {
+			if !isNode {
+				icon = "check"
+			}
+			ink, tone = p.selected, p.selected
+		}
+		if route.flag != nil {
+			ui.Image(c, route.flag).Size(20, 15).Radius(2).Clip().Shrink(0)
 		} else {
-			ui.Text(c, item.Label).Grow(1).MinWidth(0).FontSize(14 * s).TextColor(tone)
-			if detail != "" {
-				ui.Text(c, detail).Shrink(0).FontSize(12 * s).TextColor(p.muted)
+			petIcon(c, icon, ink)
+		}
+		ui.Text(c, route.text).Grow(1).MinWidth(0).FontSize(14 * s).TextColor(tone)
+		if isNode {
+			if fastest {
+				ui.Text(c, "最快").Shrink(0).FontSize(12 * s).TextColor(p.muted)
+			}
+			if delay != "" {
+				ui.Text(c, delay).Shrink(0).FontSize(12 * s).TextColor(p.muted)
+			}
+			if item.Checked {
+				petIcon(c, "check", ink)
+			} else {
+				ui.Box(c).Size(16, 16).Shrink(0)
 			}
 		}
 		if submenu {
-			if m.left && m.side && page == m.pages[0] {
-				petIcon(c, "back", p.muted)
-			} else {
-				petIcon(c, "next", p.muted)
-			}
+			petIcon(c, "next", p.muted)
 		}
 	})
 }
 
 var petIcons = map[string]*ui.SVG{
+	"auto":  menuSymbol("M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3Z"),
 	"nodes": menuSymbol("M4 8h16l-4-4 M20 16H4l4 4"),
-	"mode":  menuSymbol("M4 7h7m4 0h5M4 17h3m4 0h9 M15 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"),
 	"power": menuSymbol("M12 3v8 M6 6a9 9 0 1 0 12 0"),
 	"open":  menuSymbol("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2 M3 9h18M9 9v11"),
 	"hide":  menuSymbol("M3 3l18 18 M9 5.5a11 11 0 0 1 13 6.5 17 17 0 0 1-3.2 4.1 M15.4 18.4A11.1 11.1 0 0 1 2 12a19 19 0 0 1 3.5-4.8 M10 10a3 3 0 0 0 4 4"),

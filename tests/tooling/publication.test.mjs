@@ -62,7 +62,11 @@ describe('release publication', () => {
     ]) {
       const links = (root) =>
         [...root.querySelectorAll(`a[href$="${extension}"]`)].map((link) => link.getAttribute('href'));
-      expect(index.querySelector(`[data-platform-cta="${platform}"]`).getAttribute('href')).toBe(primary);
+      const cta = index.querySelector(`[data-platform-cta="${platform}"]`);
+      expect(cta.getAttribute('href')).toBe(primary);
+      const version = platform === 'mac' ? published.macos : published.windows;
+      expect(cta.textContent).toContain(version);
+      expect(index.querySelector(`#download [href="${primary}"]`).textContent).toContain(version);
       expect(links(index.querySelector('#download'))).toEqual([primary, secondary]);
       expect(links(fallback)).toEqual(platform === 'win' ? [primary, secondary] : [primary]);
       expect(readme.indexOf(primary)).toBeGreaterThan(-1);

@@ -144,6 +144,32 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
     console.log('Clipboard import passed in hosted Chromium');
   }
   await visit('/index.html');
+  await evaluate('document.fonts.ready.then(()=>true)');
+  const heroLayout = () =>
+    evaluate(`['.hero-actions', '.hero-preview', '#features'].map(q => {
+    const {x,y,width,height} = document.querySelector(q).getBoundingClientRect();
+    return [x,y,width,height];
+  })`);
+  const heroBefore = await heroLayout();
+  const tip = await evaluate('document.querySelector(".framework-link").getBoundingClientRect().toJSON()');
+  const note = 'document.querySelector("#framework-note")';
+  await mouse('mouseMoved', tip.x + 5, tip.y + 5);
+  await wait(note + '?.offsetWidth');
+  for (let i = 0; i < 2; i++) {
+    await mouse('mousePressed', tip.x + 5, tip.y + 5, 1);
+    await mouse('mouseReleased', tip.x + 5, tip.y + 5);
+    assert.ok(await evaluate(note + '.offsetWidth'), 'Clicking must not toggle the hover note');
+  }
+  const bubble = await evaluate(note + '.getBoundingClientRect().toJSON()');
+  assert.deepEqual(await heroLayout(), heroBefore, 'Hovering over MyGo must not move the page');
+  assert.ok(
+    bubble.left >= 0 && bubble.right <= 900 && bubble.top >= 0 && bubble.bottom <= 600,
+    'Note went outside the viewport'
+  );
+  await mouse('mouseMoved', bubble.x + bubble.width / 2, bubble.y + bubble.height / 2);
+  assert.ok(await evaluate(note + '.offsetWidth'));
+  await mouse('mouseMoved', 2, 2);
+  await wait(note + '.hidden');
   await evaluate('document.querySelector("#features").scrollIntoView({behavior:"instant"})');
   await wait(
     'document.querySelector(".tour-stage.is-interactive iframe")?.contentDocument?.querySelector(".advanced-shell")',
@@ -235,5 +261,56 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
   await wait('!' + menu);
   await key('Escape', 27);
   await wait('!document.querySelector("#pet-layer")');
+  await visit('/demo/index.html?trial=1');
+  await wait('document.querySelector("#trial-pet")?.shadowRoot?.querySelector(".pet-hit-target")?.offsetWidth');
+  const hit = await evaluate(
+    'document.querySelector("#trial-pet").shadowRoot.querySelector(".pet-hit-target").getBoundingClientRect().toJSON()'
+  );
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await send('Input.dispatchMouseEvent', {
+      type,
+      x: hit.x + hit.width / 2,
+      y: hit.y + hit.height / 2,
+      button: 'right',
+      buttons: type === 'mousePressed' ? 2 : 0,
+      clickCount: 1
+    });
+  await wait('document.querySelector(".quick-stop")');
+  const initialNode = await evaluate('(async()=> (await window.youyu.getSnapshot()).currentNode)()');
+  await evaluate('document.querySelector("[aria-controls=quick-nodes]").click()');
+  await wait('document.querySelector(".quick-menu.in-nodes")');
+  assert.ok(
+    await evaluate(`(() => {
+    const home = document.querySelector('.quick-page');
+    const list = document.querySelector('.quick-scroll');
+    list.scrollTop = list.scrollHeight;
+    const navigable = list.scrollHeight <= list.clientHeight || list.scrollTop > 0;
+    list.scrollTop = 0;
+    return navigable && home.scrollHeight <= home.clientHeight && list.clientWidth === list.offsetWidth;
+  })()`),
+    'The main menu should fit and the node list must scroll without a gutter'
+  );
+  await evaluate('document.querySelector(".quick-node[aria-pressed=false]").click()');
+  await wait(
+    '!document.querySelector(".quick-menu.in-nodes") && (await window.youyu.getSnapshot()).currentNode !== ' +
+      JSON.stringify(initialNode)
+  );
+  await wait(
+    'document.querySelector(".pro-node-trigger").innerText.includes((await window.youyu.getSnapshot()).currentNode)'
+  );
+  const track = await evaluate('document.querySelector(".quick-track").getBoundingClientRect().toJSON()');
+  const yTrack = track.y + track.height / 2;
+  await mouse('mousePressed', track.x + track.width / 6, yTrack, 1);
+  await mouse('mouseMoved', track.x + track.width / 2, yTrack, 1);
+  assert.equal(await evaluate('(async()=> (await window.youyu.getSnapshot()).mode)()'), 'rule');
+  await mouse('mouseReleased', track.x + track.width / 2, yTrack);
+  await wait(
+    '(await window.youyu.getSnapshot()).mode==="global" && document.querySelector(".mode-strip .active").innerText===document.querySelector(".quick-track .picked").innerText'
+  );
+  await evaluate('document.querySelector(".quick-stop").click()');
+  await wait('!document.querySelector(".quick-stop") && (await window.youyu.getSnapshot()).status==="stopped"');
+  await key('Escape', 27);
+  await wait('!document.querySelector(".quick-menu")');
+  console.log('Trial pet shared the node, slider commit and connection state with the dashboard');
   console.log('Demo frame stability, keyboard, drag from preview, menu placement and dismissal passed');
 }

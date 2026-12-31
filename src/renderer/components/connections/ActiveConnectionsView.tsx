@@ -60,6 +60,13 @@ type ActiveConnectionsViewProps = {
   onCloseConnection: (id: string) => void;
 };
 
+function ProcessIcon({ frame, name }: { frame: ConnectionsFrame; name: string }) {
+  const src = frame.appIcons?.[name];
+  return typeof src === 'string' && src.startsWith('data:image/png;base64,') ? (
+    <img alt="" className="conn-app-icon" src={src} width={14} height={14} />
+  ) : null;
+}
+
 export function ActiveConnectionsView({
   running,
   frame,
@@ -239,6 +246,7 @@ export function ActiveConnectionsView({
             </button>
             {conn.process && (
               <span className="conn-process" title={conn.process}>
+                <ProcessIcon frame={frame} name={conn.process} />
                 {conn.process}
               </span>
             )}
@@ -585,7 +593,10 @@ function ConnectionDetailDialog({
               <div className="conn-detail-row">
                 <dt>来源进程</dt>
                 <dd>
-                  <span>{conn.process}</span>
+                  <span>
+                    <ProcessIcon frame={frame} name={conn.process} />
+                    {conn.process}
+                  </span>
                 </dd>
               </div>
             )}

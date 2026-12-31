@@ -35,7 +35,7 @@ export function ProHome(props: ProHomeProps) {
     running && connectionLabel(props.snapshot) === '仅本地端口' ? '仅本地端口' : getStatusLabel(props.snapshot.status);
 
   return (
-    <div className="workspace advanced-workspace">
+    <div className="workspace advanced-workspace home-workspace">
       <WorkspaceHeader
         title="控制台"
         description="代理状态与节点"
@@ -116,7 +116,12 @@ export function ProHome(props: ProHomeProps) {
 
         <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} />
 
-        <RuntimePanel snapshot={props.snapshot} />
+        <RuntimePanel
+          snapshot={props.snapshot}
+          all={props.allUsage}
+          onAll={props.onAllUsage}
+          onOpenUsage={props.onOpenUsage}
+        />
 
         <ProUtilityPopovers
           snapshot={props.snapshot}

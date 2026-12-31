@@ -30,6 +30,10 @@ func (d *Desktop) handlePetInput(event petInput) {
 		return
 	}
 	now := time.Now()
+	if w.menuVisible.Load() && (event.op == "startDrag" || event.op == "showMain") {
+		mygo.RunOnMain(w.closeMenu)
+	}
+	d.resumePet(now)
 	switch event.op {
 	case "startDrag":
 		d.resetDock()
@@ -78,6 +82,9 @@ func (d *Desktop) handlePetInput(event petInput) {
 		w.nextFrame = now
 	case "petMenu":
 		if d.menu != nil && d.drag == nil {
+			if w.menuSince.IsZero() {
+				w.menuSince = now
+			}
 			d.openPetMenu(event.cursor)
 		}
 	case "hide":

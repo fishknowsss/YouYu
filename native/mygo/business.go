@@ -47,15 +47,16 @@ func (s *Business) start() error {
 		finishFixture = finish
 	}
 	engine, err := biz.NewService(biz.Options{
-		Platform:      platform,
-		ProbeExit:     !liveNetworkCheck,
-		ResourcesDir:  resourceDir,
-		MihomoSHA256:  mihomoDigest,
-		DataDir:       dataDir,
-		AppVersion:    productVersion,
-		Update:        updateState,
-		OnSnapshot:    desktop.rememberTraySnapshot,
-		OnUpdateReady: updateChecks.networkReady,
+		ApplicationIcon: newUsageIcons(),
+		Platform:        platform,
+		ProbeExit:       !liveNetworkCheck,
+		ResourcesDir:    resourceDir,
+		MihomoSHA256:    mihomoDigest,
+		DataDir:         dataDir,
+		AppVersion:      productVersion,
+		Update:          updateState,
+		OnSnapshot:      desktop.rememberTraySnapshot,
+		OnUpdateReady:   updateChecks.networkReady,
 		OnNodeTests: func(ctx context.Context, progress biz.NodeTestProgress) {
 			w := mygo.CallerWindow(ctx)
 			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {

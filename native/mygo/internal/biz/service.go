@@ -26,6 +26,7 @@ type TunnelTarget struct {
 type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
+	ApplicationIcon      func(string) string
 	ResourcesDir         string
 	MihomoSHA256         string
 	DataDir              string
@@ -56,6 +57,7 @@ type Service struct {
 	history             historyStore
 	settings            *SettingsStore
 	traffic             *TrafficStore
+	proxyUsage          *proxyLedger
 	health              *NodeHealthStore
 	recording           diagnosticSession
 	logs                *DiagnosticLogBuffer
@@ -149,6 +151,7 @@ func NewService(opts Options) (*Service, error) {
 		proxyRec:      filepath.Join(opts.DataDir, "proxy-ownership.plist"),
 		resumeFile:    filepath.Join(opts.DataDir, "resume-update.json"),
 		settings:      settingsStore,
+		proxyUsage:    &proxyLedger{path: filepath.Join(opts.DataDir, "proxy-usage.db")},
 		traffic:       &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
 		health:        NewNodeHealthStore(opts.DataDir),
 		userinfoCache: newSubscriptionUserinfoStore(opts.DataDir),
@@ -236,6 +239,8 @@ func NewService(opts Options) (*Service, error) {
 		}
 	}
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo)
+	s.tracker.ledger = s.proxyUsage
+	s.tracker.onUsageError = func() { s.logs.Append("代理流量暂未保存，将在下次统计时重试") }
 	s.tracker.onSample = s.publishSample
 	s.tracker.onDials = s.observeDials
 	s.tracker.onCheckpoint = func() { s.checkpointQuality(false) }
@@ -620,6 +625,7 @@ func (s *Service) applyDelayTestConfigIfChanged(before, after AppSettings) {
 func (s *Service) UsageBySubscription() (PersistentTrafficStats, *PersistentTrafficStats, string) {
 	id := s.settings.usageOwner()
 	total, scoped := s.traffic.profileSnapshot(time.Now(), id)
+	s.proxyUsage.annotate(time.Now(), id, &total, scoped)
 	return total, scoped, id
 }
 
@@ -828,6 +834,7 @@ func (s *Service) closeService(reason closeReason) error {
 	s.backup.forget()
 	s.endDiagnosticSession()
 	s.logs.journal.close()
+	s.proxyUsage.close()
 	s.mihomo.releaseCore()
 	close(s.schedStop)
 	return nil

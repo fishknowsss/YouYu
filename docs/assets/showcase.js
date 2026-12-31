@@ -39,8 +39,8 @@ const scenes = {
   easy: ['简洁视图', '选好节点后，点一下就能连接或断开。', '点「专业视图」查看实时网速。', 'easy', 'easy', 'home'],
   advanced: [
     '连接概览',
-    '地图显示当前节点和其他服务的出口。',
-    '点地图右上角的线路数，看看各条线路用在哪。',
+    '飞机沿着线路往返。同一条线路上，去程和回程可以各有一架飞机。',
+    '点地图右上角的线路数，查看各服务的出口。',
     'home',
     'advanced',
     'home'
@@ -60,6 +60,14 @@ const scenes = {
     'connections',
     'advanced',
     'connections'
+  ],
+  traffic: [
+    '按应用查流量',
+    '点一天，再选一个小时，看看哪些应用在用代理。',
+    '选中 Codex，可以看到它访问的域名和各自的上传量。',
+    'traffic',
+    'advanced',
+    'traffic'
   ],
   test: [
     '检查网站能否访问',
@@ -180,6 +188,9 @@ function selectScene(key) {
     loadDemo();
   }
 }
+for (const link of document.querySelectorAll('[data-try]')) {
+  link.addEventListener('click', () => selectScene(link.dataset.try));
+}
 sceneButtons.forEach((button) => {
   button.addEventListener('click', () => selectScene(button.dataset.scene));
 });
@@ -226,6 +237,7 @@ function loadDemo() {
   const url = new URL(start.dataset.demoSrc, location.href);
   url.searchParams.set('mode', scenes[current][4]);
   url.searchParams.set('page', scenes[current][5]);
+  url.searchParams.set('tab', 'network');
   url.searchParams.set('theme', getTheme());
   frame.src = url.href;
   frame.className = 'demo-frame';
@@ -383,3 +395,65 @@ petCharacter.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   if (!disposePet && !petLoading) void releasePet(undefined, { x: event.clientX, y: event.clientY });
 });
+
+const pace = document.querySelector('.pace-example');
+if (pace) {
+  const range = pace.querySelector('input');
+  const amount = pace.querySelector('b');
+  const status = pace.querySelector('strong');
+  function previewPace() {
+    const daily = range.valueAsNumber;
+    amount.textContent = daily + ' GB';
+    [status.dataset.level, status.textContent] =
+      daily >= 8 ? ['low', '预计不足'] : daily > 4.8 ? ['fast', '节奏偏快'] : ['ok', '余量充裕'];
+    range.setAttribute('aria-valuetext', amount.textContent + '，' + status.textContent);
+  }
+  range.addEventListener('input', previewPace);
+  previewPace();
+  pace.hidden = false;
+}
+
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+for (const film of document.querySelectorAll('.guide-film video')) {
+  const toggle = film.nextElementSibling;
+  let visible = false,
+    manual = null;
+  function controls() {
+    const label = film.paused ? '播放演示' : '暂停演示';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    toggle.querySelector('path').setAttribute('d', film.paused ? 'M6 4l10 6-10 6Z' : 'M7 5v10m6-10v10');
+  }
+  function sync() {
+    const theme = getTheme();
+    const src = film.dataset[theme];
+    if (visible) film.poster = theme === 'dark' ? film.dataset.posterDark : film.dataset.posterLight;
+    if (!visible || document.hidden || !(manual ?? !lessMotion.matches)) {
+      film.pause();
+      return;
+    }
+    if (film.getAttribute('src') !== src) film.src = src;
+    film.play().catch(controls);
+  }
+  toggle.addEventListener('click', () => {
+    manual = film.paused;
+    sync();
+  });
+  film.addEventListener('play', controls);
+  film.addEventListener('pause', controls);
+  new IntersectionObserver(
+    ([entry]) => {
+      visible = entry.isIntersecting && entry.intersectionRatio >= 0.25;
+      sync();
+    },
+    { threshold: [0, 0.25] }
+  ).observe(film);
+  document.addEventListener('youyu:theme-change', sync);
+  document.addEventListener('visibilitychange', sync);
+  lessMotion.addEventListener('change', () => {
+    manual = null;
+    sync();
+  });
+  controls();
+  toggle.hidden = false;
+}

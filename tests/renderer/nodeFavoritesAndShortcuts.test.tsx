@@ -524,6 +524,8 @@ describe('NodeList virtualization and EasyHome zero-subscription onboarding', ()
     expect(mountedGridNodes.length).toBeGreaterThan(0);
     expect(mountedGridNodes.length).toBeLessThan(nodes.length);
     expect(container.querySelectorAll('.node-window-spacer').length).toBeGreaterThan(0);
+    expect(gridList.scrollTop).toBeGreaterThan(0);
+    expect(container.textContent).toContain(nodes[149].name);
     // Active node (#150) stays mounted and every node name exposes full text via title
     expect(container.querySelector('.node.active .node-name-text')?.getAttribute('title')).toBe(nodes[150].name);
     expect(mountedGridNodes[0].querySelector('.node-name-text')?.getAttribute('title')).toBe(nodes[0].name);

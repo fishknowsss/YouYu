@@ -216,6 +216,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	if s.opts.Update != nil {
 		update = s.opts.Update()
 	}
+	s.proxyUsage.annotate(time.Now(), settings.ActiveSubscriptionID, &trafficStats, subscriptionTraffic)
 	var openAtLogin *bool
 	if s.opts.GetOpenAtLogin != nil {
 		enabled := s.opts.GetOpenAtLogin()
@@ -223,19 +224,22 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	}
 	subscriptions := settings.Subscriptions
 	var subscriptionUserinfo *SubscriptionUserinfo
+	var subscriptionPace *SubscriptionPace
 	for i, p := range subscriptions {
 		if p.Kind != "url" {
 			continue
 		}
-		if cached := s.userinfoCache.Get(p.URL); cached != nil {
+		cached, pace := s.userinfoCache.snapshot(p.URL)
+		if cached != nil {
 			subscriptions[i].Userinfo = cached
 		}
 		if p.ID == settings.ActiveSubscriptionID {
 			subscriptionUserinfo = cloneUserinfo(subscriptions[i].Userinfo)
+			subscriptionPace = pace
 		}
 	}
 	if settings.ActiveSubscriptionID == "" {
-		subscriptionUserinfo = s.userinfoCache.Get(settings.SubscriptionURL)
+		subscriptionUserinfo, subscriptionPace = s.userinfoCache.snapshot(settings.SubscriptionURL)
 	}
 	testEpoch, routeEpoch, batchID := s.tests.snapshot()
 	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
@@ -265,6 +269,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		Subscriptions:        subscriptions,
 		ActiveSubscriptionID: settings.ActiveSubscriptionID,
 		SubscriptionUserinfo: subscriptionUserinfo,
+		SubscriptionPace:     subscriptionPace,
 		FavoriteNodes:        settings.FavoriteNodes,
 		UserRules:            settings.UserRules,
 		OpenAtLogin:          openAtLogin,
@@ -419,7 +424,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 
 	if recovering {
 		switch method {
-		case "stop", "getRepairProgress", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "getRuntimeLogs", "getKernelLogs", "setKernelLogLevel", "recordDiagnostics", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
+		case "stop", "getRepairProgress", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "getProxyUsage", "getTrafficHistory", "getRuntimeLogs", "getKernelLogs", "setKernelLogLevel", "recordDiagnostics", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
 		default:
 			return nil, errors.New("请先重试恢复系统网络")
 		}
@@ -660,6 +665,51 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			result, err = s.ReadSnapshot(ctx)
 		}
 
+	case "getProxyUsage":
+		if validateWindowArgs(method, args) != nil {
+			return nil, errWindowArgs
+		}
+		var q UsageQuery
+		if json.Unmarshal(args[0], &q) != nil {
+			return nil, errWindowArgs
+		}
+		id := ""
+		if q.Scope == "current" {
+			id = s.settings.usageOwner()
+			if id == "" {
+				return nil, errors.New("未选择订阅")
+			}
+		}
+		report, e := s.proxyUsage.query(ctx, q, id, time.Now())
+		if e != nil {
+			return nil, e
+		}
+		if s.opts.ApplicationIcon != nil {
+			for i := range min(48, len(report.Apps)) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				report.Apps[i].Icon = s.opts.ApplicationIcon(report.Apps[i].Label)
+			}
+		}
+		return report, nil
+	case "getTrafficHistory":
+		if len(args) != 1 {
+			return nil, errWindowArgs
+		}
+		switch stringArg(args[0]) {
+		case "all":
+			return s.traffic.history(time.Now(), ""), nil
+		case "current":
+			id := s.settings.usageOwner()
+			if id == "" {
+				return nil, errors.New("未选择订阅")
+			}
+			return s.traffic.history(time.Now(), id), nil
+		default:
+			return nil, errWindowArgs
+		}
+
 	case "getThroughput":
 		if !s.isRunning() {
 			return []RateSample{}, nil
@@ -696,7 +746,27 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 		readCtx, cancel := context.WithTimeout(ctx, 3200*time.Millisecond)
 		defer cancel()
-		result, err = s.mihomo.connectionFrame(readCtx, preview, cursor)
+		var frame ConnectionsSnapshot
+		frame, err = s.mihomo.connectionFrame(readCtx, preview, cursor)
+		if err == nil && !preview && s.opts.ApplicationIcon != nil {
+			// Return each thumbnail at most once, even in a large connection table.
+			icons := make(map[string]string)
+			for i := range frame.Connections {
+				name := frame.Connections[i].Process
+				if name == "" {
+					continue
+				}
+				if _, ok := icons[name]; ok {
+					continue
+				}
+				if len(icons) >= 24 || readCtx.Err() != nil {
+					break
+				}
+				icons[name] = s.opts.ApplicationIcon(name)
+			}
+			frame.AppIcons = icons
+		}
+		result = frame
 
 	case "closeConnection":
 		var id string

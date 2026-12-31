@@ -85,6 +85,8 @@ func TestWindowRequestBoundary(t *testing.T) {
 		{"setMode", `["rule"]`, []string{`["manual"]`, `["direct",null]`}},
 		{"testNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[{"name":"text"}]`}},
 		{"toggleFavoriteNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[]`}},
+		{"getProxyUsage", `[{"scope":"current","period":"2026-12-31","hour":8,"app":"Codex","offset":0}]`, []string{`[]`, `[{"scope":"all","period":"../etc"}]`, `[{"scope":"x","period":"all"}]`, `[{"scope":"all","period":"week","hour":5}]`, `[{"scope":"all","period":"2026-01-01","hour":24}]`, `[{"scope":"all","period":"week","source":"x"}]`, `[{"scope":"all","period":"2026-02-01","until":"2026-01-01"}]`, `[{"scope":"all","period":"2026-02-01","until":"2026-02-10","hour":3}]`}},
+		{"getTrafficHistory", `["current"]`, []string{`[]`, `[null]`, `["sub-123"]`, `["current", "all"]`}},
 		{"getThroughput", `[]`, []string{`[null]`, `[true]`}},
 		{"getConnections", `["preview"]`, []string{`["preview","preview"]`}},
 		{"getConnections", `[]`, []string{`[null]`, `["x"]`}},

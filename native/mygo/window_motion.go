@@ -144,7 +144,6 @@ func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool
 	target := centeredFrame(current, width, height, screen.WorkArea)
 	setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
 	if !animated || current == target || !w.IsVisible() || w.IsMinimized() {
-		setMainTrafficLightsAlpha(w, 1, false)
 		if current != target {
 			setMainContentBounds(w, target)
 		}
@@ -152,7 +151,6 @@ func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool
 		d.finishMode(d.mode, target)
 		return nil
 	}
-	setMainTrafficLightsAlpha(w, 0, true)
 	motion := newFrameMotion(current, target, time.Now())
 	motion.mode = d.mode
 	if old != nil {
@@ -176,7 +174,6 @@ func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
 	// interactive dragging never snaps larger and cannot shrink below default.
 	setMainMinimumContentSize(d.main, minW, minH)
 	syncMainWindowDPI(d.main, minW, minH)
-	setMainTrafficLightsAlpha(d.main, 1, true)
 }
 func (d *Desktop) tickMainFrame(now time.Time) {
 	if d.frame == nil {
@@ -240,6 +237,7 @@ func macMenuItems() []*mygo.MenuItem {
 			shortcutItem("测试", "Cmd+4", "page:4"),
 			shortcutItem("桌宠", "Cmd+5", "page:5"),
 			shortcutItem("设置", "Cmd+6", "page:6"),
+			shortcutItem("流量", "Cmd+7", "page:7"),
 		}},
 		{Label: "窗口", Submenu: []*mygo.MenuItem{
 			{Label: "最小化", Role: mygo.RoleMinimize},
