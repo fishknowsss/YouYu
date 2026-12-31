@@ -279,6 +279,9 @@ func TestLiveMissedTunnelHandoff(t *testing.T) {
 	callSnapshot(t, s, "saveSettings", `[{"tunEnabled":true,"systemProxyEnabled":false}]`)
 	callSnapshot(t, s, "start", "[]")
 	before := s.mihomo.tunnelTarget()
+	emit := s.networkEvents(t.Context())
+	const original = `{"uplink":"en0","route":"wifi"}`
+	emit(original)
 	p.uplink = "en9"
 	s.recoverFailedRoute("chosen", time.Now().UnixMilli())
 	var cfg struct {
@@ -286,6 +289,16 @@ func TestLiveMissedTunnelHandoff(t *testing.T) {
 	}
 	if err := s.mihomo.ctrlRequest(t.Context(), http.MethodGet, "/configs", nil, &cfg); err != nil || cfg.Interface != p.uplink || s.mihomo.LoadedInterface() != p.uplink {
 		t.Fatalf("after missed notice core still bound to %q: %v", cfg.Interface, err)
+	}
+	p.uplink = "en0"
+	emit(original)
+	if err := s.mihomo.ctrlRequest(t.Context(), http.MethodGet, "/configs", nil, &cfg); err != nil || cfg.Interface != p.uplink || s.mihomo.LoadedInterface() != p.uplink {
+		t.Fatalf("after returning to original network core still bound to %q: %v", cfg.Interface, err)
+	}
+	resolutions := p.resolutions
+	emit(original)
+	if p.resolutions != resolutions {
+		t.Fatal("unchanged notification reloaded the same configuration")
 	}
 	snap := callSnapshot(t, s, "getSnapshot", "[]")
 	if snap.CurrentNode != "chosen" || snap.Strategy != "manual" || s.mihomo.tunnelTarget() != before || f.original.Load() != 1 || starts.Load() != 1 || p.claims.Load() != 0 {

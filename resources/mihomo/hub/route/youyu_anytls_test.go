@@ -116,3 +116,92 @@ func TestYouYuAnyTLS(t *testing.T) {
 		}
 	})
 }
+
+// The peer drains writes but never initiates a close. A local Close should
+// finish its stream cleanly, including on a one-use latency probe.
+func TestYouYuAnyTLSStreamClose(t *testing.T) {
+	var scheme atomic.Pointer[padding.PaddingFactory]
+	padding.UpdatePaddingScheme(padding.DefaultPaddingScheme, &scheme)
+	dial := func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() { defer b.Close(); io.Copy(io.Discard, b) }()
+		return a, nil
+	}
+	c := session.NewClient(t.Context(), dial, &scheme, 0, 0, 0)
+	defer c.Close()
+	t.Run("independent probe", func(t *testing.T) {
+		conn, err := c.CreateStream(session.WithFreshSession(t.Context()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte("test")); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("write during close", func(t *testing.T) {
+		for range 20 {
+			conn, err := c.CreateStream(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, done := make(chan struct{}), make(chan struct{})
+			go func() { defer close(done); <-start; conn.Write([]byte("test")) }()
+			close(start)
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if _, err := conn.Write([]byte("late")); err == nil {
+				t.Fatal("write after close")
+			}
+		}
+	})
+}
+
+func TestYouYuAnyTLSImmediateDisconnect(t *testing.T) {
+	var scheme atomic.Pointer[padding.PaddingFactory]
+	padding.UpdatePaddingScheme(padding.DefaultPaddingScheme, &scheme)
+	c := session.NewClient(t.Context(), func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		b.Close()
+		return a, nil
+	}, &scheme, 0, 0, 0)
+	defer c.Close()
+	for range 40 {
+		conn, err := c.CreateStream(t.Context())
+		if err != nil {
+			continue
+		}
+		conn.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := conn.Read(make([]byte, 1)); err == nil {
+			t.Fatal("missing disconnect")
+		}
+		conn.Close()
+	}
+}
+
+func TestYouYuAnyTLSRapidReuse(t *testing.T) {
+	var scheme atomic.Pointer[padding.PaddingFactory]
+	padding.UpdatePaddingScheme(padding.DefaultPaddingScheme, &scheme)
+	c := session.NewClient(t.Context(), func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		go session.NewServerSession(b, func(s *session.Stream) { io.Copy(io.Discard, s) }, &scheme).Run()
+		return a, nil
+	}, &scheme, 0, 0, 0)
+	defer c.Close()
+	for range 20 {
+		conn, err := c.CreateStream(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte("test")); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

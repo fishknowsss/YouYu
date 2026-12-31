@@ -359,8 +359,17 @@ switch (action) {
         'TestLiveProxyPortReuseAndConflict',
         'TestLiveSlowProxyHandshake/HTTPS',
         'TestLiveSlowProxyHandshake/WSS',
-        'TestLiveQualityHistoryAndAISettings'
+        'TestLiveQualityHistoryAndAISettings',
+        'TestLiveFinalSessionRecovery',
+        'TestLiveMissedTunnelHandoff',
+        'TestAutoBatchObsoleteConfirmations'
       ];
+      if (win)
+        continuity.push(
+          'TestWindowsUplinkAddressChanges',
+          'TestWindowsNetworkChangeBurst',
+          'TestWindowsNetworkChangeAfterDeadline'
+        );
       const platformChecks = ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'];
       if (win)
         platformChecks.push(

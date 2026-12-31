@@ -497,8 +497,10 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 	confirmCtx, confirmCancel := context.WithTimeout(parent, confirmBudget)
 	defer confirmCancel()
 	type confirmOutcome struct {
+		name      string
 		targetIdx int
 		ok        bool
+		err       error
 	}
 	outcomes := make(chan confirmOutcome, len(passed))
 	for _, cand := range passed {
@@ -507,14 +509,19 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 			nextIdx = (cand.targetIndex + 1) % len(targets)
 		}
 		go func() {
-			ok, _ := m.confirmNodeDelay(confirmCtx, generation, cand.name, timeoutMs, targets[nextIdx])
-			outcomes <- confirmOutcome{targetIdx: nextIdx, ok: ok}
+			ok, err := m.confirmNodeDelay(confirmCtx, generation, cand.name, timeoutMs, targets[nextIdx])
+			outcomes <- confirmOutcome{name: cand.name, targetIdx: nextIdx, ok: ok, err: err}
 		}()
 	}
 	var confirmGrace *time.Timer
 	failedTargets := make(map[int]int)
 	for range passed {
 		out := <-outcomes
+		if out.err != nil {
+			// Obsolete or busy probes say nothing about the target's availability.
+			tested = slices.DeleteFunc(tested, func(n ProxyNode) bool { return n.Name == out.name })
+			continue
+		}
 		if out.ok {
 			confirmedAny = true
 			if confirmGrace == nil {
@@ -525,8 +532,10 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 			failedTargets[out.targetIdx]++
 		}
 	}
-	if !confirmedAny && len(targets) > 1 && len(passed) >= 2 && len(failedTargets) == 1 {
-		secondTargetDown = true
+	if !confirmedAny && len(targets) > 1 && len(failedTargets) == 1 {
+		for _, count := range failedTargets {
+			secondTargetDown = count >= 2
+		}
 	}
 	return tested, confirmedAny, secondTargetDown
 }

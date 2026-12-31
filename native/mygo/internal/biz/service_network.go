@@ -198,12 +198,9 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		if ctx.Err() != nil || s.closing.Load() {
 			return
 		}
-		// Resume can fail before the OS reports the same route again.
-		if !pending && s.networkFailure == 0 && line == applied {
-			return
-		}
-		if applied == "" && !pending && s.networkFailure == 0 {
-			// The uplink may have changed while waiting for tunnel authorization.
+		// Authorization, repair or passive recovery can change the binding
+		// without a matching notification. Check it even on duplicate events.
+		if !pending && s.networkFailure == 0 && (applied == "" || line == applied) {
 			var bound string
 			if s.isRunning() {
 				bound = s.mihomo.LoadedInterface()

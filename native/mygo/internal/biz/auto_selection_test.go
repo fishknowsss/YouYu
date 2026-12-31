@@ -166,6 +166,49 @@ func TestAutoBatchRejectsFlakyAndExposesUnstable(t *testing.T) {
 	}
 }
 
+func TestAutoBatchObsoleteConfirmations(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{"changed", http.StatusConflict, ""},
+		{"removed", http.StatusNotFound, ""},
+		{"target-down", http.StatusGatewayTimeout, "First"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case strings.Contains(r.URL.Path, "/Busy/"):
+					w.WriteHeader(http.StatusConflict)
+				case strings.HasSuffix(r.URL.Query().Get("url"), "/b"):
+					w.WriteHeader(tc.status)
+				case strings.Contains(r.URL.Path, "/First/"):
+					_, _ = w.Write([]byte(`{"delay":10}`))
+				default:
+					_, _ = w.Write([]byte(`{"delay":25}`))
+				}
+				return true
+			})
+			nodes := []ProxyNode{{Name: "First"}, {Name: "Busy"}, {Name: "Other"}}
+			m := &MihomoProcess{
+				httpClient:         ctrl.Client(),
+				delayCache:         map[string]nodeDelay{"Busy": {ms: 1, successes: 2, targets: 2, checkedAt: time.Now().UnixNano()}},
+				pendingDelays:      map[string]context.Context{},
+				customDelayTargets: []string{"http://probe.invalid/a", "http://probe.invalid/b"},
+				ports:              RuntimePorts{ControllerPort: ctrl.Listener.Addr().(*net.TCPAddr).Port},
+				catalog:            &nodeCatalog{rows: nodes},
+			}
+			m.ConfigureDelayTest("auto", 1500)
+			got, err := m.chooseFrom(t.Context(), nodes, NodeSelectionPolicy{passive: true})
+			if err != nil || got != tc.want {
+				t.Fatalf("chose %q, want %q, err=%v", got, tc.want, err)
+			}
+		})
+	}
+}
+
 func BenchmarkLiveAuto(b *testing.B) {
 	var hits atomic.Int64
 	s, _, calls, _ := liveProvider(b, 128, func(w http.ResponseWriter, r *http.Request) {

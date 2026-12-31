@@ -264,23 +264,69 @@ try {
       '\tfresh := ctx.Value(freshSessionKey{}) == true\n\tsession, err = c.acquire(ctx, fresh)'
     ],
     [
-      /\tstream\.dieHook = func\(\) \{[\s\S]*?\n\t\}\n\n\treturn stream, nil/,
-      `	stream.dieHook = func() {
+      'stream, err = session.OpenStream()',
+      `stream, err = session.openStream(func() {
 		if fresh {
 			session.Close()
 		} else {
 			c.recycle(session)
 		}
-	}
-
-	return stream, nil`
+	})`
     ],
+    [/\tstream\.dieHook = func\(\) \{[\s\S]*?\n\t\}\n\n\treturn stream, nil/, '\treturn stream, nil'],
     ['getIdleSession() (idle *Session) {\n\tc.idleSessionLock.Lock()', 'getIdleSessionLocked() (idle *Session) {'],
     ['\tc.idleSessionLock.Unlock()\n\treturn\n}', '\treturn\n}'],
     [
       'sessionToClose := make([]*Session, 0, c.idleSession.Len())\n\n\tc.idleSessionLock.Lock()',
       'c.idleSessionLock.Lock()\n\tsessionToClose := make([]*Session, 0, c.idleSession.Len())'
     ]
+  );
+  // Install the return hook before the receive loop can see the stream.
+  patchSource(
+    'transport/anytls/session/session.go',
+    [
+      'func (s *Session) OpenStream() (*Stream, error) {',
+      'func (s *Session) OpenStream() (*Stream, error) {\n\treturn s.openStream(nil)\n}\n\nfunc (s *Session) openStream(onClose func()) (*Stream, error) {'
+    ],
+    [
+      '\t\ts.streams[sid] = stream\n\t\treturn stream, nil',
+      '\t\tstream.dieHook = onClose\n\t\ts.streams[sid] = stream\n\t\treturn stream, nil'
+    ],
+    ['peerVersion byte', 'peerVersion atomic.Uint32'],
+    ['sid >= 2 && s.peerVersion >= 2', 'sid >= 2 && s.peerVersion.Load() >= 2'],
+    [
+      's.peerVersion = byte(v)\n\t\t\t\t\t\t\t// send cmdServerSettings',
+      's.peerVersion.Store(uint32(byte(v)))\n\t\t\t\t\t\t\t// send cmdServerSettings'
+    ],
+    ['s.peerVersion = byte(v)', 's.peerVersion.Store(uint32(byte(v)))'],
+    [
+      "s.buffering = false // proxy Write it's SocksAddr to flush the buffer",
+      's.connLock.Lock()\n\ts.buffering = false\n\ts.connLock.Unlock()'
+    ]
+  );
+  // Finish the old stream before handing the session to a waiter or retiring a probe.
+  patchSource(
+    'transport/anytls/session/stream.go',
+    ['"sync"', '"sync"\n\t"sync/atomic"'],
+    ['dieErr  error', 'dieErr  atomic.Value'],
+    ['s.dieErr = net.ErrClosed', 's.dieErr.Store(net.ErrClosed)'],
+    ['s.dieErr = err', 's.dieErr.Store(err)'],
+    [
+      'if n == 0 && s.dieErr != nil {\n\t\terr = s.dieErr',
+      'if n == 0 {\n\t\tif closed, ok := s.dieErr.Load().(error); ok {\n\t\t\terr = closed\n\t\t}'
+    ],
+    [
+      'if s.dieErr != nil {\n\t\treturn 0, s.dieErr',
+      'if closed, ok := s.dieErr.Load().(error); ok {\n\t\treturn 0, closed'
+    ],
+    ['return s.dieErr\n', 'return s.dieErr.Load().(error)\n'],
+    ['return s.sess.streamClosed(s.id)', 'return err'],
+    [
+      /if once \{\n\t\tif s\.dieHook != nil \{\n\t\t\ts\.dieHook\(\)\n\t\t\ts\.dieHook = nil\n\t\t\}\n\t\treturn err/,
+      'if once {\n\t\terr = s.sess.streamClosed(s.id)\n\t\tif s.dieHook != nil {\n\t\t\ts.dieHook()\n\t\t\ts.dieHook = nil\n\t\t}\n\t\treturn err'
+    ],
+    ['err != nil && s.sess.peerVersion >= 2', 'err != nil && s.sess.peerVersion.Load() >= 2'],
+    ['once && s.sess.peerVersion >= 2', 'once && s.sess.peerVersion.Load() >= 2']
   );
   patchSource(
     'hub/route/proxies.go',
