@@ -1617,16 +1617,62 @@ func resolvePhysicalUplink(_ store: SCDynamicStore) -> String? {
   return nil
 }
 
-// A network switch may replace IPv4 while keeping IPv6, or change the physical
-// uplink interface (e.g. Wi-Fi en0 <-> USB Ethernet en9) while utun is active.
-func publishServices(_ store: SCDynamicStore) {
-  writeNetworkEvent(primaryServiceIDs(store), resolvePhysicalUplink(store) ?? "")
+// Include changes within the same service (DHCP renewal, DNS and DNS64).
+// Keep addresses and resolver search domains out of the event stream.
+func networkSignatures(_ states: [String: ServiceSettings], _ ids: [String], _ uplink: String)
+  -> (route: String, dns: String)
+{
+  var routes = [String: [String]](), resolvers = [String: [String]]()
+  var active = Set(ids.map { "State:/Network/Service/" + $0 })
+  active.insert("State:/Network/Global")
+  for (key, state) in states where key.hasSuffix("/IPv4") || key.hasSuffix("/IPv6") {
+    if !uplink.isEmpty && state["InterfaceName"] as? String == uplink {
+      active.insert(String(key.dropLast(5)))
+    }
+  }
+  for service in active {
+    for family in ["IPv4", "IPv6"] {
+      let key = service + "/" + family
+      guard let state = states[key] else { continue }
+      for field in ["Router", "PrimaryInterface", "PrimaryService", "InterfaceName"] {
+        if let value = state[field] as? String { routes[key + field] = [value] }
+      }
+      for field in ["Addresses", "SubnetMasks"] {
+        if let values = state[field] as? [String] { routes[key + field] = values.sorted() }
+      }
+    }
+    let key = service + "/DNS"
+    guard let state = states[key] else { continue }
+    for field in ["ServerAddresses", "SearchDomains", "SupplementalMatchDomains"] {
+      if let values = state[field] as? [String] { resolvers[key + field] = values }
+    }
+    if let domain = state["DomainName"] as? String { resolvers[key + "DomainName"] = [domain] }
+  }
+  func digest(_ fields: [String: [String]]) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return "" }
+    return Data(SHA256.hash(data: data)).base64EncodedString()
+  }
+  return (digest(routes), digest(resolvers))
+}
+
+let networkKeys = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6", "State:/Network/Global/DNS"]
+let networkPatterns = ["State:/Network/Service/[^/]+/(IPv4|IPv6|DNS)"]
+
+func publishServices(_ store: SCDynamicStore, journal: URL? = nil) throws {
+  let ids = primaryServiceIDs(store)
+  let uplink = resolvePhysicalUplink(store) ?? ""
+  let states = SCDynamicStoreCopyMultiple(store, networkKeys as CFArray, networkPatterns as CFArray)
+    as? [String: ServiceSettings] ?? [:]
+  let signature = networkSignatures(states, ids, uplink)
+  try writeInitialNetworkEvent(ids, uplink, journal: journal) { services, interface in
+    writeNetworkEvent(services, interface, route: signature.route, dns: signature.dns)
+  }
 }
 
 // A handoff between enabling the proxy and registering the watcher must not
 // become the initial baseline. Reuse the service's existing pending-event path.
 func writeInitialNetworkEvent(
-  _ ids: [String], _ uplink: String, journal: URL?, emit: ([String], String) -> Void = writeNetworkEvent
+  _ ids: [String], _ uplink: String, journal: URL?, emit: ([String], String) -> Void
 ) throws {
   if let journal, !ids.isEmpty, FileManager.default.fileExists(atPath: journal.path) {
     let active = try readJournal(journal).filter { $0.value["deferred"] == nil }
@@ -1637,8 +1683,10 @@ func writeInitialNetworkEvent(
 
 // Only the shared service knows if the last handoff committed. Forward each
 // OS notification so a later identical one can retry a failed handoff.
-func writeNetworkEvent(_ ids: [String], _ uplink: String) {
-  let payload: [String: Any] = ["services": ids, "uplink": uplink]
+func writeNetworkEvent(_ ids: [String], _ uplink: String, route: String = "", dns: String = "") {
+  var payload: [String: Any] = ["services": ids, "uplink": uplink]
+  if !route.isEmpty { payload["route"] = route }
+  if !dns.isEmpty { payload["dns"] = dns }
   guard var data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
   data.append(10)
   FileHandle.standardOutput.write(data)
@@ -1646,15 +1694,16 @@ func writeNetworkEvent(_ ids: [String], _ uplink: String) {
 func watchServices(journal: URL?) throws {
   guard
     let store = SCDynamicStoreCreate(
-      nil, "YouYu" as CFString, { store, _, _ in publishServices(store) }, nil),
-    SCDynamicStoreSetNotificationKeys(
-      store,
-      ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] as CFArray,
-      ["State:/Network/Service/[^/]+/IPv4", "State:/Network/Service/[^/]+/IPv6"] as CFArray),
+      nil, "YouYu" as CFString, { store, _, _ in try? publishServices(store) }, nil),
+    SCDynamicStoreSetNotificationKeys(store, networkKeys as CFArray, networkPatterns as CFArray),
     let source = SCDynamicStoreCreateRunLoopSource(nil, store, 0)
   else { throw PlatformError.message("无法监听网络切换") }
   CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
-  try writeInitialNetworkEvent(primaryServiceIDs(store), resolvePhysicalUplink(store) ?? "", journal: journal)
+  try publishServices(store, journal: journal)
+  let audit = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 30, 30, 0, 0) { _ in
+    try? publishServices(store)
+  }
+  CFRunLoopAddTimer(CFRunLoopGetCurrent(), audit, .defaultMode)
   CFRunLoopRun()
 }
 
@@ -1662,6 +1711,21 @@ func watchServices(journal: URL?) throws {
 // Verify cross-NIC journal handoff and physical-interface filtering logic without
 // requiring root or mutating host SystemConfiguration preferences.
 func verifyCrossNICTransaction() throws {
+  let wifi = "State:/Network/Service/wifi"
+  var states: [String: ServiceSettings] = [
+    wifi + "/IPv4": ["InterfaceName": "en0", "Addresses": ["192.0.2.2"]],
+    wifi + "/DNS": ["ServerAddresses": ["192.0.2.1"]]
+  ]
+  func sample() -> (route: String, dns: String) { networkSignatures(states, ["tunnel"], "en0") }
+  let initial = sample()
+  states["State:/Network/Service/other/DNS"] = ["ServerAddresses": ["192.0.2.3"]]
+  try require(initial == sample(), "未使用网卡的 DNS 触发了网络切换")
+  states[wifi + "/DNS"] = ["ServerAddresses": ["2001:db8::1"]]
+  let dns = sample()
+  try require(initial.route == dns.route && initial.dns != dns.dns, "未区分单独的 DNS 变化")
+  states[wifi + "/IPv4"]?["Addresses"] = ["192.0.2.4"]
+  try require(dns.route != sample().route && dns.dns == sample().dns, "同一服务更换地址未被识别")
+
   try require(
     !isTunnelOrLoopback("en0") && !isTunnelOrLoopback("en9")
       && isTunnelOrLoopback("utun30") && isTunnelOrLoopback("lo0")

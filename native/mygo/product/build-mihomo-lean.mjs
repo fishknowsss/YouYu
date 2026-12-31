@@ -291,7 +291,17 @@ try {
       'tlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)',
       'tlsStart:=time.Now()\n\ttlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)\n\ttraceHandshake(tlsStart,"tls",err)'
     ],
-    ['_, err = b.WriteTo(tlsConn)', '_, err = b.WriteTo(tlsConn)\n\ttraceHandshake(started,"preface",err)']
+    [
+      '_, err = b.WriteTo(tlsConn)',
+      `prefaceStart := time.Now()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_, err = b.WriteTo(tlsConn)
+	if !stop() || ctx.Err() != nil {
+		_ = conn.Close()
+		err = ctx.Err()
+	}
+	traceHandshake(prefaceStart, "preface", err)`
+    ]
   );
   patchSource(
     'transport/anytls/session/client.go',

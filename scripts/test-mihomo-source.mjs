@@ -43,6 +43,7 @@ export async function testArchive(source, runPackages) {
           'TestYouYuActiveSessions',
           'TestYouYuUpdate',
           'TestYouYuAnyTLS',
+          'TestYouYuAnyTLSPrefaceCancellation',
           'TestYouYuAnyTLSStreamClose',
           'TestYouYuAnyTLSImmediateDisconnect',
           'TestYouYuAnyTLSRapidReuse',

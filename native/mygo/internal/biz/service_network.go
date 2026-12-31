@@ -227,8 +227,10 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		var err error
 		if stable && changedDNSOnly(applied, line) {
 			s.invalidateNetwork(true)
-			err = s.mihomo.FlushDNSCache(ctx)
-			if err != nil && ctx.Err() == nil {
+			flushCtx, done := s.withOperation(ctx, nil)
+			err = s.mihomo.FlushDNSCache(flushCtx)
+			done()
+			if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 				s.recordBackgroundLog("刷新系统 DNS", err)
 			}
 		} else if line == applied {
@@ -544,9 +546,13 @@ func (s *Service) waitForLaunchNetwork(ctx context.Context) {
 }
 
 func changedDNSOnly(before, after string) bool {
-	var a, b struct{ Uplink, Route, DNS string }
+	var a, b struct {
+		Services           []string
+		Uplink, Route, DNS string
+	}
 	if before == "" || json.Unmarshal([]byte(before), &a) != nil || json.Unmarshal([]byte(after), &b) != nil {
 		return false
 	}
-	return a.Uplink != "" && a.Uplink == b.Uplink && a.Route != "" && a.Route == b.Route && a.DNS != b.DNS && b.DNS != ""
+	return a.Uplink != "" && a.Uplink == b.Uplink && slices.Equal(a.Services, b.Services) &&
+		a.Route != "" && a.Route == b.Route && a.DNS != b.DNS && b.DNS != ""
 }

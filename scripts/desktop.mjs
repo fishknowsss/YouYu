@@ -363,6 +363,7 @@ switch (action) {
         'TestLiveFinalSessionRecovery',
         'TestLiveMissedTunnelHandoff',
         'TestLiveDirectTunnelMissedNotification',
+        'TestLiveDNSAndServiceHandoff',
         'TestLiveWindowsLoginHandoff',
         'TestAutoBatchObsoleteConfirmations'
       ];

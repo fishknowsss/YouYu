@@ -367,3 +367,25 @@ func TestStopLockedCancelsInFlightSampleAndTryCheckTunnelHealthIsCancelable(t *t
 	}
 	<-checkDone
 }
+
+func TestLiveDNSAndServiceHandoff(t *testing.T) {
+	s, f := localDelivery(t)
+	p := s.platform.(*privateNetwork)
+	callSnapshot(t, s, "start", "[]")
+	port := s.MixedPort()
+	emit := s.networkEvents(t.Context())
+	emit(`{"services":["wifi"],"uplink":"en0","route":"a","dns":"old"}`)
+	emit(`{"services":["wifi"],"uplink":"en0","route":"a","dns":"new"}`)
+	if p.rebound.Load() != 0 {
+		t.Fatal("DNS-only update reclaimed proxy")
+	}
+	emit(`{"services":["work"],"uplink":"en0","route":"a","dns":"work"}`)
+	if p.rebound.Swap(0) != int32(port) {
+		t.Fatal("service handoff mistaken for DNS-only change")
+	}
+	emit(`{"services":["work"],"uplink":"en0","route":"b","dns":"work"}`)
+	if p.rebound.Load() != int32(port) || p.claims.Load() != 1 || s.MixedPort() != port {
+		t.Fatal("lost address change or restarted proxy")
+	}
+	f.forward(t, s)
+}

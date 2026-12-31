@@ -371,3 +371,20 @@ func TestLiveSystemProxyDisabledAndAdBlockReload(t *testing.T) {
 		t.Fatalf("live systemProxyEnabled=true failed: features=%+v claims=%d ports=%+v", proxyOn.Features, p.claims.Load(), s.mihomo.Ports())
 	}
 }
+
+func TestInternalDNSPolicy(t *testing.T) {
+	for _, smart := range []bool{true, false} {
+		dns := buildDNSConfig(1053, true, true, smart)
+		for _, name := range []string{"*", "+.corp", "+.lan", "+.internal", "+.arpa"} {
+			for _, key := range []string{"nameserver-policy", "proxy-server-nameserver-policy"} {
+				policy, _ := dns[key].(map[string]any)
+				if !slices.Equal(stringSliceField(policy[name]), []string{"system"}) {
+					t.Fatalf("%s: %s may reach a public resolver", key, name)
+				}
+			}
+		}
+		if buildDNSConfig(1053, true, false, smart)["proxy-server-nameserver-policy"] != nil {
+			t.Fatal("forced system DNS despite user preference")
+		}
+	}
+}

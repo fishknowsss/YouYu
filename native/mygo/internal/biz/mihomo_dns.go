@@ -52,11 +52,12 @@ func applyTUNConfig(cfg map[string]any, in MihomoConfigInput) {
 }
 
 func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[string]any {
-	fakeIPFilter := []string{
-		// Single-label hostnames, LAN, mDNS & local router portals
+	localNames := []string{
 		"*",
 		"+.lan", "+.local", "+.localhost", "+.localdomain", "+.home.arpa",
 		"+.internal", "+.intranet", "+.corp", "+.arpa",
+	}
+	fakeIPFilter := append(localNames,
 		"+.linksys.com", "+.linksyssmartwifi.com", "+.router.asus.com",
 		"+.tplinkwifi.net", "+.miwifi.com", "+.ts.net",
 		// Local desktop login loopback
@@ -79,7 +80,7 @@ func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[st
 		"+.turn.*.*", "+.turn.*.*.*",
 		"+.nintendo.net", "+.playstation.net", "+.battlenet.com.cn",
 		"+.wotgame.cn", "+.wggames.cn", "+.wowsgame.cn", "+.wargaming.net",
-	}
+	)
 	for _, d := range msDirectDomains {
 		fakeIPFilter = append(fakeIPFilter, "+."+d)
 	}
@@ -106,10 +107,12 @@ func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[st
 	nameservers := append([]string(nil), ipDirectDoHResolvers...)
 	directNameservers := append([]string(nil), ipDirectDoHResolvers...)
 	proxyServerNameservers := append([]string(nil), ipDirectDoHResolvers...)
+	localPolicy := map[string]any{}
 	if systemFallback {
-		// These bypass fake IP and can reach the main resolver before any direct dial.
-		for _, suffix := range []string{"*", "+.lan", "+.local", "+.localhost", "+.localdomain", "+.home.arpa", "+.internal", "+.intranet", "+.corp", "+.arpa"} {
+		// Node hostnames use a separate resolver, independent of the main policy.
+		for _, suffix := range localNames {
 			nsPolicy[suffix] = []string{"system"}
+			localPolicy[suffix] = []string{"system"}
 		}
 		directNameservers = append([]string{"system"}, directNameservers...)
 		nameservers = append(nameservers, "system")
@@ -138,6 +141,7 @@ func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[st
 		"respect-rules":                   true,
 	}
 	if systemFallback {
+		cfg["proxy-server-nameserver-policy"] = localPolicy
 		cfg["fallback"] = append([]string(nil), fallbackDoHResolvers...)
 		cfg["fallback-filter"] = map[string]any{
 			"geoip":  false,

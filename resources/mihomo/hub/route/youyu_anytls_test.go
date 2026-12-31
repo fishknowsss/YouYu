@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,9 +20,12 @@ import (
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/transport/anytls"
 	"github.com/metacubex/mihomo/transport/anytls/padding"
 	"github.com/metacubex/mihomo/transport/anytls/session"
+	"github.com/metacubex/mihomo/transport/vmess"
 	M "github.com/metacubex/sing/common/metadata"
+	N "github.com/metacubex/sing/common/network"
 )
 
 // Accept one real TLS session. Later handshakes stall, while new streams on
@@ -203,5 +207,66 @@ func TestYouYuAnyTLSRapidReuse(t *testing.T) {
 		if err := conn.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+type prefacePipe struct {
+	N.Dialer
+	net.Conn
+	writing chan struct{}
+}
+
+func (p *prefacePipe) DialContext(context.Context, string, M.Socksaddr) (net.Conn, error) {
+	return p, nil
+}
+
+func (p *prefacePipe) Write(b []byte) (int, error) {
+	if len(b) > 0 && b[0] == 23 { // TLS 1.2 application data
+		select {
+		case p.writing <- struct{}{}:
+		default:
+		}
+	}
+	return p.Conn.Write(b)
+}
+
+func TestYouYuAnyTLSPrefaceCancellation(t *testing.T) {
+	cert := stdtest.NewTLSServer(nil)
+	defer cert.Close()
+	a, b := net.Pipe()
+	defer b.Close()
+	serverTLS := cert.TLS.Clone()
+	serverTLS.MaxVersion = tls.VersionTLS12
+	go tls.Server(b, serverTLS).Handshake()
+	p := &prefacePipe{Conn: a, writing: make(chan struct{}, 1)}
+	c := anytls.NewClient(t.Context(), anytls.ClientConfig{
+		Dialer: p, TLSConfig: &vmess.TLSConfig{Host: "test.invalid", SkipCertVerify: true},
+	})
+	defer c.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := c.CreateProxy(ctx, M.ParseSocksaddr("test.invalid:443"))
+		if conn != nil {
+			conn.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-p.writing:
+	case err := <-done:
+		t.Fatal("failed before preface", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not reach preface")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("wrong cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled dial stuck writing preface")
 	}
 }
