@@ -1,48 +1,48 @@
 {
-  "version": "2.5.4",
+  "version": "2.5.5",
   "target": "mac-arm64",
-  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.4/YouYu-2.5.4-arm64-update.tar.gz",
-  "size": 26170061,
-  "sha256": "7b7815e68e7a791df59c028070f4b31005e52e4d741d037017e8a4461b56faeb",
-  "metadataSignature": "0az43ehELLyEdMIBePjNIKYjRJ7fBwc0w+9gTRx/BuF9LK1RufmwmqHIh58WmrzMgEZMuSuNQoVRt5kRnabhAA==",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.5.5/YouYu-2.5.5-arm64-update.tar.gz",
+  "size": 26175103,
+  "sha256": "65db16317e4aaa45343bdd96f72dfe8ba8baccb5bdd7899af5d6e6cb5831b2cf",
+  "metadataSignature": "LlTuDA1eddOcQz67DY+SaJCucPpOlxE4hVFdQiPI1ve1MJ0aLa3NXMMuqQgRCzKyMfSI4/YAuhVAoPpiRxIIAQ==",
   "delta": {
-    "from": "2.5.3",
-    "size": 4782824,
-    "sha256": "10578e9f362577366154d3163777ffc6fc04fdc2715706294e674e6e010a06c6",
-    "signature": "LnZE1Gr4SKavSPZ0j3Ne15bX9xcgkpJgbZd57KX5dbnql9FRG/vkqLuAVJNlugWqrHYlE/7uT+KeXOqKHvsTBw=="
+    "from": "2.5.4",
+    "size": 1389145,
+    "sha256": "5a7b3a3356f1fa1a6ffb68657115b405736d3ae061a9b3ad887ff36c7ab8c73c",
+    "signature": "+TtlIE4H+ff+IDRTJh+Pupv1okSGcHe9xAekz2OS5o0IfzG0II4yxcfTK3N+KzrOrYq6lHFgNgnocXsDKMVMAA=="
   },
   "deltas": [
     {
-      "from": "2.5.3",
-      "size": 1696193,
-      "sha256": "1dda467cf6255091344161322f4d284d34ac7fdd7fb112836d9676133a03099d",
+      "from": "2.5.4",
+      "size": 514823,
+      "sha256": "bdffa958a42c2f0ecfafed2db1868130a1315171b9c4e65289898f97db2601f2",
       "contentSize": 62968320,
-      "contentSHA256": "7d17928e3b6a40674650d7eab4782c46aff5f1c79566c189fc92373234c9b56e",
+      "contentSHA256": "48a845572f7bf540ab8f62b6bc892239d2c3ba659ae50211f0fa091782e7f707",
       "algorithm": "add",
-      "signature": "ClMzCPK6l9cVXbvk7zf4fFwBjiI4XJ0vsnYNPt/XZC4mnyZcgyOMIZoY9+z/SmCbzD0qJg2mPXTqO0Q9R5yIBg=="
+      "signature": "ID8d/yMQjvKaVVZbqOPwFSHUrxP6feWlUpZiro1dEJiDERCjWdyhKUBcLsYncLqPMqxLveX/dmfoAzFaslM6BA=="
+    },
+    {
+      "from": "2.5.3",
+      "size": 1817698,
+      "sha256": "d1da50b5e366c0a5adabac393547d4fec13cfa81de620f727bc3705ef32069fd",
+      "contentSize": 62968320,
+      "contentSHA256": "48a845572f7bf540ab8f62b6bc892239d2c3ba659ae50211f0fa091782e7f707",
+      "algorithm": "add",
+      "signature": "Q7QmgsMpXA/TnOGpfddRwcSUvGFaRWG/SQz4aVBQt3JBOUXS1XWw/TJQRwFK2XC4NND/CZ1phddkdMbstWhhCg=="
     },
     {
       "from": "2.5.2",
-      "size": 1711076,
-      "sha256": "b5a1321b451b3aefd655259530938450ee4310a56a28d621649e1eb7b435738f",
+      "size": 1827149,
+      "sha256": "b91d8f2e77584231ee177ce7a9552ee23e9cdc97ebabeba462ddb6a16c4cbb72",
       "contentSize": 62968320,
-      "contentSHA256": "7d17928e3b6a40674650d7eab4782c46aff5f1c79566c189fc92373234c9b56e",
+      "contentSHA256": "48a845572f7bf540ab8f62b6bc892239d2c3ba659ae50211f0fa091782e7f707",
       "algorithm": "add",
-      "signature": "AUMfEUz3gWDmtfXjK+ff7kb/7ZKvXfH4LtDOvySLSPjjgy+3EkclZQ2KsDRFvcHbST743NP4W+VBfjcP5FDTAQ=="
-    },
-    {
-      "from": "2.5.0",
-      "size": 2631860,
-      "sha256": "96717a0b5cfba5436c0a17c048432f8da16b2ab530391a47a42c95de6ec6c957",
-      "contentSize": 62968320,
-      "contentSHA256": "7d17928e3b6a40674650d7eab4782c46aff5f1c79566c189fc92373234c9b56e",
-      "algorithm": "add",
-      "signature": "qQS/+PSN5iQd45Nd0jWe9Rq95JpwU5eWOsmd94IE5Nixq8bGZkOb04vNzMqaQsSE4eNHCn14CIyk9KOypMdCBg=="
+      "signature": "Gi1/vUAhQpplCIXEWlPnBF+4ocsjxXx1ScLJOTyrrhT1FAeaOgpOI3kffQxypEoqR1JxTgIr2W8UjAWvXVmBBg=="
     }
   ],
-  "tunnelHost": "c9e91f6cc6d87aebc489bd10f0125e6a3188cf64",
+  "tunnelHost": "ab13d045cb78e4d185708125b9ba0b9894b3199f",
   "tunnelHelper": "04e60ba0d8e01d383aadad5998be29c70c96822e",
-  "tunnelSignature": "4qErC87fOea0S31XYr2iutmjdEW7IgQGgVOhxodfckg+iqVmyJqrGBs5PlaYVrvLkkoVpJgyyTrGKUaQEyzFBw==",
+  "tunnelSignature": "gws6g7C7hjjoYkmO2cBunQ3pV5rJIFUF3//F10bktKqnMR4kafE0bfKRDlF6I1lMITy10pZ5w6KD8iYXah9aCw==",
   "signed": true,
-  "signature": "mXS66hCnDsE1n2EWE9jK8rVUEL27C+PhwFClbQmF6aB5LGAWRSGhACO4cK9xPa7pvOZw+lrU5jMQscx68HztCg=="
+  "signature": "NAQoHUyyWzrxVdsEyvEr8UE49xzZEqntPUxMvFMZ80XRfZuyhLfZatSW2xFwQKyELAHwKDhocqUlXosW/9lyCQ=="
 }

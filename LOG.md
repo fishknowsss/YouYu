@@ -1,8 +1,8 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.4](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.4)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.5](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.5)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.5.5 待发布
+## 2.5.5 客户端改动
 
 - Windows 主窗修正负坐标读写漂移，隐藏和休眠重建时按显示器身份、可用工作区和原位置恢复。桌宠贴边按物理像素对齐，跨屏拖动中断后释放鼠标捕获。负坐标实窗连续定位 20 次、偏离中心后重建 10 次及桌宠拖动、穿透、菜单定位均通过。
 - 专业视图按固定标题栏下方的高度缩放，宽窗标志随内容居中对齐，开关圆点在缩放时保持居中。Windows 实机为单屏 1920×1080、100%。双端样式在本机 Chromium 覆盖六页、明暗主题和 100%–200% 五档缩放，多屏排列与拔插用模拟数据，混合 DPI 双屏仍需实机复核。
@@ -63,6 +63,8 @@
 - Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
+
+- [2.5.5](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.5) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52864668780)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52866233718)。
 
 - [2.5.4](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.4) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52767704530)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52771084991)。
 
