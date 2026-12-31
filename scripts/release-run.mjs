@@ -14,6 +14,7 @@ import {
   waitFor,
   publicationChecks,
   publicationJobs,
+  confirmRecheck,
   publishedRevision,
   platforms as desktops
 } from './release-actions.mjs';
@@ -269,8 +270,7 @@ export async function release(client, dir) {
         install: () => run('install', 'verify-installers', state.stage, {}, installers)
       };
       const receipts = await together(...pending.map((key) => checks[key]()));
-      if (receipts.some((r) => !(Date.parse(r.run_started_at) >= publishedRevision(info))))
-        throw new Error('补验早于最新公开资产，不能沿用');
+      for (const receipt of receipts) confirmRecheck(info, receipt);
     }
     exact(state.stage);
     const sealed = await candidate({ version, releaseDir: 'release' });

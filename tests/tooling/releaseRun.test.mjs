@@ -1,6 +1,12 @@
 import { it, expect } from 'vitest';
 import { requireSource, releaseNotes } from '../../scripts/release-run.mjs';
-import { confirmJobs, verifyRun, repository, pendingPublicationChecks } from '../../scripts/release-actions.mjs';
+import {
+  confirmJobs,
+  confirmRecheck,
+  verifyRun,
+  repository,
+  pendingPublicationChecks
+} from '../../scripts/release-actions.mjs';
 
 const client = 'a'.repeat(40);
 const other = 'b'.repeat(40);
@@ -60,6 +66,21 @@ it('resumes only the failed public gate and rechecks any already dispatched rece
   expect(pending()).toEqual([]);
   state.runs.verify = 8;
   expect(pending()).toEqual(['verify']);
+});
+
+it('rejects a stale platform in a successful installer recheck after a partial rerun', () => {
+  const { release, jobs, at } = published();
+  const receipt = {
+    run_started_at: at(38),
+    run_attempt: 2,
+    jobs: jobs.slice(4).map((j) => ({ ...j, run_attempt: 2 }))
+  };
+  confirmRecheck(release, receipt);
+  const [mac, windows] = receipt.jobs;
+  for (const change of [{ run_attempt: 1 }, { started_at: at(30) }, { completed_at: null }, { conclusion: 'skipped' }])
+    expect(() => confirmRecheck(release, { ...receipt, jobs: [mac, { ...windows, ...change }] })).toThrow();
+  release.assets[0].updated_at = at(39);
+  expect(() => confirmRecheck(release, receipt)).toThrow();
 });
 
 it('never credits a changed release, a skipped platform or an unrelated attempt', () => {

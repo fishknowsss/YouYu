@@ -96,6 +96,24 @@ export function publishedRevision(release) {
   return newest;
 }
 
+function passedSince(job, since) {
+  const start = Date.parse(job.started_at);
+  return job.conclusion === 'success' && start >= since && Date.parse(job.completed_at) >= start;
+}
+
+// GitHub's latest jobs may include a successful platform from an earlier attempt.
+export function confirmRecheck(release, run) {
+  const start = Date.parse(run.run_started_at);
+  if (
+    !(start >= publishedRevision(release)) ||
+    !Number.isSafeInteger(run.run_attempt) ||
+    run.run_attempt < 1 ||
+    !run.jobs.length ||
+    run.jobs.some((j) => j.run_attempt !== run.run_attempt || !passedSince(j, start))
+  )
+    throw new Error('补验任务与当前尝试或最新公开资产不符');
+}
+
 // A failed parent can contain successful read-only jobs. Never inherit a result
 // from a different attempt, or one that predates the current public files.
 export function pendingPublicationChecks(state, release, run, { jobs, total_count }) {
@@ -134,16 +152,7 @@ export function pendingPublicationChecks(state, release, run, { jobs, total_coun
     throw new Error('公开版本与发布任务不符');
   const newest = publishedRevision(release);
   return Object.keys(followups).filter(
-    (key) =>
-      state.runs[key] ||
-      !followups[key].every((name) => {
-        const job = named(name);
-        return (
-          job.conclusion === 'success' &&
-          Date.parse(job.started_at) >= newest &&
-          Date.parse(job.completed_at) >= Date.parse(job.started_at)
-        );
-      })
+    (key) => state.runs[key] || !followups[key].every((name) => passedSince(named(name), newest))
   );
 }
 
@@ -163,7 +172,7 @@ export async function waitFor(id, file, sha, branch = 'main', required = []) {
       await sleep(8000);
       continue;
     }
-    const { jobs } = await api('actions/runs/' + id + '/jobs?filter=latest&per_page=100');
+    const { jobs, total_count } = await api('actions/runs/' + id + '/jobs?filter=latest&per_page=100');
     if (run.conclusion !== 'success') {
       const bad = jobs.filter((j) => j.conclusion === 'failure');
       for (const j of bad) console.error(j.html_url, j.steps?.find((s) => s.conclusion === 'failure')?.name);
@@ -192,14 +201,19 @@ export async function waitFor(id, file, sha, branch = 'main', required = []) {
       }
       throw new Error('检查失败，保留现场 ' + run.html_url);
     }
-    if (!jobs.length || jobs.some((j) => j.head_sha !== sha || j.run_id !== id || j.status !== 'completed'))
+    if (
+      run.id !== id ||
+      !jobs.length ||
+      total_count !== jobs.length ||
+      jobs.some((j) => j.head_sha !== sha || j.run_id !== id || j.status !== 'completed')
+    )
       throw new Error('任务来源无效');
     if (file === 'validate') {
       const full = validatedDesktop(run, jobs, sha, 'push');
       if (required.includes('desktop') && !full) throw new Error('需要完整双端验证');
     } else confirmJobs(jobs, required);
     console.log('Verified', run.html_url, jobs.length);
-    return run;
+    return { ...run, jobs };
   }
   throw new Error('等待工作流超时 ' + id);
 }
