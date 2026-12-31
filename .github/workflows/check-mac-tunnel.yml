@@ -7,6 +7,10 @@ on:
         description: Confirm temporary system TUN on a hosted Mac for this exact validated main SHA
         type: string
         required: true
+      validation:
+        description: Exact Validate push run to wait for before XPC and TUN
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
     steps:
-      - name: Require the exact validated main commit and a disposable runner
+      - name: Require the exact main commit and a disposable runner
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -29,8 +33,6 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" |
-            jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_sha==$sha and .status=="completed" and .conclusion=="success")'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -48,6 +50,11 @@ jobs:
         run: npm run release:prepare -- mac-tunnel
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Require every desktop job on this exact main push before preparing XPC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATION_RUN: ${{ inputs.validation }}
+        run: node scripts/tunnel-gate.mjs
       - name: Use a disposable XPC caller with the release service and core
         run: bash scripts/prepare-mac-tunnel-test.sh
       - name: Verify system XPC, tunnel traffic and cleanup

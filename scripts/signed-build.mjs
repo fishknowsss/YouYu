@@ -56,6 +56,8 @@ async function fetchBuild(build) {
     )
   );
   const name = artifactName(run, sha, tag);
+  if (process.env.YOUYU_BUILD_ATTEMPT !== undefined && String(run.run_attempt) !== process.env.YOUYU_BUILD_ATTEMPT)
+    throw new Error('封存产物与锁定的构建尝试不符');
   const dest = join(root, 'release');
   await lstat(dest).then(
     () => {

@@ -79,10 +79,11 @@ export function confirmJobs(jobs, required) {
 }
 
 export const platforms = ['macos-15', 'windows-latest'];
+export const installerJobs = [...platforms.map((os) => 'desktop (' + os + ')'), 'updates (windows-latest)'];
 const publishJobs = ['publish', ...platforms.map((os) => 'origins / probe (' + os + ')')];
 const followups = {
   verify: ['published / verify'],
-  install: platforms.map((os) => 'installers / desktop (' + os + ')')
+  install: installerJobs.map((name) => 'installers / ' + name)
 };
 export const publicationJobs = [...publishJobs, ...Object.values(followups).flat()];
 
@@ -169,7 +170,7 @@ export async function waitFor(id, file, sha, branch = 'main', required = []) {
     const run = await api('actions/runs/' + id);
     verifyRun(run, sha, file, branch);
     if (run.status !== 'completed') {
-      await sleep(8000);
+      await sleep(5000);
       continue;
     }
     const { jobs, total_count } = await api('actions/runs/' + id + '/jobs?filter=latest&per_page=100');

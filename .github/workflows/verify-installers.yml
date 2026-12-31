@@ -14,23 +14,27 @@ jobs:
         os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
-    env:
+    env: &runtime
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
           package-manager-cache: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      - &go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: native/mygo/go.mod
           cache-dependency-path: native/mygo/go.sum
-      - name: Verify all historical fixtures, signed bases and the current release
+      - &fetch
+        name: Verify all historical fixtures, signed bases and the current release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,9 +43,19 @@ jobs:
           go -C native/mygo mod download & modules=$!
           node scripts/verify-installers.mjs fetch
           wait "$modules"
-      - name: Reconstruct and resume each signed direct update and reject wrong bases
-        run: node scripts/verify-installers.mjs replay
-      - name: Verify the Mac image and rollback or unpack the exact Windows installer
+      - name: Verify Mac distribution and direct updates in separate processes
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify-installers.mjs replay & updates=$!
+          node scripts/verify-installers.mjs install & distribution=$!
+          failed=0
+          wait "$updates" || failed=1
+          wait "$distribution" || failed=1
+          exit "$failed"
+      - name: Unpack the exact Windows installer
+        if: runner.os == 'Windows'
         run: node scripts/verify-installers.mjs install
       - name: Public Windows installer, replacement, upgrade and rollback
         if: runner.os == 'Windows'
@@ -82,3 +96,16 @@ jobs:
           go -C native/mygo run ../../scripts/desktop-ci_windows.go published-legacy
       - name: Verify real download, 1 MiB interruption, mirror-only and GitHub-only recovery
         run: node scripts/verify-installers.mjs channel
+
+  updates:
+    name: updates (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env: *runtime
+    steps:
+      - *checkout
+      - *node
+      - *go
+      - *fetch
+      - name: Reconstruct and resume each signed direct update and reject wrong bases
+        run: node scripts/verify-installers.mjs replay

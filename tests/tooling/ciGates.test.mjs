@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validatedDesktop } from '../../scripts/desktop-gate.mjs';
+import { waitForDesktop } from '../../scripts/tunnel-gate.mjs';
 import { inputId } from '../../scripts/ci-inputs.mjs';
 import { checkGoEvents } from '../../scripts/go-test.mjs';
 
@@ -36,6 +37,37 @@ describe('desktop release gate', () => {
     expect(() => validatedDesktop({ ...run, head_branch: 'fix/x' }, jobs, 'abc', 'push')).toThrow();
     expect(() => validatedDesktop(run, jobs, 'other', 'push')).toThrow();
     expect(() => validatedDesktop({ ...run, conclusion: 'failure' }, jobs, 'abc', 'push')).toThrow();
+  });
+  it('waits for a complete pinned push before TUN and checks main again after preparation', async () => {
+    const sha = 'a'.repeat(40);
+    const complete = {
+      ...run,
+      head_sha: sha,
+      run_attempt: 1,
+      path: '.github/workflows/validate.yml',
+      head_repository: { full_name: 'fishknowsss/YouYu' }
+    };
+    const matrix = jobs.map((j) => ({ ...j, head_sha: sha }));
+    const verify = (data = matrix, final = complete, tip = sha) => {
+      const responses = [
+        { ...complete, status: 'in_progress' },
+        complete,
+        { jobs: data, total_count: data.length },
+        final,
+        { sha: tip }
+      ];
+      return waitForDesktop(
+        sha,
+        17,
+        async () => responses.shift(),
+        async () => {}
+      );
+    };
+    await expect(verify()).resolves.toBeUndefined();
+    await expect(verify(matrix.slice(0, 2))).rejects.toThrow();
+    await expect(verify(matrix.slice(0, -1))).rejects.toThrow();
+    await expect(verify(matrix, { ...complete, run_attempt: 2 })).rejects.toThrow();
+    await expect(verify(matrix, complete, 'b'.repeat(40))).rejects.toThrow();
   });
   it('does not treat a successful scoped workflow as desktop evidence', () => {
     const scoped = [...general, { ...job('desktop (matrix)'), conclusion: 'skipped' }];
