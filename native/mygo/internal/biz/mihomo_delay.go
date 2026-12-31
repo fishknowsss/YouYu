@@ -268,19 +268,18 @@ func (m *MihomoProcess) confirmNodeDelay(ctx context.Context, generation uint64,
 		return false, context.Canceled
 	}
 	delete(m.pendingDelays, name)
-	if reqErr == controllerStatus(http.StatusConflict) || reqErr == controllerStatus(http.StatusNotFound) {
+	// The delay endpoint reports failed probes as 503/504. Controller errors
+	// and incomplete replies are not evidence that the second target is down.
+	failed := reqErr == controllerStatus(http.StatusServiceUnavailable) || reqErr == controllerStatus(http.StatusGatewayTimeout)
+	expired := ctx.Err() == context.DeadlineExceeded && errors.Is(reqErr, context.DeadlineExceeded)
+	measured := reqErr == nil && res.Delay > 0 && ctx.Err() == nil
+	if ctx.Err() == context.Canceled || prev.ms <= 0 || prev.successes <= 0 || (!measured && !failed && !expired) {
 		return false, context.Canceled
-	}
-	if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
-		return false, ctxErr
-	}
-	if prev.ms <= 0 || prev.successes <= 0 {
-		return false, nil
 	}
 	next := prev
 	next.checkedAt = time.Now().UnixNano()
 	next.targets = max(prev.targets+1, 2)
-	if ctx.Err() == nil && reqErr == nil && res.Delay > 0 && res.Delay < timeoutMs {
+	if measured && res.Delay < timeoutMs {
 		next.successes = prev.successes + 1
 		next.provisional = false
 		next.ms = (prev.ms*prev.successes + res.Delay + next.successes/2) / next.successes

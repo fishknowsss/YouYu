@@ -175,6 +175,10 @@ func TestAutoBatchObsoleteConfirmations(t *testing.T) {
 	}{
 		{"changed", http.StatusConflict, ""},
 		{"removed", http.StatusNotFound, ""},
+		{"busy", http.StatusTooManyRequests, ""},
+		{"controller-error", http.StatusInternalServerError, ""},
+		{"empty-response", http.StatusOK, ""},
+		{"target-unavailable", http.StatusServiceUnavailable, "First"},
 		{"target-down", http.StatusGatewayTimeout, "First"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,13 +198,14 @@ func TestAutoBatchObsoleteConfirmations(t *testing.T) {
 			nodes := []ProxyNode{{Name: "First"}, {Name: "Busy"}, {Name: "Other"}}
 			m := &MihomoProcess{
 				httpClient:         ctrl.Client(),
-				delayCache:         map[string]nodeDelay{"Busy": {ms: 1, successes: 2, targets: 2, checkedAt: time.Now().UnixNano()}},
+				delayCache:         map[string]nodeDelay{},
 				pendingDelays:      map[string]context.Context{},
 				customDelayTargets: []string{"http://probe.invalid/a", "http://probe.invalid/b"},
 				ports:              RuntimePorts{ControllerPort: ctrl.Listener.Addr().(*net.TCPAddr).Port},
 				catalog:            &nodeCatalog{rows: nodes},
 			}
 			m.ConfigureDelayTest("auto", 1500)
+			m.delayCache["Busy"] = nodeDelay{ms: 1, successes: 2, targets: 2, checkedAt: time.Now().UnixNano()}
 			got, err := m.chooseFrom(t.Context(), nodes, NodeSelectionPolicy{passive: true})
 			if err != nil || got != tc.want {
 				t.Fatalf("chose %q, want %q, err=%v", got, tc.want, err)
