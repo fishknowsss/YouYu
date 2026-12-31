@@ -396,8 +396,10 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode, polic
 	if len(nodes) == 0 {
 		return "", nil
 	}
-	if best := m.pickBest(nodes, policy, false); best != "" {
-		return best, nil
+	if !policy.passive {
+		if best := m.pickBest(nodes, policy, false); best != "" {
+			return best, nil
+		}
 	}
 	policy.order(nodes)
 	scoped, generation, release := m.probeSession(ctx)
@@ -409,11 +411,11 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode, polic
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
-			confirmed, secondTargetDown := m.autoBatch(scoped, generation, batch, turn, targets, timeoutMs)
+			tested, confirmed, secondTargetDown := m.autoBatch(scoped, generation, batch, turn, targets, timeoutMs)
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
-			best := m.pickBest(batch, policy, !confirmed)
+			best := m.pickBest(tested, policy, !confirmed)
 			if best == "" {
 				continue
 			}
@@ -442,7 +444,7 @@ type autoCandidate struct {
 // Spread the first pass across endpoints, then run a lightweight confirmation
 // pass on the fastest passing candidates to reject intermittent TLS timeouts
 // that succeeded only by chance on one endpoint.
-func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int, targets []string, timeoutMs int) (confirmedAny bool, secondTargetDown bool) {
+func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int, targets []string, timeoutMs int) (tested []ProxyNode, confirmedAny bool, secondTargetDown bool) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	done := make(chan autoCandidate, len(batch))
@@ -477,7 +479,14 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 		}
 	}
 	if len(passed) == 0 || parent.Err() != nil {
-		return false, false
+		return nil, false, false
+	}
+	// A canceled request can leave a previous success in the cache.
+	// Only this round's successful probes can qualify for a switch.
+	for _, node := range batch {
+		if slices.ContainsFunc(passed, func(c autoCandidate) bool { return c.name == node.Name }) {
+			tested = append(tested, node)
+		}
 	}
 	slices.SortStableFunc(passed, func(a, b autoCandidate) int { return a.ms - b.ms })
 	if len(passed) > autoBatchConfirmLimit {
@@ -519,7 +528,7 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 	if !confirmedAny && len(targets) > 1 && len(passed) >= 2 && len(failedTargets) == 1 {
 		secondTargetDown = true
 	}
-	return confirmedAny, secondTargetDown
+	return tested, confirmedAny, secondTargetDown
 }
 
 // Only the active automatic choice can commit. The lifecycle lock is

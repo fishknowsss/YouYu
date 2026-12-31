@@ -256,7 +256,38 @@ try {
     '\ttunnel.OnRunning()\n\tif os.Getenv("YOUYU_MANAGED_STDIN") == "1" {\n\t\tfmt.Println("YouYu listeners ready")\n\t}'
   ]);
   patchSource(
+    'transport/anytls/session/client.go',
+    ['"context"', '"container/list"\n\t"context"'],
+    ['idleSessionLock sync.Mutex', 'idleSessionLock sync.Mutex\n\tpending list.List'],
+    [
+      /\tsession = c\.getIdleSession\(\)\n\tif session == nil \{\n\t\tsession, err = c\.createSession\(ctx\)\n\t\}/,
+      '\tfresh := ctx.Value(freshSessionKey{}) == true\n\tsession, err = c.acquire(ctx, fresh)'
+    ],
+    [
+      /\tstream\.dieHook = func\(\) \{[\s\S]*?\n\t\}\n\n\treturn stream, nil/,
+      `	stream.dieHook = func() {
+		if fresh {
+			session.Close()
+		} else {
+			c.recycle(session)
+		}
+	}
+
+	return stream, nil`
+    ],
+    ['getIdleSession() (idle *Session) {\n\tc.idleSessionLock.Lock()', 'getIdleSessionLocked() (idle *Session) {'],
+    ['\tc.idleSessionLock.Unlock()\n\treturn\n}', '\treturn\n}'],
+    [
+      'sessionToClose := make([]*Session, 0, c.idleSession.Len())\n\n\tc.idleSessionLock.Lock()',
+      'c.idleSessionLock.Lock()\n\tsessionToClose := make([]*Session, 0, c.idleSession.Len())'
+    ]
+  );
+  patchSource(
     'hub/route/proxies.go',
+    [
+      '"github.com/metacubex/mihomo/tunnel"',
+      '"github.com/metacubex/mihomo/transport/anytls/session"\n\t"github.com/metacubex/mihomo/tunnel"'
+    ],
     [
       'func getProxies(w http.ResponseWriter, r *http.Request) {',
       'func getProxies(w http.ResponseWriter, r *http.Request) {\n\tif r.URL.Query().Get("view") == "youyu" {\n\t\tgetDesktopCatalog(w, r)\n\t\treturn\n\t}'
@@ -268,6 +299,7 @@ try {
     [
       '\tdelay, err := proxy.URLTest(ctx, url, expectedStatus)',
       `	if query.Get("view") == "youyu" {
+		ctx = session.WithFreshSession(ctx)
 		proxy = desktopProbeProxy(proxy, query.Get("ifProviders"))
 		if proxy == nil {
 			render.Status(r, http.StatusConflict)
@@ -387,6 +419,7 @@ try {
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
     'On macOS youyu_parent_darwin.go terminates a managed core when its desktop lifetime pipe closes.',
+    'AnyTLS returns idle sessions to pending dials on the same client. Desktop latency checks use independent sessions.',
     'adapter/outboundgroup/parser.go lets hidden URLTest groups opt into shared probe history without a second scheduled sweep.',
     'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
     'hub/executor/executor.go signals readiness after the tunnel starts handling user traffic. Configuration changes use the authenticated API.',

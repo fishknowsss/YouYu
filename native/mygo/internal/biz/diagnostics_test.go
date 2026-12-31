@@ -232,3 +232,28 @@ func TestDiagnosticsSpaceUsernameAndExportTargetIPRedaction(t *testing.T) {
 		t.Fatalf("exported diagnostics corrupted non-sensitive metadata:\n%s", report)
 	}
 }
+
+func TestSessionTimeoutExport(t *testing.T) {
+	s := isolatedService(t, t.TempDir())
+	st := defaultSettings()
+	st.Strategy, st.SelectedNode = "manual", "private-node"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	for _, detail := range []string{
+		"failed to create session: dial tcp 192.0.2.11:6767: i/o timeout",
+		"failed to create session: context deadline exceeded",
+		"failed to create session: connection refused",
+		"dial tcp 192.0.2.15:443: i/o timeout",
+	} {
+		s.kernelLogs.Append("[TCP] dial private-node --> private.example:443 error: " + detail)
+	}
+	raw, err := s.Execute(t.Context(), "exportDiagnostics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := raw.(DiagnosticExportPayload).Text
+	if !strings.Contains(text, "选点策略: 手动") || !strings.Contains(text, "代理新会话超时 2 条，其中连接节点 TCP 超时 1 条") || containsAny(text, "private", "192.0.2.") {
+		t.Fatal(text)
+	}
+}

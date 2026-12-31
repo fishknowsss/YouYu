@@ -248,12 +248,27 @@ func (s *Service) recoverFailedRoute(node string, at int64, jitter ...bool) {
 	}
 	s.stateMu.Lock()
 	allowed := !s.installing && !s.sleeping && s.lastNode == node
+	tunnel := s.tunnelActive
 	s.stateMu.Unlock()
-	if !allowed {
+	if !allowed || s.stopRequested.Load() || time.Since(time.UnixMilli(at)) > 15*time.Second {
 		return
 	}
 	st, err := s.settings.Read()
-	if err != nil || !st.AutoFailover || st.Strategy != "auto" || st.Mode == "direct" {
+	if err != nil || st.Mode == "direct" {
+		return
+	}
+	if tunnel && st.TUNEnabled && s.platform.PlatformName() == "win32" {
+		ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+		defer cancel()
+		changed, err := s.reconcileTunnelUplinkLocked(ctx)
+		if changed {
+			s.logs.Append("已更新隧道出口网卡，保留原节点")
+		}
+		if err != nil || changed {
+			return
+		}
+	}
+	if !st.AutoFailover || st.Strategy != "auto" {
 		return
 	}
 	avoid := s.mihomo.recoveryCandidates(node, at, time.Now())

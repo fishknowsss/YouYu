@@ -187,6 +187,18 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 	if st != nil {
 		fmt.Fprintf(&buf, "IPv6 %t  系统 DNS 回退 %t  广告拦截 %t  局域网 %t  AI %s\r\n", st.IPv6Enabled, st.DNSSystemFallback, st.AdBlockEnabled, st.AllowLan, st.AIExit)
 	}
+	if st != nil && st.TUNEnabled && s.isRunning() && s.platform.PlatformName() == "win32" {
+		bound := s.mihomo.LoadedInterface()
+		uplink, err := s.mihomo.readPhysicalUplink(ctx)
+		switch {
+		case err != nil || bound == "" || uplink == "":
+			buf.WriteString("无法核对 TUN 出口网卡\r\n")
+		case bound != uplink:
+			buf.WriteString("TUN 绑定网卡与当前物理出口不一致\r\n")
+		default:
+			buf.WriteString("TUN 绑定网卡与当前物理出口一致\r\n")
+		}
+	}
 	deep := s.recording.until.Load() != 0
 	if deep {
 		_, err := s.captureDiagnostics(ctx, false)
@@ -227,10 +239,24 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 			}
 		}
 	}
+	entries := s.kernelLogs.Snapshot(0).Entries
+	var sessions, dialTimeouts int
+	for _, line := range entries {
+		_, detail, ok := strings.Cut(line.Message, " error: failed to create session: ")
+		if ok && containsAny(detail, "timeout", "deadline exceeded") {
+			sessions++
+			if strings.HasPrefix(detail, "dial tcp ") {
+				dialTimeouts++
+			}
+		}
+	}
+	if sessions != 0 {
+		fmt.Fprintf(&buf, "最近 %d 条内核日志中，代理新会话超时 %d 条，其中连接节点 TCP 超时 %d 条（含重试）\r\n", len(entries), sessions, dialTimeouts)
+	}
 	if includeConnections || deep {
 		var failures upstreamErrors
 		buf.WriteString("近期内核日志\r\n")
-		for _, line := range s.kernelLogs.Snapshot(0).Entries {
+		for _, line := range entries {
 			message := line.Message
 			failures.observe(message)
 			if !includeConnections {

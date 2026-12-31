@@ -2,7 +2,9 @@
 package tunnel
 
 import (
+	"errors"
 	"maps"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -154,7 +156,7 @@ func (d desktopDial) finish(proxy C.Proxy, conn C.Conn, err error) {
 		total.SquaredMS += ms * ms
 	} else {
 		total.Failed++
-		if os.IsTimeout(err) {
+		if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
 			total.Timeout++
 		}
 	}

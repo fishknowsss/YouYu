@@ -13,23 +13,40 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func uplinkSource(row *windows.MibUnicastIpAddressRow) netip.Addr {
+	if row.SkipAsSource != 0 || row.DadState != windows.IpDadStatePreferred {
+		return netip.Addr{}
+	}
+	switch row.Address.Family {
+	case windows.AF_INET:
+		// SOCKADDR_INET is a union exposed as its largest member.
+		return netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)).Addr)
+	case windows.AF_INET6:
+		return netip.AddrFrom16(row.Address.Addr)
+	}
+	return netip.Addr{}
+}
+
+// A default route can survive an expired DHCP lease or precede address assignment.
+func hasUplinkSource(luid uint64, family uint16, rows []windows.MibUnicastIpAddressRow) bool {
+	for i := range rows {
+		row := &rows[i]
+		if row.InterfaceLuid == luid && row.Address.Family == family && uplinkSource(row).IsGlobalUnicast() {
+			return true
+		}
+	}
+	return false
+}
+
 // A DHCP change can keep the NIC, network GUID and gateway unchanged.
 func uplinkAddresses(luid uint64, rows []windows.MibUnicastIpAddressRow) []string {
 	var addresses []string
-	for _, row := range rows {
-		if row.InterfaceLuid != luid || row.SkipAsSource != 0 || row.DadState != windows.IpDadStatePreferred {
+	for i := range rows {
+		row := &rows[i]
+		if row.InterfaceLuid != luid {
 			continue
 		}
-		var ip netip.Addr
-		switch row.Address.Family {
-		case windows.AF_INET:
-			// Address is a SOCKADDR_INET union, exposed as its largest member.
-			ip = netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)).Addr)
-		case windows.AF_INET6:
-			ip = netip.AddrFrom16(row.Address.Addr)
-		default:
-			continue
-		}
+		ip := uplinkSource(row)
 		if !ip.IsGlobalUnicast() {
 			continue
 		}
@@ -53,6 +70,12 @@ func defaultUplink() (name, signature string, err error) {
 		return
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
+	var addresses *windows.MibUnicastIpAddressTable
+	var rows []windows.MibUnicastIpAddressRow
+	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addresses) == nil {
+		defer windows.FreeMibTable(unsafe.Pointer(addresses))
+		rows = unsafe.Slice(&addresses.Table[0], addresses.NumEntries)
+	}
 	best := ^uint64(0)
 	var luid uint64
 	for _, route := range table.Rows() {
@@ -78,7 +101,10 @@ func defaultUplink() (name, signature string, err error) {
 		if _, invalid := ValidatePhysicalInterface(alias); invalid != nil {
 			continue
 		}
-		family := route.NextHop.Family
+		family := route.DestinationPrefix.Prefix.Family
+		if rows != nil && !hasUplinkSource(route.InterfaceLuid, family, rows) {
+			continue
+		}
 		ip := windows.MibIpInterfaceRow{Family: family, InterfaceLuid: route.InterfaceLuid}
 		if windows.GetIpInterfaceEntry(&ip) != nil || ip.Connected == 0 {
 			continue
@@ -99,10 +125,8 @@ func defaultUplink() (name, signature string, err error) {
 	if name == "" {
 		return "", "[]", errors.New("请先连接可用的物理网络")
 	}
-	var addresses *windows.MibUnicastIpAddressTable
-	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addresses) == nil {
-		defer windows.FreeMibTable(unsafe.Pointer(addresses))
-		signature += fmt.Sprint(uplinkAddresses(luid, unsafe.Slice(&addresses.Table[0], addresses.NumEntries)))
+	if rows != nil {
+		signature += fmt.Sprint(uplinkAddresses(luid, rows))
 	}
 	return
 }
@@ -163,9 +187,12 @@ func sampleNetworkChanges(ctx context.Context, events <-chan struct{}, sample fu
 			stable = time.After(750 * time.Millisecond)
 			continue
 		case <-stable:
+			stable, limit = nil, nil
 		case <-limit:
+			// The last notification can precede DHCP completion. Keep the
+			// final quiet-period reading even after a forced sample.
+			limit = nil
 		}
-		stable, limit = nil, nil
 		if ctx.Err() == nil {
 			sample()
 		}

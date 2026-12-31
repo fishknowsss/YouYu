@@ -272,6 +272,25 @@ func (s *Service) rebindProxy(ctx context.Context) error {
 	return nil
 }
 
+// A healthy relay can outlive its physical uplink. Reload only when the
+// accepted configuration is still bound to another interface.
+func (s *Service) reconcileTunnelUplinkLocked(ctx context.Context) (bool, error) {
+	current, err := s.mihomo.readPhysicalUplink(ctx)
+	if err != nil {
+		return false, err
+	}
+	if current == "" {
+		return false, errors.New("请先连接可用的物理网络")
+	}
+	if current == s.mihomo.LoadedInterface() {
+		return false, nil
+	}
+	if err := s.rebindLocked(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Service) rebindLocked(ctx context.Context) error {
 	opCtx, done := s.withOperation(ctx, nil)
 	defer done()

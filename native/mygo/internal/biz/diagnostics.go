@@ -500,6 +500,7 @@ type DiagnosticReportInput struct {
 	Architecture       string
 	OSRelease          string
 	Features           *FeatureSettings
+	Mode, Strategy     string
 	Ports              RuntimePorts
 	LastError          string
 	Logs               []string
@@ -533,6 +534,8 @@ func BuildDiagnosticReport(in DiagnosticReportInput) string {
 		lines = append(lines, "无法读取网络设置")
 	} else {
 		lines = append(lines,
+			"模式: "+toSafeDiagnosticLine(in.Mode)+"  选点策略: "+StrategyLabels[in.Strategy],
+			"自动故障切换: "+fmtBool(in.Features.AutoFailover)+"  仅收藏: "+fmtBool(in.Features.AutoFavoritesOnly),
 			"系统代理: "+fmtBool(in.Features.SystemProxyEnabled),
 			"广告拦截: "+fmtBool(in.Features.AdBlockEnabled),
 			"DNS 增强: "+fmtBool(in.Features.DNSEnhanced),
@@ -544,7 +547,7 @@ func BuildDiagnosticReport(in DiagnosticReportInput) string {
 	if strings.TrimSpace(in.LastError) != "" {
 		lastErr = safeLine(in.LastError)
 	}
-	lines = append(lines, "最近错误: "+lastErr, "", "日志:")
+	lines = append(lines, "最近操作错误: "+lastErr, "", "日志:")
 	if len(in.Logs) == 0 {
 		lines = append(lines, "（无）")
 	} else {

@@ -260,3 +260,35 @@ func TestLiveDisableTunnelReloadFailure(t *testing.T) {
 		t.Fatal("unconfirmed tunnel left running")
 	}
 }
+
+type windowsHandoff struct{ *handoffNetwork }
+
+func (windowsHandoff) PlatformName() string { return "win32" }
+
+func TestLiveMissedTunnelHandoff(t *testing.T) {
+	s, f := localDelivery(t)
+	p := windowsHandoff{&handoffNetwork{privateNetwork: s.platform.(*privateNetwork), uplink: "en0"}}
+	s.platform, s.mihomo.platform = p, p
+	var starts atomic.Int32
+	s.opts.TunnelCall = func(_ context.Context, op string, _ TunnelTarget) error {
+		if op == "start" || op == "resume" {
+			starts.Add(1)
+		}
+		return nil
+	}
+	callSnapshot(t, s, "saveSettings", `[{"tunEnabled":true,"systemProxyEnabled":false}]`)
+	callSnapshot(t, s, "start", "[]")
+	before := s.mihomo.tunnelTarget()
+	p.uplink = "en9"
+	s.recoverFailedRoute("chosen", time.Now().UnixMilli())
+	var cfg struct {
+		Interface string `json:"interface-name"`
+	}
+	if err := s.mihomo.ctrlRequest(t.Context(), http.MethodGet, "/configs", nil, &cfg); err != nil || cfg.Interface != p.uplink || s.mihomo.LoadedInterface() != p.uplink {
+		t.Fatalf("after missed notice core still bound to %q: %v", cfg.Interface, err)
+	}
+	snap := callSnapshot(t, s, "getSnapshot", "[]")
+	if snap.CurrentNode != "chosen" || snap.Strategy != "manual" || s.mihomo.tunnelTarget() != before || f.original.Load() != 1 || starts.Load() != 1 || p.claims.Load() != 0 {
+		t.Fatalf("rebind changed route, ports, proxy or subscription: %s, %s, starts=%d", snap.CurrentNode, snap.Strategy, starts.Load())
+	}
+}

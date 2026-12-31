@@ -40,6 +40,12 @@ func TestWindowsUplinkAddressChanges(t *testing.T) {
 	if slices.Equal(before, uplinkAddresses(9, rows)) {
 		t.Fatal("missed a new DHCP address on the same network")
 	}
+	linkLocal := address(33)
+	(*windows.RawSockaddrInet4)(unsafe.Pointer(&linkLocal.Address)).Addr = [4]byte{169, 254, 1, 33}
+	rows[4] = linkLocal
+	if hasUplinkSource(9, windows.AF_INET, rows) || !hasUplinkSource(9, windows.AF_INET6, rows) || !hasUplinkSource(10, windows.AF_INET, rows) {
+		t.Fatal("selected IPv4 egress without a usable source address")
+	}
 }
 
 func TestWindowsNetworkChangeBurst(t *testing.T) {
@@ -67,6 +73,29 @@ func TestWindowsNetworkChangeBurst(t *testing.T) {
 		synctest.Wait()
 		if samples.Load() != 2 {
 			t.Fatal("sampled after stop")
+		}
+	})
+}
+
+func TestWindowsNetworkChangeAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		events := make(chan struct{})
+		var samples atomic.Int32
+		go sampleNetworkChanges(ctx, events, func() { samples.Add(1) })
+		for range 6 {
+			events <- struct{}{}
+			time.Sleep(500 * time.Millisecond)
+		}
+		synctest.Wait()
+		if samples.Load() != 1 {
+			t.Fatal("missed forced route sample")
+		}
+		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
+		if samples.Load() != 2 {
+			t.Fatal("missed stable addresses after forced route sample")
 		}
 	})
 }

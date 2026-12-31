@@ -37,6 +37,7 @@ export async function testArchive(source, runPackages) {
           'TestYouYuPersistentPairs',
           'TestYouYuActiveSessions',
           'TestYouYuUpdate',
+          'TestYouYuAnyTLS',
           'TestYouYuDialFailures',
           'TestYouYuMemory',
           'TestYouYuWireGuard',

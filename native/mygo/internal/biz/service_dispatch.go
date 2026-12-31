@@ -832,7 +832,8 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		includeConnections := len(args) == 1 && stringArg(args[0]) == "connections"
 		status, lastErr, _, _ := s.snapshotStatus()
 		var features *FeatureSettings
-		if settings, readErr := s.settings.Read(); readErr == nil {
+		settings, readErr := s.settings.Read()
+		if readErr == nil {
 			features = &settings.FeatureSettings
 		}
 		logs, count, dropped := s.logs.report(includeConnections)
@@ -846,6 +847,8 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			Architecture:       runtime.GOARCH,
 			OSRelease:          s.platform.OSRelease(),
 			Features:           features,
+			Mode:               settings.Mode,
+			Strategy:           settings.Strategy,
 			Ports:              s.mihomo.Ports(),
 			LastError:          lastErr,
 			Logs:               logs,

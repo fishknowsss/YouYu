@@ -215,8 +215,12 @@ func (s *Service) repairSession(ctx context.Context, st AppSettings, tunnel bool
 		s.repairStep("检查系统代理和隧道", "系统代理归属检查通过")
 	}
 	if tunnel {
-		if _, err := s.mihomo.readPhysicalUplink(ctx); err != nil {
+		changed, err := s.reconcileTunnelUplinkLocked(ctx)
+		if err != nil {
 			return err
+		}
+		if changed {
+			s.repairStep("检查系统代理和隧道", "已更新隧道出口网卡")
 		}
 		if err := s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget()); err != nil {
 			if ctx.Err() != nil {

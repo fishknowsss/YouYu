@@ -4,6 +4,7 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -229,7 +230,7 @@ func TestYouYuDialCountersFollowRealExit(t *testing.T) {
 	sel.next = b
 	d.finish(sel, desktopTestConn{route: C.Chain{"A", "AI"}}, nil)
 	d.finish(sel, nil, context.DeadlineExceeded)
-	beginDesktopDial(sel).finish(sel, nil, context.DeadlineExceeded)
+	beginDesktopDial(sel).finish(sel, nil, fmt.Errorf("failed to create session: %w", context.DeadlineExceeded))
 	totals := ReadDesktopDials()
 	if len(totals) != 2 || totals["A"].Success != 1 || totals["A"].Failed != 0 || totals["B"].Timeout != 1 || totals["B"].Failed != 1 {
 		t.Fatal("misattributed dial", totals)

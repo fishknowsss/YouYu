@@ -760,3 +760,84 @@ rules: ["MATCH,节点选择"]
 		t.Fatal("ambiguous traffic attributed to a node")
 	}
 }
+
+func TestLiveFinalSessionRecovery(t *testing.T) {
+	t.Parallel()
+	// Plain HTTP on the two AnyTLS ports rejects new TLS sessions immediately.
+	broken := httptest.NewServer(nil)
+	t.Cleanup(broken.Close)
+	u, _ := url.Parse(broken.URL)
+	var probes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sub":
+			fmt.Fprintf(w, `proxies:
+  - {name: First, type: anytls, server: 127.0.0.1, port: %[1]s, password: local}
+  - {name: Stale, type: anytls, server: 127.0.0.1, port: %[1]s, password: local}
+  - {name: Working, type: direct}
+proxy-groups:
+  - {name: Final, type: select, proxies: [First, Stale, Working]}
+rules: ["MATCH,Final"]
+`, u.Port())
+		case "/check":
+			probes.Add(1)
+			w.WriteHeader(204)
+		default:
+			fmt.Fprint(w, "ok")
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s, _ := realCore(t)
+	m := s.mihomo
+	m.customDelayTargets = []string{srv.URL + "/check?1", srv.URL + "/check?2"}
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Mode = srv.URL+"/sub", "subscription", "global"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	if snap := callSnapshot(t, s, "start", "[]"); snap.CurrentNode != "First" || snap.Strategy != "auto" {
+		t.Fatal("unexpected starting policy", snap.CurrentNode, snap.Strategy)
+	}
+	m.cacheMu.Lock()
+	m.delayCache["Stale"] = nodeDelay{ms: 1, successes: 2, targets: 2, checkedAt: time.Now().UnixNano()}
+	m.cacheMu.Unlock()
+	client, err := newProxiedHTTPClient(s.proxyURL(), 7*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if resp, err := client.Get(srv.URL + "/data"); err == nil {
+				resp.Body.Close()
+				if resp.StatusCode < 400 {
+					t.Errorf("unexpected success on broken route")
+				}
+			}
+		})
+	}
+	wg.Wait()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		stats, err := m.readStats(t.Context(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.Selected["Final"] == "Working" && probes.Load() >= 2 {
+			break
+		}
+		if stats.Selected["Final"] == "Stale" || time.Now().After(deadline) {
+			t.Fatalf("incorrect recovery: selected=%v dials=%+v probes=%d", stats.Selected, stats.Dials, probes.Load())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	resp, err := client.Get(srv.URL + "/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if data, err := io.ReadAll(resp.Body); err != nil || string(data) != "ok" {
+		t.Fatalf("new request failed: %q %v", data, err)
+	}
+}
