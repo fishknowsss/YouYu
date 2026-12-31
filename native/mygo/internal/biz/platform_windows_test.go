@@ -331,7 +331,7 @@ func TestLiveWindowsCoreExitDuringProxyTakeover(t *testing.T) {
 
 func TestWindowsNetworkNotificationsAreReleased(t *testing.T) {
 	p, _ := testWindowsPlatform(t)
-	if name, _, err := defaultUplink(); err == nil {
+	if name, _, err := p.defaultUplink(); err == nil {
 		if _, err = ValidatePhysicalInterface(name); err != nil {
 			t.Fatal(err)
 		}
@@ -585,7 +585,7 @@ rules:
 	callSnapshot(t, s, "prepareSleep", "[]")
 	callSnapshot(t, s, "resumeNetwork", "[]")
 	verify()
-	if _, _, uplinkErr := defaultUplink(); uplinkErr == nil {
+	if _, _, uplinkErr := p.defaultUplink(); uplinkErr == nil {
 		// Real configuration reload and data transfer, with an isolated
 		// rejection at the final native authorization boundary. No UAC.
 		var attempts, compensations int
@@ -1015,5 +1015,218 @@ func TestWindowsRetryReleasesCompletedFields(t *testing.T) {
 	}
 	if _, _, err := key.GetStringValue("ProxyServer"); !errors.Is(err, registry.ErrNotExist) {
 		t.Fatal("destination not restored", err)
+	}
+}
+
+func holdRecoveryFile(t *testing.T, path string, delay time.Duration) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { time.Sleep(delay); windows.CloseHandle(h); close(done) }()
+	t.Cleanup(func() { <-done })
+}
+
+func TestWindowsRecoverySharingViolation(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSettingsStore(dir)
+	if _, err := store.Read(); err != nil {
+		t.Fatal(err)
+	}
+	holdRecoveryFile(t, store.filePath, 75*time.Millisecond)
+	if _, err := NewSettingsStore(dir).Read(); err != nil {
+		t.Error(err)
+	}
+	p, key := testWindowsPlatform(t)
+	path := filepath.Join(dir, "system-proxy-ownership.json")
+	if err := key.SetStringValue("ProxyServer", "original.invalid:3128"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(t.Context(), path, 13579); err != nil {
+		t.Fatal(err)
+	}
+	holdRecoveryFile(t, path, 75*time.Millisecond)
+	if err := p.RestoreSystemProxy(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := key.GetStringValue("ProxyServer"); got != "original.invalid:3128" {
+		t.Fatal(got)
+	}
+}
+
+func TestWindowsPersistentRecoveryLock(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	path := filepath.Join(t.TempDir(), "system-proxy-ownership.json")
+	if err := p.EnableSystemProxy(t.Context(), path, 13579); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.RestoreSystemProxy(t.Context(), path)
+	windows.CloseHandle(h)
+	if err == nil {
+		t.Fatal("reported success despite unreadable journal")
+	}
+	if n, _, e := key.GetIntegerValue("ProxyEnable"); e != nil || n != 1 {
+		t.Fatal("proxy changed before ownership verification", e)
+	}
+	if err = p.RestoreSystemProxy(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWindowsEndSessionSlowTunnel(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	dir := t.TempDir()
+	s, err := NewService(Options{DataDir: dir, ResourcesDir: dir, Platform: p, AppVersion: "2.5.6"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.EnableSystemProxy(t.Context(), s.proxyRec, 13579); err != nil {
+		t.Fatal(err)
+	}
+	s.tunnelActive, s.systemProxyActive = true, true
+	slow := errors.New("tunnel stop pending")
+	s.opts.TunnelCall = func(_ context.Context, op string, _ TunnelTarget) error {
+		if op != "stop" {
+			t.Fatal(op)
+		}
+		if n, _, _ := key.GetIntegerValue("ProxyEnable"); n != 0 {
+			t.Error("still enabled while waiting for tunnel")
+		}
+		return slow
+	}
+	if err = s.CloseForEndSession(); !errors.Is(err, slow) {
+		t.Fatal(err)
+	}
+	s.opts.TunnelCall = func(context.Context, string, TunnelTarget) error { return nil }
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWindowsProxyRecoveryWithoutWebView(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "v2")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "system-proxy-ownership.json")
+	if err := p.EnableSystemProxy(t.Context(), path, 13579); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.recoverProfileProxy(t.Context(), "."); err == nil {
+		t.Fatal("relative profile accepted")
+	}
+	if err := p.recoverProfileProxy(t.Context(), base); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := key.GetIntegerValue("ProxyEnable"); n != 0 {
+		t.Fatal("proxy still on")
+	}
+	if err := key.SetStringValue("ProxyServer", "manual.invalid:8080"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RestoreSystemProxy(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := key.GetStringValue("ProxyServer"); got != "manual.invalid:8080" {
+		t.Fatal(got)
+	}
+	if _, err := p.proxyFingerprint(t.Context()); err == nil {
+		t.Fatal("lost original fingerprint")
+	}
+}
+
+func TestWindowsSubscriptionPAC(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	script := "https://pac.invalid/enterprise.pac"
+	if err := key.SetStringValue("AutoConfigURL", script); err != nil {
+		t.Fatal(err)
+	}
+	p.inet = &winINETOptions{read: func() (proxyValue, error) { return proxyValue{Number: proxyScript, Text: pacDigest(script)}, nil }}
+	if p.subscriptionPAC() == nil {
+		t.Fatal("missing configured PAC")
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://first.example/", nil)
+	local := subscriptionFallback(t.Context(), p, "http://127.0.0.1:18081", false)
+	if u, err := local(req); err != nil || u.Host != "127.0.0.1:18081" {
+		t.Fatal("PAC superseded running core", u, err)
+	}
+	if subscriptionFallback(t.Context(), p, "", true) != nil {
+		t.Fatal("local import unexpectedly used PAC")
+	}
+	var calls atomic.Int32
+	proxy := pacProxy(script, func(s, origin string) (string, error) {
+		calls.Add(1)
+		if s != script || !strings.HasSuffix(origin, ".example/") {
+			t.Error("unexpected PAC URL")
+		}
+		if origin == "https://first.example/" {
+			return "127.0.0.1:18080", nil
+		}
+		return "DIRECT", nil
+	})
+	for _, host := range []string{"first.example", "redirect.example", "127.0.0.1"} {
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://"+host+"/private?token=secret", nil)
+		u, e := proxy(req)
+		if host == "first.example" {
+			if e != nil || u.String() != "http://127.0.0.1:18080" {
+				t.Fatal(u, e)
+			}
+		} else if u != nil || e == nil {
+			t.Fatal("redirect or private destination reused proxy")
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatal("unexpected PAC evaluations", calls.Load())
+	}
+}
+
+func TestWindowsLockedMirrorKeepsValidSettings(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSettingsStore(dir)
+	original, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror := store.filePath + ".recovery"
+	future := []byte("{\"settingsVersion\":99999}")
+	if err = os.WriteFile(mirror, future, 0600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(mirror)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := NewSettingsStore(dir)
+	got, err := next.Read()
+	windows.CloseHandle(h)
+	if err != nil || !settingsEqual(got, original) {
+		t.Fatal("healthy primary blocked by backup", err)
+	}
+	got.AdBlockEnabled = !got.AdBlockEnabled
+	if err = next.save(got); !errors.Is(err, errNewerProfile) {
+		t.Fatal("unread mirror not rechecked", err)
+	}
+	if b, err := os.ReadFile(mirror); err != nil || !bytes.Equal(b, future) {
+		t.Fatal("newer backup replaced", err)
 	}
 }

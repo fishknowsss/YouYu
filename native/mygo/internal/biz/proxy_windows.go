@@ -9,9 +9,12 @@ import (
 	"maps"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -191,7 +194,7 @@ func (rec proxyJournal) save(path string) error {
 
 func readProxyJournal(path string) (proxyJournal, error) {
 	var rec proxyJournal
-	data, err := regularFile(path, maxProxyJournal)
+	data, err := readRecoveryFile(path, maxProxyJournal)
 	if err != nil {
 		return rec, err
 	}
@@ -387,10 +390,51 @@ func (p *windowsPlatformAdapter) restoreAutomatic(ctx context.Context, key regis
 	return nil
 }
 
+// Called under the instance lock only when the UI cannot start. Keep the
+// acknowledged journal for the next service's automatic reconnect guard.
+func RecoverWindowsProxy(ctx context.Context) error {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	return NewDefaultPlatformAdapter("").(*windowsPlatformAdapter).recoverProfileProxy(ctx, filepath.Join(base, "YouYu"))
+}
+
+func (p *windowsPlatformAdapter) recoverProfileProxy(ctx context.Context, base string) error {
+	if !filepath.IsAbs(base) {
+		return errors.New("数据目录无效")
+	}
+	dir := filepath.Join(base, "v2")
+	for _, path := range []string{base, dir} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Sys().(*syscall.Win32FileAttributeData).FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return errors.New("数据目录无效")
+		}
+	}
+	const name = "system-proxy-ownership.json"
+	if _, err := os.Lstat(filepath.Join(base, name)); !errors.Is(err, os.ErrNotExist) {
+		return errLegacyProxy
+	}
+	return p.restoreProxy(ctx, filepath.Join(dir, name), true)
+}
+
 func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path string) error {
+	return p.restoreProxy(ctx, path, false)
+}
+
+func (p *windowsPlatformAdapter) restoreProxy(ctx context.Context, path string, keepRecord bool) error {
 	rec, err := readProxyJournal(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if isRecoveryFileBusy(err) {
+		return errors.New("系统代理恢复记录被占用，请稍后重试")
 	}
 	if err != nil {
 		return errors.New("系统代理恢复记录异常，已保留原件")
@@ -405,6 +449,9 @@ func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path st
 	}
 	if err != nil {
 		return err
+	}
+	if keepRecord {
+		return nil
 	}
 	if err = os.Remove(path); err != nil {
 		return errors.New("无法清理系统代理恢复记录")

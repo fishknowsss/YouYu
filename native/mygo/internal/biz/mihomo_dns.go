@@ -26,7 +26,7 @@ var (
 	}
 	codexDNSDomains = []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"}
 
-	windowsIfaceRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#&+\[\]-]{0,126}$`)
+	windowsIfaceRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#@&+\[\]-]{0,126}$`)
 	validIfaceRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,12}\d+$`)
 	tunnelIfaceRe  = regexp.MustCompile(`(?i)^(?:(?:utun|lo|tun|tap)\d*$|loopback|wintun|youyu|mihomo|wireguard)`)
 )
@@ -107,7 +107,10 @@ func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[st
 	directNameservers := append([]string(nil), ipDirectDoHResolvers...)
 	proxyServerNameservers := append([]string(nil), ipDirectDoHResolvers...)
 	if systemFallback {
-		// Prioritize system DNS for direct/intranet domains and keep it as fallback for overseas/campus networks.
+		// These bypass fake IP and can reach the main resolver before any direct dial.
+		for _, suffix := range []string{"*", "+.lan", "+.local", "+.localhost", "+.localdomain", "+.home.arpa", "+.internal", "+.intranet", "+.corp", "+.arpa"} {
+			nsPolicy[suffix] = []string{"system"}
+		}
 		directNameservers = append([]string{"system"}, directNameservers...)
 		nameservers = append(nameservers, "system")
 		proxyServerNameservers = append(proxyServerNameservers, "system")

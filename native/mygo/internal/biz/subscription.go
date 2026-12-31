@@ -690,14 +690,43 @@ const (
 	subscriptionDirectSplitBudget = 6 * time.Second
 )
 
+type subscriptionProxy func(*http.Request) (*url.URL, error)
+
+func fixedProxy(raw string) subscriptionProxy {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	return http.ProxyURL(u)
+}
+
+func subscriptionFallback(ctx context.Context, platform PlatformAdapter, local string, allowLocal bool) subscriptionProxy {
+	if local != "" {
+		return fixedProxy(local)
+	}
+	if resolver, ok := platform.(interface{ subscriptionPAC() subscriptionProxy }); ok && !allowLocal {
+		if pac := resolver.subscriptionPAC(); pac != nil {
+			return pac
+		}
+	}
+	if reader, ok := platform.(systemProxyReader); ok {
+		address, _ := reader.SystemProxyURL(ctx)
+		return fixedProxy(address)
+	}
+	return nil
+}
+
 // Only send a conditional request while the exact bytes we accepted are
 // still available. Retain them for this request only, including across a
 // concurrent mode change which requires rendering the same bytes again.
 func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig, proxyURL string) (*subscriptionResponse, error) {
-	return fetchSubscriptionWithPolicy(ctx, address, receipt, proxyURL, false)
+	return fetchSubscriptionWithPolicy(ctx, address, receipt, fixedProxy(proxyURL), false)
 }
 
-func fetchSubscriptionWithPolicy(ctx context.Context, address string, receipt *acceptedConfig, proxyURL string, allowLocal bool) (*subscriptionResponse, error) {
+func fetchSubscriptionWithPolicy(ctx context.Context, address string, receipt *acceptedConfig, proxyURL subscriptionProxy, allowLocal bool) (*subscriptionResponse, error) {
 	if allowLocal {
 		if err := validateLocalSubscriptionAddress(address); err != nil {
 			return nil, err
@@ -746,10 +775,10 @@ func readProviderBody(resp *http.Response, limit int64) ([]byte, error) {
 }
 
 func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*subscriptionResponse, error) {
-	return downloadSubscriptionWithPolicy(ctx, address, tag, proxyURL, false)
+	return downloadSubscriptionWithPolicy(ctx, address, tag, fixedProxy(proxyURL), false)
 }
 
-func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL string, allowLocal bool) (*subscriptionResponse, error) {
+func downloadSubscriptionWithPolicy(ctx context.Context, address, tag string, fallbackProxy subscriptionProxy, allowLocal bool) (*subscriptionResponse, error) {
 	parsedAddr, parseErr := url.Parse(strings.TrimSpace(address))
 	if parseErr != nil || parsedAddr.Hostname() == "" || parsedAddr.User != nil {
 		return nil, errors.New("订阅地址无效")
@@ -833,11 +862,8 @@ func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL 
 		return &subscriptionResponse{body: body, etag: subscriptionTag(resp, ""), userinfo: userinfo}, nil
 	}
 
-	var fallbackProxy func(*http.Request) (*url.URL, error)
-	if proxyURL != "" && (!allowLocal || isAllowedSubscriptionHostname(parsedAddr.Hostname(), false)) {
-		if u, parseErr := url.Parse(proxyURL); parseErr == nil {
-			fallbackProxy = http.ProxyURL(u)
-		}
+	if allowLocal && !isAllowedSubscriptionHostname(parsedAddr.Hostname(), false) {
+		fallbackProxy = nil
 	}
 
 	directCtx := totalCtx
@@ -1081,7 +1107,7 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 		if source == refreshSubscription && matching {
 			conditional = receipt
 		}
-		response, err = fetchSubscriptionWithPolicy(ctx, address, conditional, resolveFallbackProxyURL(), allowLocal)
+		response, err = fetchSubscriptionWithPolicy(ctx, address, conditional, subscriptionFallback(ctx, m.platform, m.localProxyURL(), allowLocal), allowLocal)
 	}
 	var data []byte
 	if err == nil {

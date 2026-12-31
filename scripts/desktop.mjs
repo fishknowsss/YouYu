@@ -362,13 +362,22 @@ switch (action) {
         'TestLiveQualityHistoryAndAISettings',
         'TestLiveFinalSessionRecovery',
         'TestLiveMissedTunnelHandoff',
+        'TestLiveDirectTunnelMissedNotification',
+        'TestLiveWindowsLoginHandoff',
         'TestAutoBatchObsoleteConfirmations'
       ];
       if (win)
         continuity.push(
           'TestWindowsUplinkAddressChanges',
           'TestWindowsNetworkChangeBurst',
-          'TestWindowsNetworkChangeAfterDeadline'
+          'TestWindowsNetworkChangeAfterDeadline',
+          'TestWindowsMissedNetworkNotification',
+          'TestWindowsUplinkSelection',
+          'TestWindowsEndSessionSlowTunnel',
+          'TestWindowsProxyRecoveryWithoutWebView',
+          'TestWindowsRecoverySharingViolation',
+          'TestWindowsPersistentRecoveryLock',
+          'TestWindowsSubscriptionPAC'
         );
       const platformChecks = ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'];
       if (win)

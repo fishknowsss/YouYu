@@ -320,7 +320,11 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		if updates.offer != nil {
 			minimum = updates.offer.Release().Version
 		}
-		offer, err := checkVersion(checkCtx, client, minimum, trace)
+		floor := minimum
+		if !background && floor == "" {
+			floor = productVersion
+		}
+		offer, err := checkVersion(checkCtx, client, floor, trace)
 		if err == nil && offer != nil {
 			state.CanResume = client.CanResume(*offer)
 			err = checkCtx.Err()

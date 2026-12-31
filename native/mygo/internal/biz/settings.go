@@ -116,6 +116,7 @@ type SettingsStore struct {
 	pendingSave        bool
 	legacyRemoteSubURL string
 	mirrorNeeded       bool
+	mirrorUnchecked    bool
 }
 
 func (s *SettingsStore) usageOwner() string {
@@ -763,6 +764,16 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	v.SubscriptionURL = v.LocalSubscriptionURL
 	if s.current != nil && !s.pendingSave && !s.mirrorNeeded && settingsEqual(*s.current, v) {
 		return nil
+	}
+	if s.mirrorUnchecked {
+		mirror, err := readRecoveryFile(s.filePath+".recovery", maxSettingsSize)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if _, _, err = decodeSettings(mirror); errors.Is(err, errNewerProfile) {
+			return err
+		}
+		s.mirrorUnchecked = false
 	}
 	systemProxyEnabled := v.SystemProxyEnabled
 	adBlockEnabled := v.AdBlockEnabled

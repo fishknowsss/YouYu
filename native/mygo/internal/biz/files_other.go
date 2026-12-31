@@ -14,3 +14,5 @@ func openCoreFile(name string) (*os.File, bool, error) {
 func lockLegacyProfile(string) (func(), error) { return func() {}, nil }
 
 func isRetryableRenameError(error) bool { return false }
+
+func isRecoveryFileBusy(error) bool { return false }

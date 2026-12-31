@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -40,6 +42,18 @@ func instanceSocketPath(cache, file string) (string, error) {
 	if dir := os.TempDir(); filepath.IsAbs(dir) && len(filepath.Join(dir, file)) < syscall.UNIX_PATH_MAX {
 		return filepath.Join(dir, file), nil
 	}
+	if filepath.IsAbs(cache) {
+		// A secondary launcher may have no usable TEMP of its own.
+		f, err := os.OpenFile(filepath.Join(cache, "YouYu", "."+file+".lock"), os.O_RDWR, 0)
+		if err == nil {
+			defer f.Close()
+			if owner, err := lockInstance(f); err == nil && !owner {
+				if socket := registeredSocket(f, file); socket != file {
+					return socket, nil
+				}
+			}
+		}
+	}
 	return "", errors.New("启动通信路径过长，请缩短 Windows 临时目录路径后重试")
 }
 
@@ -57,4 +71,58 @@ func lockInstance(f *os.File) (bool, error) {
 
 func staleInstanceSocket(err error) bool {
 	return errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, os.ErrNotExist)
+}
+
+// LockFileEx covers byte zero. Publish a fixed-size record after it so
+// launchers with another TEMP can still find the owner's Unix socket.
+const socketTag = "YouYu1:"
+
+func registerSocket(f *os.File, socket string) {
+	var info windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info) != nil || info.NumberOfLinks != 1 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return
+	}
+	entry, err := os.Lstat(f.Name())
+	actual, e := f.Stat()
+	if err != nil || e != nil || !entry.Mode().IsRegular() || !os.SameFile(entry, actual) {
+		return
+	}
+	var record [len(socketTag) + syscall.UNIX_PATH_MAX]byte
+	if actual.Size() != 0 {
+		if n, _ := f.ReadAt(record[:], 1); actual.Size() != int64(1+len(record)) || n != len(record) || !bytes.HasPrefix(record[:], []byte(socketTag)) {
+			return
+		}
+		clear(record[:])
+	}
+	copy(record[:], socketTag)
+	copy(record[len(socketTag):], socket)
+	_, _ = f.WriteAt(record[:], 1)
+}
+
+func registeredSocket(f *os.File, fallback string) string {
+	if f == nil {
+		return fallback
+	}
+	var record [len(socketTag) + syscall.UNIX_PATH_MAX]byte
+	if _, err := f.ReadAt(record[:], 1); err != nil || !bytes.HasPrefix(record[:], []byte(socketTag)) {
+		return fallback
+	}
+	path := string(bytes.TrimRight(record[len(socketTag):], "\x00"))
+	if path == fallback || !filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 || filepath.Clean(path) != path || strings.Contains(path[2:], ":") || filepath.Base(path) != filepath.Base(fallback) {
+		return fallback
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return fallback
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return fallback
+	}
+	owner, _, err := sd.Owner()
+	me, e := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || e != nil || !owner.Equals(me.User.Sid) {
+		return fallback
+	}
+	return path
 }

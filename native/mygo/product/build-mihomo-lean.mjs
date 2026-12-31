@@ -147,6 +147,32 @@ try {
     }
     writeFileSync(file, code);
   }
+  patchSource(
+    'dns/resolver.go',
+    ['"net/netip"', '"net/netip"\n\t"strconv"'],
+    ['type Resolver struct {', 'type Resolver struct {\n\tepoch cacheEpoch'],
+    [
+      'main:        cacheTransform(config.DirectServer),',
+      'main:        directClients(config.DirectServer, cacheTransform(config.DirectServer)),'
+    ],
+    [
+      'retryNum := 0',
+      'r.epoch.Lock()\n\tepoch := r.epoch.value\n\tr.epoch.Unlock()\n\tkey := q.String() + "/" + strconv.FormatUint(epoch,10)\n\tretryNum := 0'
+    ],
+    ['ch := r.group.DoChan(q.String(), fn)', 'ch := r.group.DoChan(key, fn)'],
+    ['\n\t\t\t\t\tr.group.DoChan(q.String(), fn)', '\n\t\t\t\t\tr.group.DoChan(key, fn)'],
+    ['\n\t\tr.group.DoChan(q.String(), fn)', '\n\t\tr.group.DoChan(key, fn)'],
+    [
+      'putMsgToCache(r.cache, q, result)',
+      'r.epoch.Lock()\n\t\t\t\tif epoch == r.epoch.value { putMsgToCache(r.cache, q, result) }\n\t\t\t\tr.epoch.Unlock()'
+    ],
+    ['r.cache.Clear()', 'r.clearNetworkCache()']
+  );
+  patchSource(
+    'component/resolver/resolver.go',
+    ['go DefaultResolver.ClearCache()', 'DefaultResolver.ClearCache()'],
+    ['go SystemResolver.ClearCache()', 'SystemResolver.ClearCache()']
+  );
   // Keep upstream integration cases available without Docker or network
   // side effects during discovery. The SDK adapter uses local image IDs.
   for (const suite of ['clash', 'dns', 'hysteria', 'snell', 'ss', 'trojan', 'vless', 'vmess']) {
@@ -255,6 +281,18 @@ try {
     '\ttunnel.OnRunning()',
     '\ttunnel.OnRunning()\n\tif os.Getenv("YOUYU_MANAGED_STDIN") == "1" {\n\t\tfmt.Println("YouYu listeners ready")\n\t}'
   ]);
+  patchSource(
+    'transport/anytls/client.go',
+    [
+      'conn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.server)',
+      'started := time.Now()\n\tconn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.server)\n\ttraceDial(started,err)'
+    ],
+    [
+      'tlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)',
+      'tlsStart:=time.Now()\n\ttlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)\n\ttraceHandshake(tlsStart,"tls",err)'
+    ],
+    ['_, err = b.WriteTo(tlsConn)', '_, err = b.WriteTo(tlsConn)\n\ttraceHandshake(started,"preface",err)']
+  );
   patchSource(
     'transport/anytls/session/client.go',
     ['"context"', '"container/list"\n\t"context"'],
@@ -471,6 +509,8 @@ try {
     'hub/executor/executor.go signals readiness after the tunnel starts handling user traffic. Configuration changes use the authenticated API.',
     'Managed URL tests can retain a healthy outlet while it carries a bidirectional TCP connection in the same group.',
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
+    'dns/youyu_system.go prioritizes system DNS for direct lookups and separates cached or pending answers across network changes.',
+    'transport/anytls/youyu_diagnostic.go and session/youyu_pool.go report dial stages and reuse at debug level without identifying endpoints.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds authenticated POST /proxies/{name}/update for fixed official hosts via a concrete non-direct outbound.',
@@ -512,6 +552,7 @@ try {
         '^TestYouYu',
         './adapter/outboundgroup',
         './component/fakeip',
+        './dns',
         './hub/route',
         './tunnel',
         './tunnel/statistic',

@@ -28,15 +28,16 @@ func (s responseStatus) Temporary() bool          { return s == 404 || s == 408 
 func (s responseStatus) RetryBeforeInstall() bool { return s == 408 || s >= 500 }
 
 var (
-	errWithdrawn    = &checkFailure{"此更新已撤回，请重新检查", false}
-	errInvalidURL   = &checkFailure{"更新地址无效", false}
-	errBadFeed      = &checkFailure{"更新信息签名无效", false}
-	errBehind       = &checkFailure{"更新信息正在同步，请稍后重试", true}
-	errCheckTimeout = &checkFailure{"连接更新服务超时", true}
-	errFeedRead     = &checkFailure{"更新信息读取失败", true}
-	errTarget       = &checkFailure{"更新站点无法连接", true}
-	errProxyDial    = &checkFailure{"无法连接更新代理", true}
-	errConnect      = &checkFailure{"无法连接更新服务", true}
+	errWithdrawn        = &checkFailure{"此更新已撤回，请重新检查", false}
+	errInvalidURL       = &checkFailure{"更新地址无效", false}
+	errBadFeed          = &checkFailure{"更新信息签名无效", false}
+	errBehind           = &checkFailure{"更新信息正在同步，请稍后重试", true}
+	errCheckTimeout     = &checkFailure{"连接更新服务超时", true}
+	errFeedRead         = &checkFailure{"更新信息读取失败", true}
+	errTarget           = &checkFailure{"更新站点无法连接", true}
+	errEnvironmentProxy = &checkFailure{"当前环境代理不可用，请检查代理设置后重试", true}
+	errProxyDial        = &checkFailure{"无法连接更新代理", true}
+	errConnect          = &checkFailure{"无法连接更新服务", true}
 )
 
 // RejectWithdrawn prevents a replica from reviving a release after an
@@ -111,7 +112,7 @@ func checkReason(previous, next error) error {
 	if errors.Is(next, context.DeadlineExceeded) {
 		next = errCheckTimeout
 	}
-	for _, reason := range []error{errWithdrawn, errBadFeed, errInvalidURL, errBehind, responseStatus(410), responseStatus(404), errCheckTimeout, errFeedRead, errTarget} {
+	for _, reason := range []error{errWithdrawn, errBadFeed, errInvalidURL, errBehind, responseStatus(410), responseStatus(404), errEnvironmentProxy, errCheckTimeout, errFeedRead, errTarget} {
 		if previous == reason || next == reason {
 			return reason
 		}
@@ -229,7 +230,11 @@ func (c *Client) checkPath(parent context.Context, client *http.Client, path, cu
 				// launching more requests once a valid response is available.
 				if settle == nil {
 					deadline, _ := ctx.Deadline()
-					settle = time.After(min(c.fallbackDelay, 800*time.Millisecond, time.Until(deadline)/2))
+					wait := min(c.fallbackDelay, 800*time.Millisecond)
+					if minimum == current {
+						wait = 2 * time.Second
+					}
+					settle = time.After(min(wait, time.Until(deadline)/2))
 				}
 				delay = nil
 			} else {
@@ -260,7 +265,7 @@ func (c *Client) checkPath(parent context.Context, client *http.Client, path, cu
 
 func canRedial(err error) bool {
 	var e interface{ RetryBeforeInstall() bool }
-	return err != errProxyDial && (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &e) && e.RetryBeforeInstall())
+	return err != errEnvironmentProxy && err != errProxyDial && (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &e) && e.RetryBeforeInstall())
 }
 
 func newerOffer(a, b *Offer) bool {
@@ -281,7 +286,7 @@ func (c *Client) attempt(ctx context.Context, client *http.Client, route feedRou
 		ctx, stop = context.WithTimeout(ctx, route.budget)
 		defer stop()
 	}
-	if route.replica && !bundle.Newer(minimum, current) {
+	if !route.authority && !bundle.Newer(minimum, current) {
 		minimum = current
 	}
 	var t checkTrace
@@ -292,7 +297,7 @@ func (c *Client) attempt(ctx context.Context, client *http.Client, route feedRou
 	r.offer, r.err = c.readFeed(ctx, client, route.addr, current, minimum)
 	if ctx.Err() != nil {
 		r.offer, r.err = nil, ctx.Err()
-	} else if route.authority && r.err == errBehind {
+	} else if route.authority && r.err == errBehind && bundle.Newer(minimum, current) {
 		r.err = errWithdrawn
 	} else if !route.authority && r.err == nil && c.withdrawn != "" && (r.offer == nil || !bundle.Newer(r.offer.release.Version, c.withdrawn)) {
 		r.offer, r.err = nil, errBehind

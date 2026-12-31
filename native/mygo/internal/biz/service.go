@@ -777,9 +777,18 @@ func (s *Service) flushUsage() error {
 	return err
 }
 
-func (s *Service) Close() error { return s.closeService(false) }
+type closeReason uint8
 
-func (s *Service) closeService(repair bool) error {
+const (
+	normalExit closeReason = iota
+	repairExit
+	endSessionExit
+)
+
+func (s *Service) Close() error              { return s.closeService(normalExit) }
+func (s *Service) CloseForEndSession() error { return s.closeService(endSessionExit) }
+
+func (s *Service) closeService(reason closeReason) error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
@@ -791,8 +800,9 @@ func (s *Service) closeService(repair bool) error {
 	// Drain any pure-local preference write that entered before closing was observed.
 	s.prefsMu.Lock()
 	s.prefsMu.Unlock()
+	repair := reason == repairExit
 	resume := repair && s.canResume(context.Background())
-	err := s.stopLocked(context.Background())
+	err := s.stopInOrderLocked(context.Background(), reason == endSessionExit)
 	if err == nil {
 		err = s.flushTraffic()
 	}
@@ -963,19 +973,31 @@ func (s *Service) disableSystemProxy(ctx context.Context) (retErr error) {
 }
 
 func (s *Service) restoreNetwork(ctx context.Context) error {
-	return s.restoreNetworkState(ctx, true)
+	return s.restoreNetworkState(ctx, true, false)
 }
 
-func (s *Service) restoreSessionNetwork(ctx context.Context) error {
-	return s.restoreNetworkState(ctx, false)
-}
-
-func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore bool) error {
+func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore, proxyFirst bool) error {
 	s.stateMu.Lock()
 	active := s.tunnelActive
 	proxyActive := s.systemProxyActive
 	s.stateMu.Unlock()
-	var tunnelErr error
+	var proxyErr, tunnelErr error
+	restoreProxy := func() {
+		if forceProxyRestore || proxyActive || s.hasProxyOwnershipRecord() {
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			proxyErr = s.platform.RestoreSystemProxy(restoreCtx, s.proxyRec)
+			cancel()
+			if proxyErr == nil {
+				s.stateMu.Lock()
+				s.systemProxyActive = false
+				s.stateMu.Unlock()
+			}
+		}
+	}
+	// WM_ENDSESSION may return before a stalled tunnel helper replies.
+	if proxyFirst {
+		restoreProxy()
+	}
 	if active {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		tunnelErr = s.opts.TunnelCall(stopCtx, "stop", TunnelTarget{})
@@ -986,16 +1008,8 @@ func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore boo
 			s.stateMu.Unlock()
 		}
 	}
-	var proxyErr error
-	if forceProxyRestore || proxyActive || s.hasProxyOwnershipRecord() {
-		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		proxyErr = s.platform.RestoreSystemProxy(restoreCtx, s.proxyRec)
-		cancel()
-		if proxyErr == nil {
-			s.stateMu.Lock()
-			s.systemProxyActive = false
-			s.stateMu.Unlock()
-		}
+	if !proxyFirst {
+		restoreProxy()
 	}
 	return errors.Join(tunnelErr, proxyErr)
 }
@@ -1011,7 +1025,26 @@ func (s *Service) AutoConnect(ctx context.Context) error {
 	if err != nil || !st.AutoConnectOnLaunch || !st.HasActiveSource() {
 		return err
 	}
-	err = s.startLocked(ctx)
+	if s.platform.PlatformName() == "win32" && s.needsLaunchNetwork(st) {
+		if st.SystemProxyEnabled {
+			ctx, err = s.guardProxy(ctx)
+		}
+		if err == nil {
+			wait, done := s.withOperation(ctx, nil)
+			defer done()
+			s.withoutLifecycleLock(func() { s.waitForLaunchNetwork(wait) })
+			if wait.Err() != nil || s.restartPending || s.stopRequested.Load() || s.checkMutation() != nil || s.isRunning() {
+				return wait.Err()
+			}
+			current, readErr := s.CurrentSettings()
+			if readErr != nil || !settingsEqual(current, st) {
+				return readErr
+			}
+		}
+	}
+	if err == nil {
+		err = s.startLocked(ctx)
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		s.recordError(err)
 		s.notifyDesktop()
@@ -1277,7 +1310,9 @@ func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) (retE
 	return nil
 }
 
-func (s *Service) stopLocked(ctx context.Context) error {
+func (s *Service) stopLocked(ctx context.Context) error { return s.stopInOrderLocked(ctx, false) }
+
+func (s *Service) stopInOrderLocked(ctx context.Context, proxyFirst bool) error {
 	s.networkFailure = 0
 	s.tests.reset(true)
 	s.cancelDelayTests()
@@ -1296,7 +1331,7 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	if s.discardRestart {
 		journalErr = s.clearRestartRecord()
 	}
-	if err := s.restoreSessionNetwork(ctx); err != nil {
+	if err := s.restoreNetworkState(ctx, false, proxyFirst); err != nil {
 		s.requireRecovery()
 		return errors.Join(err, journalErr)
 	}

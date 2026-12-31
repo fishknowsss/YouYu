@@ -39,3 +39,6 @@ func lockInstance(f *os.File) (bool, error) {
 func staleInstanceSocket(err error) bool {
 	return errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, os.ErrNotExist)
 }
+
+func registerSocket(*os.File, string)                   {}
+func registeredSocket(_ *os.File, socket string) string { return socket }

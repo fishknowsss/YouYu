@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"time"
+
+	"github.com/metacubex/mihomo/log"
 )
 
 type freshSessionKey struct{}
@@ -33,6 +35,7 @@ func (c *Client) acquire(ctx context.Context, fresh bool) (*Session, error) {
 		c.idleSessionLock.Lock()
 		if s := c.getIdleSessionLocked(); s != nil {
 			c.idleSessionLock.Unlock()
+			log.Debugln("[AnyTLS] reused idle session")
 			return s, nil
 		}
 		entry = c.pending.PushBack(&w)
@@ -53,6 +56,7 @@ func (c *Client) acquire(ctx context.Context, fresh bool) (*Session, error) {
 	}
 	if w.ready != nil {
 		if s == nil && ctx.Err() == nil && c.die.Err() == nil {
+			log.Debugln("[AnyTLS] reused returned session")
 			return w.ready, nil
 		}
 		c.recycle(w.ready)

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -233,6 +234,24 @@ func TestDiagnosticsSpaceUsernameAndExportTargetIPRedaction(t *testing.T) {
 	}
 }
 
+type routeFixture struct{ PlatformAdapter }
+
+func (routeFixture) routeForTarget(netip.Addr, string) string { return "测试路由" }
+
+func TestAnonymizedDialStages(t *testing.T) {
+	var buf strings.Builder
+	entries := []KernelLogEntry{
+		{Message: "[AnyTLS] new tls failed ms=22"}, {Message: "[AnyTLS] reused idle session"},
+		{Message: "example error: failed to create session: dial tcp [2001:db8::1]:12345: timeout"},
+		{Message: "example error: failed to create session: dial tcp [2001:db8::1]:12345: timeout"},
+	}
+	writeDialDiagnostics(&buf, entries, routeFixture{}, "private")
+	text := buf.String()
+	if !strings.Contains(text, "TLS 1") || !strings.Contains(text, "复用次数 1") || !strings.Contains(text, "IPv6  其他端口  2 次") || containsAny(text, "2001:", "private", "12345") {
+		t.Fatal(text)
+	}
+}
+
 func TestSessionTimeoutExport(t *testing.T) {
 	s := isolatedService(t, t.TempDir())
 	st := defaultSettings()
@@ -255,5 +274,18 @@ func TestSessionTimeoutExport(t *testing.T) {
 	text := raw.(DiagnosticExportPayload).Text
 	if !strings.Contains(text, "选点策略: 手动") || !strings.Contains(text, "代理新会话超时 2 条，其中连接节点 TCP 超时 1 条") || containsAny(text, "private", "192.0.2.") {
 		t.Fatal(text)
+	}
+}
+
+func TestDeepDialSummaryExcludesEarlierFailures(t *testing.T) {
+	s := isolatedService(t, t.TempDir())
+	s.kernelLogs.Append("[AnyTLS] new tls failed ms=123")
+	if _, err := s.captureDiagnostics(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	s.kernelLogs.Append("[AnyTLS] reused session")
+	report := s.diagnosticDetails(t.Context(), nil, false)
+	if !strings.Contains(report, "TLS 0") || !strings.Contains(report, "复用次数 1") {
+		t.Fatal("dial summary included an earlier failure or missed reuse", report)
 	}
 }

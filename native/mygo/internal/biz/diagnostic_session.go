@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 type diagnosticSession struct {
 	mu         sync.Mutex
 	until      atomic.Int64
+	startSeq   atomic.Uint64
 	timer      *time.Timer
 	generation uint64
 }
@@ -87,6 +89,9 @@ func (s *Service) captureDiagnostics(ctx context.Context, enable bool) (int64, e
 	r.until.Store(0)
 	level := "warning"
 	if enable {
+		s.kernelLogs.mu.Lock()
+		r.startSeq.Store(s.kernelLogs.nextSeq)
+		s.kernelLogs.mu.Unlock()
 		level = "debug"
 	}
 	if _, err := s.setLogLevelLocked(ctx, level); err != nil {
@@ -194,13 +199,15 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 		case err != nil || bound == "" || uplink == "":
 			buf.WriteString("无法核对 TUN 出口网卡\r\n")
 		case bound != uplink:
-			buf.WriteString("TUN 绑定网卡与当前物理出口不一致\r\n")
+			buf.WriteString("TUN 绑定网卡与当前默认出口不一致\r\n")
 		default:
-			buf.WriteString("TUN 绑定网卡与当前物理出口一致\r\n")
+			buf.WriteString("TUN 绑定网卡与当前默认出口一致\r\n")
 		}
 	}
-	deep := s.recording.until.Load() != 0
+	deep := s.recording.until.Load() > time.Now().UnixMilli()
+	var startSeq uint64
 	if deep {
+		startSeq = s.recording.startSeq.Load()
 		_, err := s.captureDiagnostics(ctx, false)
 		fmt.Fprintf(&buf, "深度记录结束  已恢复默认日志等级 %t\r\n", err == nil)
 		if s.isRunning() {
@@ -240,6 +247,13 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 		}
 	}
 	entries := s.kernelLogs.Snapshot(0).Entries
+	if deep {
+		recent := entries
+		for len(recent) > 0 && recent[0].Seq <= startSeq {
+			recent = recent[1:]
+		}
+		writeDialDiagnostics(&buf, recent, s.platform, s.mihomo.LoadedInterface())
+	}
 	var sessions, dialTimeouts int
 	for _, line := range entries {
 		_, detail, ok := strings.Cut(line.Message, " error: failed to create session: ")
@@ -277,4 +291,72 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, in
 		}
 	}
 	return buf.String()
+}
+
+type diagnosticRoute interface {
+	routeForTarget(netip.Addr, string) string
+}
+
+func writeDialDiagnostics(buf *strings.Builder, entries []KernelLogEntry, platform PlatformAdapter, bound string) {
+	var dns, tcp, tls, preface, reused, unknown int
+	type target struct {
+		endpoint netip.AddrPort
+		count    int
+	}
+	var targets []target
+	for _, line := range entries {
+		if detail, ok := strings.CutPrefix(line.Message, "[AnyTLS] "); ok {
+			switch {
+			case strings.HasPrefix(detail, "new dns failed"):
+				dns++
+			case strings.HasPrefix(detail, "new tcp failed"):
+				tcp++
+			case strings.HasPrefix(detail, "new tls failed"):
+				tls++
+			case strings.HasPrefix(detail, "new preface failed"):
+				preface++
+			case strings.HasPrefix(detail, "reused "):
+				reused++
+			case strings.HasPrefix(detail, "new dial failed"):
+				unknown++
+			}
+		}
+		_, tail, ok := strings.Cut(line.Message, " error: failed to create session: dial tcp ")
+		if !ok {
+			continue
+		}
+		endpoint, _, _ := strings.Cut(tail, ": ")
+		ap, err := netip.ParseAddrPort(endpoint)
+		if err != nil || !ap.Addr().IsGlobalUnicast() {
+			continue
+		}
+		i := 0
+		for i < len(targets) && targets[i].endpoint != ap {
+			i++
+		}
+		if i < len(targets) {
+			targets[i].count++
+		} else if i < 8 {
+			targets = append(targets, target{ap, 1})
+		}
+	}
+	if dns+tcp+tls+preface+reused+unknown > 0 {
+		fmt.Fprintf(buf, "AnyTLS 新连接失败  DNS %d  TCP %d  TLS %d  首包写入 %d  阶段未知 %d  复用次数 %d（含重试）\r\n", dns, tcp, tls, preface, unknown, reused)
+	}
+	reader, ok := platform.(diagnosticRoute)
+	if !ok || len(targets) == 0 {
+		return
+	}
+	buf.WriteString("近期新会话拨号失败（编号仅在本报告有效，路由为导出时查询，不代表实际连通）\r\n")
+	for i, t := range targets {
+		ip := t.endpoint.Addr().Unmap()
+		family, port := "IPv4", "其他端口"
+		if ip.Is6() {
+			family = "IPv6"
+		}
+		if t.endpoint.Port() == 443 {
+			port = "443"
+		}
+		fmt.Fprintf(buf, "目标 %d  %s  %s  %d 次  %s\r\n", i+1, family, port, t.count, reader.routeForTarget(ip, bound))
+	}
 }

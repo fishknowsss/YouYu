@@ -337,7 +337,7 @@ func (s *Service) verifyOwnedProxy(ctx context.Context) error {
 }
 
 // Called only by the native tray. A normal quit never creates a resume file.
-func (s *Service) CloseForRepair() error { return s.closeService(true) }
+func (s *Service) CloseForRepair() error { return s.closeService(repairExit) }
 
 func (s *Service) canResume(ctx context.Context) bool {
 	s.stateMu.Lock()

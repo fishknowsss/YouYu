@@ -211,6 +211,13 @@ func (s *Business) Invoke(ctx context.Context, method string, arguments json.Raw
 }
 
 func (s *Business) close(repair bool) error {
+	if repair {
+		return s.closeEngine((*biz.Service).CloseForRepair)
+	}
+	return s.closeEngine((*biz.Service).Close)
+}
+
+func (s *Business) closeEngine(closeService func(*biz.Service) error) error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
@@ -220,11 +227,7 @@ func (s *Business) close(repair bool) error {
 	engine := s.engine
 	s.mu.Unlock()
 	if engine != nil {
-		closeEngine := engine.Close
-		if repair {
-			closeEngine = engine.CloseForRepair
-		}
-		if err := closeEngine(); err != nil {
+		if err := closeService(engine); err != nil {
 			s.closing.Store(false)
 			return err
 		}

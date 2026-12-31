@@ -102,13 +102,8 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 	var response *subscriptionResponse
 	var err error
 	s.withoutLifecycleLock(func() {
-		proxyURL := s.proxyURL()
-		if proxyURL == "" {
-			if reader, ok := s.platform.(systemProxyReader); ok {
-				proxyURL, _ = reader.SystemProxyURL(ctx)
-			}
-		}
-		response, err = fetchSubscriptionWithPolicy(ctx, address, receipt, proxyURL, allowLocal)
+		proxy := subscriptionFallback(ctx, s.platform, s.proxyURL(), allowLocal)
+		response, err = fetchSubscriptionWithPolicy(ctx, address, receipt, proxy, allowLocal)
 	})
 	if s.subscriptionCancel == &cancel {
 		s.subscriptionCancel = nil

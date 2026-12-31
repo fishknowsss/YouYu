@@ -5,14 +5,27 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const maxSettingsSize = 128 << 20
 
+func readRecoveryFile(path string, limit int64) ([]byte, error) {
+	data, err := regularFile(path, limit)
+	for _, delay := range atomicRenameDelays {
+		if !isRecoveryFileBusy(err) {
+			break
+		}
+		time.Sleep(delay)
+		data, err = regularFile(path, limit)
+	}
+	return data, err
+}
+
 // An independent mirror survives damage to the primary inode. The primary
 // remains the commit point, including after an interrupted mirror replacement.
 func (s *SettingsStore) readRecoverable() (persistedSettings, int, bool, error) {
-	data, err := regularFile(s.filePath, maxSettingsSize)
+	data, err := readRecoveryFile(s.filePath, maxSettingsSize)
 	missing := errors.Is(err, os.ErrNotExist)
 	if err != nil && !missing {
 		return persistedSettings{}, 0, false, err
@@ -21,7 +34,15 @@ func (s *SettingsStore) readRecoverable() (persistedSettings, int, bool, error) 
 	if errors.Is(primaryErr, errNewerProfile) {
 		return p, version, false, primaryErr
 	}
-	mirror, mirrorErr := regularFile(s.filePath+".recovery", maxSettingsSize)
+	mirror, mirrorErr := readRecoveryFile(s.filePath+".recovery", maxSettingsSize)
+	if isRecoveryFileBusy(mirrorErr) {
+		if primaryErr == nil {
+			// A locked backup may belong to a newer version. Check before writing.
+			s.mirrorUnchecked = true
+			return p, version, false, nil
+		}
+		return p, version, false, mirrorErr
+	}
 	if primaryErr == nil {
 		if !bytes.Equal(data, mirror) {
 			if _, _, e := decodeSettings(mirror); errors.Is(e, errNewerProfile) {

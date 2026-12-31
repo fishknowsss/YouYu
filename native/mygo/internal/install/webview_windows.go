@@ -114,17 +114,24 @@ func waitWebViewIdleAfterExit(ctx context.Context, exitedPID uint32, budget time
 	}
 }
 
+// A malformed directory blocks WebView reuse. Network recovery only
+// needs to exclude a live host, including one we cannot inspect.
+func WebViewHostsReleased() bool {
+	dir, err := webViewOwners()
+	return err == nil && !hasLiveWebViewHost(dir, 0)
+}
+
 func hasLiveWebViewHost(dir string, ignorePID uint32) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return false
+		return !errors.Is(err, os.ErrNotExist)
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
 		var s WebViewSession
 		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() {
+			if name := entry.Name(); name[0] >= '0' && name[0] <= '9' {
+				return true
+			}
 			continue
 		}
 		if ignorePID != 0 && s.pid == ignorePID {
@@ -132,10 +139,13 @@ func hasLiveWebViewHost(dir string, ignorePID uint32) bool {
 		}
 		h, openErr := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, s.pid)
 		if openErr != nil {
+			if !errors.Is(openErr, windows.ERROR_INVALID_PARAMETER) {
+				return true
+			}
 			continue
 		}
 		birth, birthErr := processBirth(h)
-		live := birthErr == nil && birth == s.born && waitWebViewProcess(h, time.Time{}) != nil
+		live := birthErr != nil || birth == s.born && waitWebViewProcess(h, time.Time{}) != nil
 		_ = windows.CloseHandle(h)
 		if live {
 			return true

@@ -198,6 +198,12 @@ func doGet(ctx context.Context, client *http.Client, addr string, offset int64) 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "proxyconnect" {
+			if tr, ok := client.Transport.(*http.Transport); ok && tr.Proxy != nil {
+				return nil, errEnvironmentProxy
+			}
+		}
 		if errors.Is(err, errProxyDial) {
 			return nil, errProxyDial
 		}

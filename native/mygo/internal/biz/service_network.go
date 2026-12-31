@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -200,17 +202,17 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		}
 		// Authorization, repair or passive recovery can change the binding
 		// without a matching notification. Check it even on duplicate events.
-		if !pending && s.networkFailure == 0 && (applied == "" || line == applied) {
-			var bound string
-			if s.isRunning() {
-				bound = s.mihomo.LoadedInterface()
-			}
-			if bound == "" || uplink == "" || bound == uplink {
-				applied = line
-				return
-			}
+		running := s.isRunning()
+		var bound string
+		if running {
+			bound = s.mihomo.LoadedInterface()
 		}
-		if !s.isRunning() {
+		stable := !pending && s.networkFailure == 0 && (bound == "" || uplink == "" || bound == uplink)
+		if stable && (applied == "" || line == applied) {
+			applied = line
+			return
+		}
+		if !running {
 			applied, pending = line, false
 			s.signalUpdateReady()
 			return
@@ -223,7 +225,13 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 			return
 		}
 		var err error
-		if line == applied {
+		if stable && changedDNSOnly(applied, line) {
+			s.invalidateNetwork(true)
+			err = s.mihomo.FlushDNSCache(ctx)
+			if err != nil && ctx.Err() == nil {
+				s.recordBackgroundLog("刷新系统 DNS", err)
+			}
+		} else if line == applied {
 			healthCtx, done := s.withOperation(ctx, nil)
 			err = s.checkNetworkHealthLocked(healthCtx, true)
 			done()
@@ -505,4 +513,40 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	}
 	s.networkRecoveredLocked()
 	return nil
+}
+
+func (s *Service) needsLaunchNetwork(st AppSettings) bool {
+	if st.TUNEnabled {
+		return true
+	}
+	if st.ManualNodeLinks() != "" || st.LocalYAMLID() != "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(s.mihomo.workDir(), subscriptionCacheName(st.EffectiveSourceKey())))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// Login can precede DHCP. Leave time for the normal launch even if the
+// physical adapter cannot be identified (for example a VPN-only profile).
+func (s *Service) waitForLaunchNetwork(ctx context.Context) {
+	wait, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	for delay := 250 * time.Millisecond; wait.Err() == nil && !s.stopRequested.Load() && !s.closing.Load(); delay = min(2*delay, 2*time.Second) {
+		if name, err := s.platform.ResolvePhysicalUplink(wait); err == nil && name != "" {
+			return
+		}
+		select {
+		case <-wait.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
+}
+
+func changedDNSOnly(before, after string) bool {
+	var a, b struct{ Uplink, Route, DNS string }
+	if before == "" || json.Unmarshal([]byte(before), &a) != nil || json.Unmarshal([]byte(after), &b) != nil {
+		return false
+	}
+	return a.Uplink != "" && a.Uplink == b.Uplink && a.Route != "" && a.Route == b.Route && a.DNS != b.DNS && b.DNS != ""
 }

@@ -99,3 +99,63 @@ func TestWindowsNetworkChangeAfterDeadline(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowsUplinkSelection(t *testing.T) {
+	nic := windows.MibIfRow2{Type: windows.IF_TYPE_ETHERNET_CSMACD, OperStatus: windows.IfOperStatusUp, InterfaceAndOperStatusFlags: 1}
+	allowed := func(a string) bool {
+		return eligibleUplink(&nic, a, func(alias string) bool { return alias == "Broadband" })
+	}
+	if !allowed("Office_WSLab") || !allowed("Wi-Fi @ Home") || allowed("YouYu") || allowed("Wi-Fi\nnext") {
+		t.Fatal("hardware alias validation")
+	}
+	nic.InterfaceAndOperStatusFlags = 0
+	if allowed("vEthernet (External)") {
+		t.Fatal("unverified external switch")
+	}
+	copy(nic.Description[:], windows.StringToUTF16("Hyper-V Virtual Ethernet Adapter #2"))
+	if !allowed("vEthernet (External)") || allowed("vEthernet (WSL)") || allowed("vEthernet (Default Switch)") {
+		t.Fatal("switch classification")
+	}
+	for _, guest := range []string{"Hyper-V Virtual Ethernet Adapter", "VMware VMXNET3 Ethernet Adapter", "Microsoft Hyper-V Network Adapter"} {
+		clear(nic.Description[:])
+		copy(nic.Description[:], windows.StringToUTF16(guest))
+		if !allowed("Ethernet") {
+			t.Errorf("blocked guest NIC %q", guest)
+		}
+	}
+	clear(nic.Description[:])
+	copy(nic.Description[:], windows.StringToUTF16("VMware Virtual Ethernet Adapter for VMnet8"))
+	if allowed("Ethernet") {
+		t.Fatal("host-only virtual network accepted")
+	}
+	nic.Type = windows.IF_TYPE_PPP
+	if allowed("VPN") || !allowed("Broadband") {
+		t.Fatal("PPP without active PPPoE")
+	}
+	a, b := uplinkChoice{luid: 1, cost: 80}, uplinkChoice{luid: 2, cost: 80}
+	if a.better(b, 2) || !b.better(a, 2) || !a.better(b, 0) || b.better(a, 0) {
+		t.Fatal("unstable tie")
+	}
+	first, next := a, a
+	first.gateway, next.gateway = "10.0.0.1", "10.0.0.2"
+	if !first.better(next, a.luid) || next.better(first, a.luid) {
+		t.Fatal("gateway selection depends on row order")
+	}
+	a.cost--
+	if !a.better(b, 2) {
+		t.Fatal("old binding defeated cheaper route")
+	}
+}
+
+func TestWindowsMissedNetworkNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var count atomic.Int32
+		go sampleNetworkChanges(ctx, nil, func() { count.Add(1) })
+		time.Sleep(31 * time.Second)
+		if count.Load() != 1 {
+			t.Fatal("no background route check")
+		}
+	})
+}

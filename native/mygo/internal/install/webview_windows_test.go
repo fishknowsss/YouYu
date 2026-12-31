@@ -17,6 +17,9 @@ func TestWebViewSessionGuardsProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if WebViewHostsReleased() {
+		t.Fatal("live host ignored")
+	}
 	for _, check := range []func() error{CheckWebViewIdle, w.idle, w.remove} {
 		if err := check(); !errors.Is(err, ErrWebViewBusy) {
 			t.Fatalf("profile in use: %v", err)
@@ -58,6 +61,16 @@ func TestWebViewUnknownOwnerPreserved(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ambiguous := filepath.Join(dir, "ambiguous")
+	if err = os.Mkdir(ambiguous, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = BeginWebViewSession(false); !errors.Is(err, errWebViewRecord) || !WebViewHostsReleased() {
+		t.Fatal("unexpected network recovery gate", err)
+	}
+	if err = os.Remove(ambiguous); err != nil {
 		t.Fatal(err)
 	}
 	unknown := filepath.Join(dir, "unknown")

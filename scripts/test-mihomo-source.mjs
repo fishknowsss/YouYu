@@ -28,12 +28,17 @@ export async function testArchive(source, runPackages) {
           '^TestYouYu',
           './adapter/outboundgroup',
           './component/fakeip',
+          './dns',
           './hub/route',
           './tunnel',
           './tunnel/statistic',
           './config'
         ],
         [
+          'TestYouYuNetworkDNSFlush',
+          'TestYouYuSystemTimeout',
+          'TestYouYuInFlightAnswerAfterNetworkChange',
+          'TestYouYuDirectSystemPriority',
           'TestYouYuPersistentPairs',
           'TestYouYuActiveSessions',
           'TestYouYuUpdate',

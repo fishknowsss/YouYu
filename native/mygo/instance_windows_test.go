@@ -60,3 +60,61 @@ func TestWindowsInstanceLongTempPath(t *testing.T) {
 		t.Fatal("second launch failed", err, calls.Load())
 	}
 }
+
+func TestWindowsInstanceRedirectedTemp(t *testing.T) {
+	root, _ := instanceFixture(t)
+	base := filepath.Join(root, strings.Repeat("segment"+string(os.PathSeparator), 14), "profile")
+	dir := filepath.Join(base, "YouYu")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	temp := func(name string) string {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TEMP", d)
+		t.Setenv("TMP", d)
+		path, err := instanceSocket(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	a := temp("a")
+	var calls atomic.Int32
+	s, err := openInstance(dir, a, []string{}, func([]string) bool { calls.Add(1); return true })
+	if err != nil || s == nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	close(s.ready)
+	b := temp("b")
+	if a == b {
+		t.Fatal("fixture needs distinct socket paths")
+	}
+	other, err := openInstance(dir, b, []string{}, nil)
+	if other != nil {
+		other.close()
+	}
+	if err != nil || other != nil || calls.Load() != 1 {
+		t.Fatal("second launch missed owner", err, calls.Load())
+	}
+	long := filepath.Join(root, strings.Repeat("long", 26))
+	if err = os.Mkdir(long, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEMP", long)
+	t.Setenv("TMP", long)
+	name, err := instanceSocket(base)
+	if err != nil || name != a {
+		t.Fatal("lost live socket when second launcher has no short TEMP", name, err)
+	}
+	other, err = openInstance(dir, name, []string{}, nil)
+	if other != nil {
+		other.close()
+	}
+	if err != nil || other != nil || calls.Load() != 2 {
+		t.Fatal("long TEMP launch missed owner", err, calls.Load())
+	}
+}

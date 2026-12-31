@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 	"golang.org/x/sys/windows"
 )
@@ -113,6 +115,13 @@ func leaveInstalledWorkingDir() {
 func prepareWebViewSession() error {
 	s, err := install.BeginWebViewSession(verifyWindow && !liveNetworkCheck)
 	if err != nil {
+		if !verifyWindow && !acceptingInstallation && install.WebViewHostsReleased() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if restoreErr := biz.RecoverWindowsProxy(ctx); restoreErr != nil {
+				err = errors.New("窗口无法启动，系统代理尚未恢复。请关闭其他实例后重试。")
+			}
+			cancel()
+		}
 		if !acceptingInstallation && !verifyWindow && !backgroundRequest(os.Args[1:]) && !mygo.App.WasOpenedAtLogin() {
 			showStartupError(startupMessage(err))
 		}
@@ -142,7 +151,7 @@ func init() {
 			// WM_ENDSESSION goes straight to OnQuit. Windows may terminate
 			// us on return, before App.Run's deferred service close.
 			closed := make(chan error, 1)
-			go func() { closed <- service.close(false) }()
+			go func() { closed <- service.closeEngine((*biz.Service).CloseForEndSession) }()
 			select {
 			case err := <-closed:
 				if err != nil {

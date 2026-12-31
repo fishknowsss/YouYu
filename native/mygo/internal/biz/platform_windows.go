@@ -35,8 +35,7 @@ func openCoreFile(name string) (*os.File, bool, error) {
 // file or target right before MoveFileExW replaces it.
 func isRetryableRenameError(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) ||
-		errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
-		errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
+		isRecoveryFileBusy(err) ||
 		errors.Is(err, os.ErrPermission)
 }
 
@@ -66,6 +65,7 @@ func lockLegacyProfile(base string) (func(), error) {
 }
 
 type windowsPlatformAdapter struct {
+	lastUplink          uint64
 	proxyKey            string
 	restoredFingerprint string
 	notify              func() error
@@ -240,13 +240,17 @@ func (*windowsPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-chan 
 	}
 }
 
-func (*windowsPlatformAdapter) ResolvePhysicalUplink(ctx context.Context) (string, error) {
+func (p *windowsPlatformAdapter) ResolvePhysicalUplink(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	name, _, err := defaultUplink()
+	name, _, err := p.defaultUplink()
 	if err != nil {
 		return "", err
 	}
 	return ValidatePhysicalInterface(name)
+}
+
+func isRecoveryFileBusy(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
 }

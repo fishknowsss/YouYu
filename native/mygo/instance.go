@@ -138,6 +138,10 @@ func exchangeInstance(conn net.Conn, request instanceRequest, end time.Time) err
 }
 
 func deliverToInstance(socket string, request instanceRequest, budget time.Duration) error {
+	return deliverToOwner(nil, socket, request, budget)
+}
+
+func deliverToOwner(lock *os.File, socket string, request instanceRequest, budget time.Duration) error {
 	deadline := time.Now().Add(budget)
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt != 0 {
@@ -148,7 +152,7 @@ func deliverToInstance(socket string, request instanceRequest, budget time.Durat
 			break
 		}
 		end := time.Now().Add(remaining)
-		conn, err := net.DialTimeout("unix", socket, remaining)
+		conn, err := net.DialTimeout("unix", registeredSocket(lock, socket), remaining)
 		if err == nil && exchangeInstance(conn, request, end) == nil {
 			return nil
 		}
@@ -170,11 +174,11 @@ func openInstance(dir, socket string, args []string, handle func([]string) bool)
 		return nil, err
 	}
 	if !owner {
-		f.Close()
+		defer f.Close()
 		if acceptingInstallation {
 			return nil, errInstanceUnconfirmed
 		}
-		return nil, deliverToInstance(socket, instanceRequest{rand.Text(), args}, 3*time.Second)
+		return nil, deliverToOwner(f, socket, instanceRequest{rand.Text(), args}, 3*time.Second)
 	}
 	if info, e := os.Lstat(socket); e == nil {
 		if info.Mode()&os.ModeSocket == 0 {
@@ -211,6 +215,7 @@ func openInstance(dir, socket string, args []string, handle func([]string) bool)
 	// A previous launcher can still replace the path. Never unlink its endpoint.
 	ln.SetUnlinkOnClose(false)
 	identity, _ := os.Lstat(socket)
+	registerSocket(f, socket)
 	s := &instanceServer{
 		listener: ln, socket: identity, lock: f, ready: make(chan struct{}), done: make(chan struct{}),
 		handle: handle, accepted: make(map[string]time.Time),

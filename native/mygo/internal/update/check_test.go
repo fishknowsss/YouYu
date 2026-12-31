@@ -124,6 +124,51 @@ func TestSignedFeedLagAndMinimum(t *testing.T) {
 	client := New(base64.StdEncoding.EncodeToString(pub), bundle.Windows)
 	defer client.Close()
 	client.fallbackDelay = 80 * time.Millisecond
+	t.Run("current mirror waits for publisher", func(t *testing.T) {
+		client.http.Transport = feedTransport(func(q *http.Request) (*http.Response, error) {
+			if q.URL.Host == "github.com" {
+				time.Sleep(25 * time.Millisecond)
+				return feedReply(good)
+			}
+			return feedReply(prior)
+		})
+		o, e := client.CheckAtLeast(t.Context(), prior.Version, prior.Version)
+		if e != nil || o == nil || o.Release().Version != good.Version {
+			t.Fatal(o, e)
+		}
+		client.http.Transport = feedTransport(func(q *http.Request) (*http.Response, error) { return feedReply(prior) })
+		if _, e = client.CheckAtLeast(t.Context(), good.Version, good.Version); e != errBehind {
+			t.Fatal("older than installed is not a withdrawal", e)
+		}
+	})
+	t.Run("manual check also waits when a newer mirror still lags", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client.http.Transport = feedTransport(func(q *http.Request) (*http.Response, error) {
+				if q.URL.Host == "github.com" {
+					time.Sleep(time.Second)
+					return feedReply(good)
+				}
+				return feedReply(prior)
+			})
+			o, e := client.CheckAtLeast(t.Context(), "2.4.11", "2.4.11")
+			if e != nil || o == nil || o.Release().Version != good.Version {
+				t.Fatal("early mirror response", o, e)
+			}
+		})
+	})
+	t.Run("background notices an older mirror", func(t *testing.T) {
+		next := makeDesc("2.4.14")
+		client.http.Transport = feedTransport(func(q *http.Request) (*http.Response, error) {
+			if q.URL.Host == "github.com" {
+				return feedReply(next)
+			}
+			return feedReply(prior)
+		})
+		o, e := client.Check(t.Context(), good.Version)
+		if e != nil || o == nil || o.Release().Version != next.Version {
+			t.Fatal("signed stale mirror ended background check", e)
+		}
+	})
 	t.Run("primary can still win after a replica responds", func(t *testing.T) {
 		ready := make(chan struct{})
 		client.WithCheckObserver(func(s string) {
@@ -268,5 +313,29 @@ func TestBoundedFeedRecovery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEnvironmentProxyFailure(t *testing.T) {
+	c := New("", bundle.Windows)
+	defer c.Close()
+	tr := c.http.Transport.(*http.Transport)
+	proxy, _ := url.Parse("http://127.0.0.1:3000")
+	tr.Proxy = http.ProxyURL(proxy)
+	tr.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		if addr != proxy.Host {
+			t.Errorf("bypassed environment proxy: %s", addr)
+		}
+		return nil, errors.New("offline")
+	}
+	if _, err := c.Check(t.Context(), "2.5.6"); err != errEnvironmentProxy {
+		t.Fatal(err)
+	}
+	tr.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	tr.DialContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("offline")}
+	}
+	if _, err := c.Check(t.Context(), "2.5.6"); err != errTarget {
+		t.Fatal("direct dial failure incorrectly attributed to proxy", err)
 	}
 }
