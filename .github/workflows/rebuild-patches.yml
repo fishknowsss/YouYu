@@ -5,6 +5,10 @@ on:
       run_id:
         type: string
         required: true
+      build_attempt:
+        description: Attempt of the successful sealed Build Desktop run
+        type: string
+        required: true
 permissions:
   contents: read
   actions: read
@@ -30,6 +34,7 @@ jobs:
       - name: Rebuild from the original sealed files and authenticated public bases
         env:
           BUILD: ${{ inputs.run_id }}
+          YOUYU_BUILD_ATTEMPT: ${{ inputs.build_attempt }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -37,10 +42,20 @@ jobs:
           npm run release:fetch -- "$BUILD"
           npm run release:verify
           npm run release:stage
+      - name: Prepare and independently check the exact pre-deployment tree
+        id: stage
+        env:
+          BUILD: ${{ inputs.run_id }}
+          YOUYU_BUILD_ATTEMPT: ${{ inputs.build_attempt }}
+        run: |
+          set -eu
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run site:build
+          npm run validate:repo
           node scripts/stage-bundle.mjs
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: patches-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ steps.stage.outputs.name }}
           path: out/patches/
           if-no-files-found: error
           compression-level: 0

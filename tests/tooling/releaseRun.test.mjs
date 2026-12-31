@@ -39,7 +39,8 @@ function published() {
     'origins / probe (windows-latest)',
     'published / verify',
     'installers / desktop (macos-15)',
-    'installers / desktop (windows-latest)'
+    'installers / desktop (windows-latest)',
+    'installers / updates (windows-latest)'
   ].map((name, i) => ({
     name,
     run_id: run.id,
@@ -62,6 +63,9 @@ it('resumes only the failed public gate and rechecks any already dispatched rece
   jobs[3].conclusion = 'success';
   expect(pending()).toEqual(['install']);
   jobs[4].conclusion = 'success';
+  jobs[6].conclusion = 'failure';
+  expect(pending()).toEqual(['install']);
+  jobs[6].conclusion = 'success';
   run.conclusion = 'success';
   expect(pending()).toEqual([]);
   state.runs.verify = 8;
@@ -76,9 +80,9 @@ it('rejects a stale platform in a successful installer recheck after a partial r
     jobs: jobs.slice(4).map((j) => ({ ...j, run_attempt: 2 }))
   };
   confirmRecheck(release, receipt);
-  const [mac, windows] = receipt.jobs;
+  const [mac, windows, ...updates] = receipt.jobs;
   for (const change of [{ run_attempt: 1 }, { started_at: at(30) }, { completed_at: null }, { conclusion: 'skipped' }])
-    expect(() => confirmRecheck(release, { ...receipt, jobs: [mac, { ...windows, ...change }] })).toThrow();
+    expect(() => confirmRecheck(release, { ...receipt, jobs: [mac, { ...windows, ...change }, ...updates] })).toThrow();
   release.assets[0].updated_at = at(39);
   expect(() => confirmRecheck(release, receipt)).toThrow();
 });

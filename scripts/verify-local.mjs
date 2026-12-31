@@ -15,6 +15,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { contractTests, mergeCandidate, workerBuilds } from './check-scope.mjs';
 import { localPlan } from './check-options.mjs';
 import { runPool } from './check-pool.mjs';
+import { goInputs, overlapGo } from './release-checks.mjs';
 import { desktopFiles } from './desktop-release.mjs';
 import { stageBrowserEvents } from '../native/mygo/product/webview.mjs';
 
@@ -28,7 +29,8 @@ const ciCore = process.argv.includes('--ci-core');
 const ciDist = process.argv.includes('--ci-dist');
 const ci = ciChecks || ciRuntime || corePreflight || ciCore || ciDist;
 if (ci && process.argv.length !== 3) throw new Error('CI 检查不能与其他范围组合');
-const plan = ci ? undefined : localPlan(process.argv.slice(2), root);
+const awaitSite = process.argv.length === 3 && process.argv[2] === '--await-site';
+const plan = ci ? undefined : localPlan(awaitSite ? [] : process.argv.slice(2), root);
 const noCache = ci || plan.noCache;
 if (plan) {
   if (plan.files) console.log('Changed:', plan.files.length, plan.files.join(', '));
@@ -43,8 +45,8 @@ const win = process.platform === 'win32';
 if (!noCache) mkdirSync(cacheDir, { recursive: true });
 
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
-if (candidate) {
-  // Disable user test selection (including persistent go env -w values) only for the merge gate.
+if (candidate || awaitSite) {
+  // Merge and release checks must not inherit a developer's Go test filter.
   env.GOFLAGS = '-count=1';
 }
 // A plain copy of process.env is case-sensitive, even on Windows.
@@ -274,6 +276,10 @@ if (ciRuntime) {
   const selected = ciChecks
     ? ['vitest', 'lint', 'typecheck', 'format:check', 'test:worker', 'typecheck:worker', ...workerBuilds]
     : plan.tasks;
+  if (awaitSite) {
+    if (!selected.includes('test:go') || plan.mode !== 'fast') throw new Error('发布候选需要完整快速门禁');
+    tasks['test:go'] = await overlapGo(tasks['test:go'], () => goInputs(root));
+  }
   for (const name of selected) {
     if (!Object.hasOwn(tasks, name)) throw new Error('缺少检查 ' + name);
     taskFactories.push(async () => {

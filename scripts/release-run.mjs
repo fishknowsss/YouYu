@@ -15,6 +15,7 @@ import {
   publicationChecks,
   publicationJobs,
   confirmRecheck,
+  installerJobs as installers,
   publishedRevision,
   platforms as desktops
 } from './release-actions.mjs';
@@ -24,6 +25,9 @@ import { deploy } from './check-download-worker.mjs';
 import { downloadBuild } from './release-transfer.mjs';
 import { matchAssets } from './release-phase.mjs';
 import { archiveRelease } from './archive-release.mjs';
+import { withEarlyChecks } from './release-checks.mjs';
+import { hostedTree, stagePrefix } from './stage-bundle.mjs';
+import { releaseClock } from './release-clock.mjs';
 import { publishedBases } from './update-deltas.mjs';
 import { validBaseVersion } from './desktop-release.mjs';
 
@@ -31,7 +35,6 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trimEnd
 const read = (file) => readFileSync(file, 'utf8');
 const json = (file) => JSON.parse(read(file));
 const probes = desktops.map((os) => 'probe (' + os + ')');
-const installers = desktops.map((os) => 'desktop (' + os + ')');
 const chrome = desktops.flatMap((os) => ['hero', 'download'].map((entry) => 'chrome (' + os + ', ' + entry + ')'));
 
 export function releaseNotes(changelog, version) {
@@ -70,7 +73,8 @@ async function together(...work) {
   return results.map((r) => r.value);
 }
 
-export async function release(client, dir) {
+export async function release(client, dir, clock) {
+  const { measure } = clock;
   requireOrigin(git);
   const file = join(dir, 'state.json');
   const version = json('package.json').version,
@@ -99,16 +103,19 @@ export async function release(client, dir) {
       })
     );
   }
-  const run = async (key, workflow, sha, inputs, required = [], branch = 'main') => {
-    let id = state.runs[key];
-    if (!id) {
-      if (inputs) exact(sha);
-      id = inputs ? await dispatch(workflow, inputs) : await findRun(workflow, sha, branch);
-      state.runs[key] = id;
-      save();
-    }
-    return waitFor(id, workflow, sha, branch, required);
-  };
+  const run = (key, workflow, sha, inputs, required = [], branch = 'main') =>
+    measure(key, async () => {
+      let id = state.runs[key];
+      if (!id) {
+        if (inputs) exact(sha);
+        id = inputs ? await dispatch(workflow, inputs) : await findRun(workflow, sha, branch);
+        state.runs[key] = id;
+        save();
+      }
+      const receipt = await waitFor(id, workflow, sha, branch, required);
+      if (key === 'validate') clock.include(receipt.created_at);
+      return receipt;
+    });
   async function push(key, base) {
     const sha = state[key];
     if (head() !== sha || git('rev-parse', sha + '^') !== base) throw new Error('发布提交父级不符');
@@ -127,7 +134,7 @@ export async function release(client, dir) {
       main('merge', '--ff-only', sha);
     await together(run(key + 'CI', 'validate', sha), run(key + 'Pages', 'pages', sha));
   }
-  async function commit(key, base) {
+  async function commit(key, base, check = () => npm('check:fast')) {
     const stage = key === 'stage';
     if (!state.pending) {
       await npm('site:build');
@@ -143,6 +150,7 @@ export async function release(client, dir) {
     const checkTree = () => {
       if (
         head() !== base ||
+        (stage && state.pending.tree !== state.stageTree) ||
         git('write-tree') !== state.pending.tree ||
         git('diff', '--name-only') ||
         git('ls-files', '--others', '--exclude-standard')
@@ -154,7 +162,9 @@ export async function release(client, dir) {
     const sealed = await candidate({ version, releaseDir: 'release' });
     if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
     if (stage) checkStageDiff(git('diff', '--cached', '--name-status', '--no-renames'), sealed.names);
-    await together(npm('validate:repo'), npm('check:fast'));
+    await together(npm('validate:repo'), check());
+    const report = read('.cache/checks/fast.json');
+    writeFileSync(join(dir, key + '-checks.json'), report);
     checkTree();
     if (origin() !== base) throw new Error('集成基线已变化');
     git('commit', '-m', (stage ? '预部署签名补丁 ' : '同步官网与公开更新 ') + version);
@@ -172,7 +182,7 @@ export async function release(client, dir) {
       if (pins[name]) continue;
       exact(sha);
       await npm('site:check');
-      pins[name] = await deploy(worker);
+      pins[name] = await measure(key + '-' + worker, () => deploy(worker));
       save();
     }
     return pins;
@@ -185,8 +195,13 @@ export async function release(client, dir) {
       if (existsSync('release')) throw new Error('请使用没有旧 release 的独立发布工作树');
       if ((await latest()).tag_name !== 'v' + json('site/published.json').version)
         throw new Error('公开版本与预期基线不符');
-      await together(run('validate', 'validate', client, null, ['desktop']), prepareLocal());
-      await run('tun', 'check-mac-tunnel', client, { commit: client }, ['tunnel']);
+      state.runs.validate ??= await findRun('validate', client, 'main');
+      save();
+      await together(
+        run('validate', 'validate', client, null, ['desktop']),
+        run('tun', 'check-mac-tunnel', client, { commit: client, validation: String(state.runs.validate) }, ['tunnel']),
+        measure('local', prepareLocal)
+      );
       await npm('audit');
       exact(client);
       if (!state.tagging) {
@@ -213,24 +228,41 @@ export async function release(client, dir) {
     save();
     const tmp = await mkdtemp(join(tmpdir(), 'youyu-stage-'));
     try {
-      await together(
-        (async () => {
-          if (!existsSync('release')) await npm('release:fetch', '--', state.build);
-          else if (!state.manifest) throw new Error('已有未绑定的 release 目录，请保留并核查');
-          await npm('release:verify');
-          const { manifest } = await candidate({ version, releaseDir: 'release' });
-          if (state.manifest && manifest !== state.manifest) throw new Error('原件已变更');
-          state.manifest = manifest;
-          save();
-        })(),
-        (async () => {
-          const receipt = await run('rebuild', 'rebuild-patches', client, { run_id: state.build }, ['rebuild']);
-          await downloadBuild(receipt.id, 'patches-' + client + '-' + receipt.run_attempt, tmp, true);
-        })()
-      );
-      exact(client);
-      await npm('release:stage', '--', tmp);
-      await commit('stage', client);
+      await withEarlyChecks(async (check) => {
+        await together(
+          measure('sealed', async () => {
+            if (!existsSync('release')) await npm('release:fetch', '--', state.build);
+            else if (!state.manifest) throw new Error('已有未绑定的 release 目录，请保留并核查');
+            await npm('release:verify');
+            const { manifest } = await candidate({ version, releaseDir: 'release' });
+            if (state.manifest && manifest !== state.manifest) throw new Error('原件已变更');
+            state.manifest = manifest;
+            save();
+          }),
+          measure('patches', async () => {
+            const receipt = await run(
+              'rebuild',
+              'rebuild-patches',
+              client,
+              { run_id: state.build, build_attempt: String(state.attempt) },
+              ['rebuild']
+            );
+            const prefix = stagePrefix(client, state.build, state.attempt, receipt.run_attempt);
+            const { artifacts, total_count } = await api('actions/runs/' + receipt.id + '/artifacts?per_page=100');
+            if (artifacts.length !== total_count) throw new Error('预部署产物清单不完整');
+            const tree = hostedTree(artifacts, prefix);
+            if (state.stageTree && state.stageTree !== tree) throw new Error('托管预部署候选已变化');
+            await downloadBuild(receipt.id, prefix + tree, tmp, true);
+            state.stageTree = tree;
+            save();
+          })
+        );
+        exact(client);
+        await measure('stage-checks', async () => {
+          await npm('release:stage', '--', tmp);
+          await commit('stage', client, check);
+        });
+      });
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
@@ -240,55 +272,61 @@ export async function release(client, dir) {
     const pins = await workers('stage');
     const inputs = { ...pins, run_id: state.build };
     const info = await latest();
-    if (info.tag_name !== tag) {
-      if (info.tag_name !== 'v' + json('site/published.json').version) throw new Error('准备公开时发现其他版本');
-      await run('preflight', 'verify-update-delivery', state.stage, inputs, probes);
-      await run('publish', 'publish-github-release', state.stage, { ...inputs, tag, notes }, publicationJobs);
-    } else {
-      if (!state.runs.publish) throw new Error('未知公开版本，停止自动操作');
+    await withEarlyChecks(async (check) => {
+      if (info.tag_name !== tag) {
+        if (info.tag_name !== 'v' + json('site/published.json').version) throw new Error('准备公开时发现其他版本');
+        await run('preflight', 'verify-update-delivery', state.stage, inputs, probes);
+        await run('publish', 'publish-github-release', state.stage, { ...inputs, tag, notes }, publicationJobs);
+      } else {
+        if (!state.runs.publish) throw new Error('未知公开版本，停止自动操作');
+        exact(state.stage);
+        const sealed = await candidate({ version, releaseDir: 'release' });
+        if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
+        await inspectSite(process.cwd(), { version, next: sealed });
+        await matchAssets(info, 'release', version);
+        const [build, remoteTag, pending] = await together(
+          api('actions/runs/' + state.build),
+          api('commits/' + tag),
+          publicationChecks(state, info)
+        );
+        artifactName(build, client, tag);
+        if (
+          remoteTag.sha !== client ||
+          build.run_attempt !== state.attempt ||
+          String(build.id) !== state.build ||
+          state.runs.build !== build.id
+        )
+          throw new Error('正式标签或封存构建已变化');
+        console.log('公开后待核验', pending);
+        const checks = {
+          verify: () =>
+            run('verify', 'verify-published-release', state.stage, { tag, run_id: state.build }, ['verify']),
+          install: () => run('install', 'verify-installers', state.stage, {}, installers)
+        };
+        const receipts = await together(...pending.map((key) => checks[key]()));
+        for (const receipt of receipts) confirmRecheck(info, receipt);
+      }
       exact(state.stage);
       const sealed = await candidate({ version, releaseDir: 'release' });
       if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
-      await inspectSite(process.cwd(), { version, next: sealed });
-      await matchAssets(info, 'release', version);
-      const [build, remoteTag, pending] = await together(
-        api('actions/runs/' + state.build),
-        api('commits/' + tag),
-        publicationChecks(state, info)
-      );
-      artifactName(build, client, tag);
+      const confirmed = await latest();
+      await matchAssets(confirmed, 'release', version);
       if (
-        remoteTag.sha !== client ||
-        build.run_attempt !== state.attempt ||
-        String(build.id) !== state.build ||
-        state.runs.build !== build.id
+        info.tag_name === tag &&
+        (info.id !== confirmed.id || publishedRevision(info) !== publishedRevision(confirmed))
       )
-        throw new Error('正式标签或封存构建已变化');
-      console.log('公开后待核验', pending);
-      const checks = {
-        verify: () => run('verify', 'verify-published-release', state.stage, { tag, run_id: state.build }, ['verify']),
-        install: () => run('install', 'verify-installers', state.stage, {}, installers)
-      };
-      const receipts = await together(...pending.map((key) => checks[key]()));
-      for (const receipt of receipts) confirmRecheck(info, receipt);
-    }
-    exact(state.stage);
-    const sealed = await candidate({ version, releaseDir: 'release' });
-    if (sealed.manifest !== state.manifest) throw new Error('原件已变更');
-    const confirmed = await latest();
-    await matchAssets(confirmed, 'release', version);
-    if (info.tag_name === tag && (info.id !== confirmed.id || publishedRevision(info) !== publishedRevision(confirmed)))
-      throw new Error('补验期间公开资产已变化');
-    await npm('release:archive');
-    const github = `https://github.com/${repository}`;
-    const link = `[${version}](${github}/releases/tag/${tag})`;
-    const history = `- ${link} 通过[构建与签名](${github}/actions/runs/${state.build})和[公开包验收](${github}/actions/runs/${state.runs.install ?? state.runs.verify ?? state.runs.publish})。`;
-    const log = read('LOG.md')
-      .replace(/^当前公开版本为 .*?\)。/m, `当前公开版本为 ${link}。`)
-      .replace(`## ${version} 待发布`, `## ${version} 客户端改动`)
-      .replace('## 最近发布\n', `## 最近发布\n\n${history}\n`);
-    writeFileSync('LOG.md', log);
-    await commit('final', state.stage);
+        throw new Error('补验期间公开资产已变化');
+      await measure('archive', () => npm('release:archive'));
+      const github = `https://github.com/${repository}`;
+      const link = `[${version}](${github}/releases/tag/${tag})`;
+      const history = `- ${link} 通过[构建与签名](${github}/actions/runs/${state.build})和[公开包验收](${github}/actions/runs/${state.runs.install ?? state.runs.verify ?? state.runs.publish})。`;
+      const log = read('LOG.md')
+        .replace(/^当前公开版本为 .*?\)。/m, `当前公开版本为 ${link}。`)
+        .replace(`## ${version} 待发布`, `## ${version} 客户端改动`)
+        .replace('## 最近发布\n', `## 最近发布\n\n${history}\n`);
+      writeFileSync('LOG.md', log);
+      await measure('final-checks', () => commit('final', state.stage, check));
+    });
   }
   await push('final', state.stage);
   const pins = await workers('final');
@@ -311,10 +349,12 @@ export async function release(client, dir) {
   )
     throw new Error('公开补丁与封存版本不一致');
   const stored = join(archiveRoot, version);
-  if (!existsSync(stored)) await archiveRelease({ releaseDir: 'release', archiveRoot, version });
+  if (!existsSync(stored))
+    await measure('store', () => archiveRelease({ releaseDir: 'release', archiveRoot, version }));
   if ((await candidate({ version, releaseDir: stored })).manifest !== state.manifest)
     throw new Error('发布机归档不一致');
   console.log('Verified', tag, state.final, 'Archive:', stored);
+  return state;
 }
 
 if (import.meta.main) {
@@ -326,7 +366,12 @@ if (import.meta.main) {
   const lock = join(dir, 'running');
   mkdirSync(lock);
   try {
-    await release(sha, dir);
+    const clock = releaseClock(dir);
+    try {
+      await clock.measure('release', () => release(sha, dir, clock));
+    } finally {
+      clock.close();
+    }
   } finally {
     rmSync(lock, { recursive: true });
   }
