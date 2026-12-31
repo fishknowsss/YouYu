@@ -1,8 +1,8 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.7](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.8](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.8)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.5.8 待发布
+## 2.5.8 客户端改动
 
 - 侧栏依次为首页、节点、测试、流量、连接、桌宠、设置。保留旧六项快捷键，新增 7，首页明细直达。流量页上方时段和上下行曲线联动，下方左选应用、右看域名和节点。订阅出站按建立时订阅、实际叶节点、应用、域名、北京时间小时累计，使用与内核同版本的 bbolt，本机保存且不做按天淘汰。点「代理流量」标题切换本机汇总，单独保留旧版和直连数据。已用回环验证短连接终值和直连别名排除。
 - 内核复用转发计数，连接关闭、跨小时与桌面采样时合并，写入成功后再确认。放弃逐连接同步查应用，改用有界后台队列。活动连接和用量明细按需读取本机缩略图，未识别也保留字节。首次测试发现并发采样会互相阻塞，现只串行提交和确认，补测迟到批次与多日选段。
@@ -85,6 +85,8 @@
 - Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
+
+- [2.5.8](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.8) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52965397695)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52968560033)。
 
 - [2.5.7](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7)（2026-12-31，`801a3b2b`）通过[双端构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52928380622)。从同批封存文件[独立重建](https://github.com/fishknowsss/YouYu/actions/runs/52929125734) 7 份补丁，`7055c718` 预部署期间公开入口保持 2.5.6。[双端预部署验收](https://github.com/fishknowsss/YouYu/actions/runs/52930578709)对官网、下载加速源和 GitHub Pages 的 21 份补丁连续两轮核对完整下载和非零断点续传，504 次请求全部通过。
 - [公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52930742265)通过。七项公开资产与封存原件逐字节一致并已归档。双端验证 2.5.4–2.5.6 直达 2.5.7、错误基底回退整包、安装失败回滚、普通下载、1 MiB 处中断续传、仅加速源及仅 GitHub 恢复。Windows 普通用户图形卸载和旧版残留清理通过。
