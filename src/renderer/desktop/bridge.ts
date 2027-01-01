@@ -27,16 +27,10 @@ export async function hideMainWindow(): Promise<void> {
 }
 
 export async function installNativeBridge(): Promise<ComponentType> {
-  const page = window as unknown as {
-    mygo: NativeRuntime;
-    __youyuFirst?: { role: Promise<Reply>; snapshot: Promise<unknown> };
-  };
-  const native = page.mygo;
+  const native = (window as unknown as { mygo: NativeRuntime }).mygo;
   if (!native) throw new Error('无法连接本机服务');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
-  const preload = page.__youyuFirst;
-  delete page.__youyuFirst;
-  const { mode, professionalScale } = await (preload?.role ?? invoke('role'));
+  const { mode, professionalScale } = await invoke('role');
   document.documentElement.dataset.platform = native.platform === 'win32' ? 'windows' : native.platform;
   const disposers: Array<() => void> = [followSystemTheme()];
 
@@ -129,16 +123,8 @@ export async function installNativeBridge(): Promise<ComponentType> {
       window.dispatchEvent(new CustomEvent<string>('youyu:shortcut', { detail: action }))
     )
   );
-  let initial = preload?.snapshot;
   const business = liveBusiness(
-    (name, args, revision = 0) => {
-      if (initial && name === 'getSnapshot') {
-        const read = initial;
-        initial = undefined;
-        return read;
-      }
-      return native.call<unknown>('Business.Invoke', name, args, revision);
-    },
+    (name, args, revision = 0) => native.call<unknown>('Business.Invoke', name, args, revision),
     disposers,
     (changed) => native.on<number>('youyu:changed', changed),
     (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener),
