@@ -18,20 +18,10 @@ func smallNodeFlag(flag *ui.SVG) {
 	ui.Image(flag).Style(s.Size(16, 12), s.Radius(2.5), s.Overflow(s.Clip), s.NoShrink(true))
 }
 
-func nodeIcon(body string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">` + body + `</svg>`))
-}
-
-var nodeLayouts = []*ui.SVG{
-	nodeIcon(`<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>`),
-	nodeIcon(`<rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"/>`),
-}
-var nodeSwap = nodeIcon(`<path d="M2 5h12m-3-3 3 3-3 3M14 11H2m3 3-3-3 3-3"/>`)
-
-const favoriteShape = `d="M8 1.9 9.85 5.65l4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3l.71-4.13-3-2.92 4.15-.6Z"/>`
-
-var nodeStar = nodeIcon(`<path ` + favoriteShape)
-var nodeFavorite = nodeIcon(`<path fill="currentColor" ` + favoriteShape)
+var nodeLayouts = []*ui.SVG{ui.MustParseSVG([]byte(nodeListSVG)), ui.MustParseSVG([]byte(nodeGridSVG))}
+var nodeSwap = ui.MustParseSVG([]byte(nodeSwapSVG))
+var nodeStar = ui.MustParseSVG([]byte(nodeStarSVG))
+var nodeFavorite = ui.MustParseSVG([]byte(nodeFavoriteSVG))
 
 type nativeNodes struct {
 	baseline      map[string]biz.ProxyNode
@@ -543,7 +533,7 @@ func (h *home) nodeList(pro bool) {
 		textAt("选择节点", 24, 54, 170, 24, 16, 650, txt)
 	}
 	surface(x, y, width, height, 16).Children(func() {
-		listTop, rowHeight := float32(47), float32(62)
+		listTop, rowHeight := float32(47), float32(nodeRowSize+nodeGap)
 		if pro {
 			ui.Dynamic(func() {
 				n.regionVersion.Get()
@@ -611,7 +601,7 @@ func (h *home) nodeList(pro bool) {
 		ui.DynamicOn(func() bool { return pro && n.grid.Get() }, func(grid bool) {
 			step, pitch := 1, rowHeight
 			if grid {
-				step, pitch = 2, 90
+				step, pitch = 2, nodeTileSize+nodeGap
 			}
 			rows := func() []nodeRow {
 				items := filtered.Get()
@@ -628,11 +618,11 @@ func (h *home) nodeList(pro bool) {
 			list := ui.List(rows, func(row nodeRow) string { return row.left.Name }, func(row nodeRow, _ ui.ListRow) {
 				w := width - 24
 				if grid {
-					w = (w - 8) / 2
+					w = (w - nodeGap) / 2
 				}
 				h.nodeCell(row.left, 0, w, pitch, pro, grid)
 				if row.right.Name != "" {
-					h.nodeCell(row.right, w+8, w, pitch, pro, grid)
+					h.nodeCell(row.right, w+nodeGap, w, pitch, pro, grid)
 				}
 			}).RowHeight(pitch).Overscan(3).OnActivate(func(row nodeRow) { h.chooseNode(row.left.Name) })
 			overlayScroll(list.Element)
@@ -666,37 +656,44 @@ func (h *home) nodeList(pro bool) {
 func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool) {
 	n := &h.nodes
 	name, flag := petRoute(node.Name)
-	controls := float32(80)
+	controls := float32(nodeDelayWidth)
 	if pro {
-		controls = 184
+		controls = nodeDelayWidth + nodeBandwidthWidth + 10
 	}
 	bg, bd := card, edge
 	if node.Active {
 		bg = activeNodeFill
 		bd = activeNodeEdge
 	}
-	ht := height - 8
+	ht := height - nodeGap
+	radius := float32(nodeRowRadius)
+	if grid {
+		radius = nodeCardRadius
+	}
 	hover := ui.NewSignal(false)
-	row := ui.Box().OnHover(hover.Set).Style(at(x, 3, w, ht), s.Background(bg), s.BorderColor(bd), s.BorderWidth(1), s.Radius(8), controlShadow.style())
+	row := ui.Box().OnHover(hover.Set).Style(at(x, 3, w, ht), s.Background(bg), s.BorderColor(bd), s.BorderWidth(1), s.Radius(radius), surfaceShadow.when(hover.Get, &nodeHoverShadow))
+	if !node.Active {
+		row.Style(s.Hover(s.Background(nodeHover), s.BorderColor(strongLine)))
+	}
 	if node.Active {
 		row.Style(activeNodeShadow.style())
 	}
 	main := at(35, 0, w-controls-40, ht-2)
 	starX, starY := float32(9), (ht-26)/2
 	metricsX, metricsY, metricsW := w-controls-1, (ht-34)/2, controls-10
-	delayWidth := min(metricsW, 80)
+	delayWidth := min(metricsW, nodeDelayWidth)
 	if grid {
-		main = at(8, 7, w-48, 28)
-		starX, starY = w-35, 9
-		metricsX, metricsY, metricsW = 10, 41, w-22
+		main = at(nodeGridInset-2, nodeGridTop, w-48, nodeGridLead)
+		starX, starY = w-nodeGridInset-26, nodeGridTop+(nodeGridLead-24)/2
+		metricsX, metricsY, metricsW = nodeGridInset, nodeGridTop+nodeGridLead+nodeGridGap, w-2*nodeGridInset-2
 		delayWidth = metricsW / 2
 	}
 	row.Children(func() {
-		ui.ButtonBase().Label(node.Name).Tooltip(node.Name).OnClick(func() { h.chooseNode(node.Name) }).Style(main, s.Padding(0, 4), s.Gap(6), s.Radius(8), s.Justify(s.Start), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(tint))).Children(func() {
+		ui.ButtonBase().Label(node.Name).Tooltip(node.Name).OnClick(func() { h.chooseNode(node.Name) }).Style(main, s.Padding(0, 4), s.Gap(nodeNameGap), s.Radius(nodeActionRadius), s.Justify(s.Start), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(tint))).Children(func() {
 			if flag != nil {
 				smallNodeFlag(flag)
 			}
-			ui.Text(name).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(nodeNameSize), s.FontWeight(nodeNameWeight), s.LineHeight(nodeNameHeight), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
 			if node.Active {
 				ui.Row().Style(s.Width(37), s.Height(18), s.NoShrink(true), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Background(onTint)).Children(func() {
 					ui.Text(func() string {
@@ -720,19 +717,19 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 			star = nodeFavorite
 			ink = dual("#ad700f", "#ebc060")
 		}
-		ui.ButtonBase().Label("收藏 "+node.Name).OnClick(func() { h.call("toggleFavoriteNode", node.Name) }).Style(at(starX, starY, 24, 24), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
+		ui.ButtonBase().Label("收藏 "+node.Name).OnClick(func() { h.call("toggleFavoriteNode", node.Name) }).Style(at(starX, starY, 24, 24), s.Radius(nodeActionRadius), s.Hover(s.Background(fill))).Children(func() {
 			ui.Icon(star).Style(s.Size(14), s.FontSize(14), s.TextColor(ink), s.Opacity(func() float32 {
 				if node.Favorite || hover.Get() || row.FocusWithin() {
 					return 1
 				}
 				if grid {
-					return .76
+					return nodeStarAlpha
 				}
 				return 0
 			}))
 		})
-		ui.Box().Style(at(metricsX, metricsY, metricsW, 32), s.Background(onTint.Alpha(.05)), s.Radius(8))
-		ui.ButtonBase().Label("测速 "+node.Name).OnClick(func() { h.delayTest(node.Name) }).Disabled(func() bool { return h.data.Get().Status != "running" }).Style(at(metricsX, metricsY, delayWidth, 32), s.Gap(5), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
+		ui.Box().Style(at(metricsX, metricsY, metricsW, nodeMetricHeight), s.Background(nodeAccent.Alpha(nodeMetricAlpha)), s.Radius(8))
+		ui.ButtonBase().Label("测速 "+node.Name).OnClick(func() { h.delayTest(node.Name) }).Disabled(func() bool { return h.data.Get().Status != "running" }).Style(at(metricsX, metricsY, delayWidth, nodeMetricHeight), s.Gap(nodeMetricGap), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
 			if pro {
 				ui.Show(func() bool {
 					n.revision.Get()
@@ -757,7 +754,7 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 					return fmt.Sprintf("%s%d ms", mark, v.Delay)
 				}
 				return "延迟"
-			}).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(func() s.Color {
+			}).Style(s.FontSize(nodeMetricSize), s.FontWeight(nodeMetricWeight), s.TextColor(func() s.Color {
 				n.revision.Get()
 				v := n.result(node)
 				if v.TestState == "failed" {
@@ -773,9 +770,9 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 			}))
 		})
 		if pro {
-			ui.Box().Style(at(metricsX+delayWidth, metricsY+9, 1, 14), s.Background(edge))
-			ui.ButtonBase().Label("带宽 "+node.Name).OnClick(func() { h.nodeBandwidth(node.Name) }).Disabled(func() bool { _, _, disabled := h.bandwidthView(node.Name); return disabled }).Style(at(metricsX+delayWidth, metricsY, metricsW-delayWidth, 32), s.Gap(5), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
-				ui.Show(func() bool { return h.bandwidthLabel(node.Name) == "带宽" }, func() { ui.Icon(dashboardMeter).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk)) })
+			ui.Box().Style(at(metricsX+delayWidth, metricsY+9, 1, nodeMetricHeight-18), s.Background(strongLine))
+			ui.ButtonBase().Label("带宽 "+node.Name).OnClick(func() { h.nodeBandwidth(node.Name) }).Disabled(func() bool { _, _, disabled := h.bandwidthView(node.Name); return disabled }).Style(at(metricsX+delayWidth, metricsY, metricsW-delayWidth, nodeMetricHeight), s.Gap(nodeMetricGap), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
+				ui.Show(func() bool { return h.bandwidthLabel(node.Name) == "带宽" }, func() { ui.Icon(dashboardMeter).Style(s.Size(16), s.FontSize(16), s.TextColor(softInk)) })
 				ui.Text(func() string { return h.bandwidthLabel(node.Name) }).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(softInk))
 			})
 		}

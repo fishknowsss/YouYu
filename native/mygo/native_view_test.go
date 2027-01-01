@@ -42,7 +42,12 @@ func TestNativeHome(t *testing.T) {
 				}
 			}
 			tt := ui.NewTester(h.view, 380, 420)
-			defer tt.Close()
+			defer func() {
+				tt.Close()
+				if h.marks != (marks{}) {
+					t.Error("closed main view retained bitmap layers")
+				}
+			}()
 			tt.SetScale(v.scale)
 			tt.SetDark(v.dark)
 			tt.SetReduceMotion(v.reduce)

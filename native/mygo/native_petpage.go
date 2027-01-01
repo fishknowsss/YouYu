@@ -112,15 +112,19 @@ func (h *home) petPage() {
 
 func (h *home) petGallery(atlas *nativePetAtlas, available float32) {
 	selected := ui.NewSignal(0)
-	width, height := float32(677)/6, (available-24)/4
+	const width = float32(719-2*petInset-5*petGap) / 6
+	const meta = petNameHeight + petMetaGap + petHintHeight
+	height := (available - 3*petGap) / 4
+	metaY := height - 2 - petPadding - meta
 	ui.Box().Style(s.Size(s.Fill)).Role(ui.RoleRadioGroup).Label("桌宠状态").FocusGroup(ui.Horizontal | ui.Vertical).Children(func() {
 		cards := make([]ui.Element, len(petGalleryStates))
 		for i, item := range petGalleryStates {
 			active := func() bool { return selected.Get() == i }
-			btn := ui.ButtonBase().Role(ui.RoleRadio).Label(item.name).Checked(active).FocusRing(false).Style(
-				at(1+float32(i%6)*(width+8), float32(i/6)*(height+8), width, height),
-				s.BorderWidth(1), s.BorderColor(edge), s.Background(card), s.Radius(12), surfaceShadow.style(), s.Overflow(s.Clip),
-				s.Hover(s.BorderColor(dim), s.Background(fill)), s.Checked(s.BorderColor(activeNodeEdge), s.Background(activeNodeFill)),
+			hover := ui.NewSignal(false)
+			btn := ui.ButtonBase().OnHover(hover.Set).Role(ui.RoleRadio).Label(item.name).Checked(active).FocusRing(false).Style(
+				at(petInset+float32(i%6)*(width+petGap), float32(i/6)*(height+petGap), width, height),
+				s.BorderWidth(1), s.BorderColor(edge), s.Background(card), s.Radius(nodeCardRadius), surfaceShadow.states(hover.Get, &nodeHoverShadow, active, &activeNodeShadow), s.Overflow(s.Clip),
+				s.Hover(s.BorderColor(strongLine), s.Background(nodeHover)), s.Checked(s.BorderColor(activeNodeEdge), s.Background(activeNodeFill)),
 				s.FocusVisible(s.BorderColor(txt)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 140 * time.Millisecond}}))
 			cards[i] = btn
 			btn.OnClick(func() { selected.Set(i) })
@@ -136,7 +140,7 @@ func (h *home) petGallery(atlas *nativePetAtlas, available float32) {
 			}
 			btn.Children(func() {
 				sprite := atlas.States[item.key]
-				stage := ui.Box().PassThrough(true).Style(at(0, 0, width-2, height-40), s.Overflow(s.Clip))
+				stage := ui.Box().PassThrough(true).Style(at(0, 0, width-2, metaY-petStageGap), s.Overflow(s.Clip))
 				var start time.Time
 				ui.Watch(func() bool { return active() && h.visible.Get() && !ui.Current().Preferences().ReduceMotion }, func(animate, _ bool) {
 					start = time.Time{}
@@ -146,14 +150,19 @@ func (h *home) petGallery(atlas *nativePetAtlas, available float32) {
 					stage.Repaint()
 				})
 				stage.Draw(func(p *ui.Painter, r ui.Rect) { sprite.draw(p, r, item.key, start, selected.Peek() == i) })
-				ui.Column().Style(at(0, height-39, width-2, 29), s.Align(s.Center), s.Justify(s.Center), s.Gap(1)).Children(func() {
-					ui.Text(item.name).Style(s.LineHeight(1.25), s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color {
+				ui.Column().Style(at(0, metaY, width-2, meta), s.Align(s.Center), s.Justify(s.Center), s.Gap(petMetaGap)).Children(func() {
+					ui.Text(item.name).Style(s.LineHeight(float32(petNameHeight)/petFont), s.FontSize(petFont), s.FontWeight(petNameWeight), s.TextColor(func() s.Color {
 						if active() {
 							return tint
 						}
 						return txt
 					}))
-					ui.Text(item.hint).Style(s.FontSize(12), s.LineHeight(13./12.), s.FontWeight(500), s.TextColor(softInk))
+					ui.Text(item.hint).Style(s.FontSize(petFont), s.LineHeight(float32(petHintHeight)/petFont), s.FontWeight(petHintWeight), s.TextColor(func() s.Color {
+						if active() {
+							return softInk
+						}
+						return dim
+					}))
 				})
 			})
 		}

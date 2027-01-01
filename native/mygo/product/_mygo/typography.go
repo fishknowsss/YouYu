@@ -13,22 +13,47 @@ func DesktopText(st Style) bool {
 	return strings.HasPrefix(st.Family, "Inter, ") && st.Features == "tnum,cv05"
 }
 
-// WebKit rounds to the nearest device pixel. Core Text rounds up.
-// At 1x the 12 and 16 DIP Chinese body faces in DirectWrite land on
-// the next row. Keep the axis labels, Latin runs and other scales untouched.
-func DesktopPen(l *Layout, y, scale float32) float32 {
-	if runtime.GOOS == "darwin" && scale > 0 {
-		return y - .499/scale
-	}
+// Match the WebView's device-pixel baseline. Compact lines have different
+// leading from body text. Use DirectWrite's measured Han origin only on
+// the 1x grid; a translated layer already has its own subpixel phase.
+func DesktopPen(l *Layout, x, y, scale float32) (float32, float32) {
 	st := l.Params.Style
-	if runtime.GOOS == "windows" && scale == 1 && st.LineHeight > 1.25 && st.Weight >= 500 && (st.FontSize() == 12 || st.FontSize() == 16) {
-		for _, r := range l.Runes {
-			if unicode.Is(unicode.Han, r) {
-				return y - .75
-			}
+	size := st.FontSize()
+	if runtime.GOOS == "darwin" && scale > 0 {
+		if scale == 1 && size == 12 && len(l.Lines) > 0 &&
+			(st.LineHeight == 1.25 && st.Weight == 600 || st.LineHeight == 13./12. && st.Weight == 500) {
+			// WebKit snaps the top of these compact line boxes first. Its
+			// baseline is 12px into a 15px line, and 11px into a 13px line.
+			return x, nearest(y) + (st.LineHeight*size+9)/2 - l.Lines[0].Baseline
 		}
+		if scale == 1 && size == 14 && st.LineHeight == 1.25 && st.Weight == 600 {
+			return x, y
+		}
+		return x, y - .499/scale
 	}
-	return y
+	if runtime.GOOS != "windows" || scale != 1 || st.Weight < 500 {
+		return x, y
+	}
+	for _, r := range l.Runes {
+		if !unicode.Is(unicode.Han, r) {
+			continue
+		}
+		// The compact capsule shares one 18px line across both sizes.
+		// Its inline runs already start on the WebKit pen.
+		if st.LineHeight*size != 18 {
+			x -= .25
+		}
+		switch {
+		case size == 12 && st.LineHeight == 1.25 && st.Weight == 600:
+			y -= 1.25
+		case size == 12 && st.LineHeight == 13./12. && st.Weight == 500:
+			y -= 4
+		case st.LineHeight > 1.25 && (size == 12 || size == 16):
+			y -= .75
+		}
+		break
+	}
+	return x, y
 }
 
 // Resolve fallback before wrapping so caret positions and ellipses use

@@ -51,6 +51,14 @@ export function stageBrowserEvents(directory, env = process.env) {
     close + '\n\te.paths = nil'
   );
 
+  // Closing the last window leaves its pointer in the backing array in
+  // beta.20. Delete also clears that slot under the existing registry lock.
+  patch(
+    'window.go',
+    '935b0cb2367741a33d70771d7899bc33afc29618fdebbc3efa6ed86fc2944d1b',
+    'windows.list = append(windows.list[:i:i], windows.list[i+1:]...)',
+    'windows.list = slices.Delete(windows.list, i, i+1)'
+  );
   const raster = join(copy, 'internal/raster');
   chmodSync(raster, 0o755);
   copyFileSync(join(import.meta.dirname, '_mygo/canvas.go'), join(raster, 'youyu_canvas.go'));
@@ -59,6 +67,13 @@ export function stageBrowserEvents(directory, env = process.env) {
     '170b6e54c77fd4d973e9aa9992061344dd51af60d93051de8bc0b322a37fffae',
     'for i := 0; i+3 < len(scratch.image.Pix); i += 4 {\n\t\t\tp := scratch.image.Pix[i : i+4]\n\t\t\tc.Pix[i], c.Pix[i+1], c.Pix[i+2], c.Pix[i+3] = p[2], p[1], p[0], p[3]\n\t\t}',
     'canvasRGBA(c.Pix, scratch.image.Pix)'
+  );
+  copyFileSync(join(import.meta.dirname, '_mygo/composite.go'), join(raster, 'youyu_composite.go'));
+  patch(
+    'internal/raster/image.go',
+    '8f3e33a077d3add6ee7b3aaa8ad62642e20054ecfebdbebc9d9509a1be174849',
+    'for i := 0; i < len(sf); i += 4 {\n\t\t\t\t\tp := sf[i : i+4 : i+4]\n\t\t\t\t\tif p[3] == 0 {\n\t\t\t\t\t\tcontinue\n\t\t\t\t\t}\n\t\t\t\t\tblend(st[i:i+4:i+4], [4]float32{float32(p[0]) / 255, float32(p[1]) / 255, float32(p[2]) / 255, float32(p[3]) / 255}, opacity)\n\t\t\t\t}',
+    'compositeSpan(st, sf, opacity)'
   );
   const text = join(copy, 'internal/text');
   chmodSync(text, 0o755);
@@ -76,7 +91,7 @@ export function stageBrowserEvents(directory, env = process.env) {
     'ui/paint.go',
     '82c8da4edc74dc21b040a2870750ebf990ae75f9428e8a51e55f3dec33b506d7',
     lcd,
-    'lcd := p.lcd()\n\tif text.DesktopText(l.Params.Style) {\n\t\tlcd = false\n\t\tif !p.xf.Set { y = text.DesktopPen(l, y, s) }\n\t}\n\tif len(l.Lines) > 0 {'
+    'lcd := p.lcd()\n\tif text.DesktopText(l.Params.Style) {\n\t\tlcd = false\n\t\tif !p.xf.Set { x, y = text.DesktopPen(l, x, y, s) }\n\t}\n\tif len(l.Lines) > 0 {'
   );
   copyFileSync(join(cwd, 'go.mod'), modfile);
   copyFileSync(join(cwd, 'go.sum'), join(stage, 'build.sum'));

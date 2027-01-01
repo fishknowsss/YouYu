@@ -19,6 +19,7 @@ import (
 
 type nativeCaller struct{}
 type home struct {
+	marks                          marks
 	win                            atomic.Pointer[mygo.Window]
 	ctx                            context.Context
 	cancel                         context.CancelFunc

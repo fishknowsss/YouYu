@@ -234,6 +234,7 @@ switch (action) {
     if (ciWindow && !built) {
       script('native-theme', '--check');
       script('native-vectors', '--check');
+      script('native-terrain', '--check');
     }
     if (ciWindow && process.env.GITHUB_ACTIONS !== 'true')
       await goTest(

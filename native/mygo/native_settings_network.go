@@ -125,7 +125,10 @@ func (h *home) settingsNetwork() {
 
 func (h *home) settingsAdvanced() {
 	busy := func() bool { return h.busy.Get() != "" }
-	settingsGroup(60, 186, func() {
+	const top = 60
+	const middle = top + 4*advancedRow + 2 + advancedGap
+	const bottom = middle + 2*advancedRow + 2 + advancedGap
+	settingsGroup(top, 4*advancedRow+2, func() {
 		aiName := func() string {
 			switch h.setting("aiExit") {
 			case "fixed":
@@ -135,7 +138,7 @@ func (h *home) settingsAdvanced() {
 			}
 			return "自动"
 		}
-		settingsRow(0, 46.5, "AI 服务出口", func() string {
+		settingsRow(0, advancedRow, "AI 服务出口", func() string {
 			if !h.ruleRouting() {
 				return "切到规则模式并选择智能规则后生效"
 			}
@@ -153,13 +156,13 @@ func (h *home) settingsAdvanced() {
 			return "根据线路情况选择出口"
 		}, func() {
 			open := ui.NewSignal(false)
-			anchor := button("AI 服务出口", 38, 0, 210, 32, 8, false, func() { open.Set(!open.Peek()) }).Disabled(func() bool { return busy() || !h.ruleRouting() }).Children(func() {
-				settingsText(aiName, 11, 0, 175, 32, 12, 600, txt)
+			anchor := button("AI 服务出口", 248-advancedWidth, 1, advancedWidth, 30, 8, false, func() { open.Set(!open.Peek()) }).Disabled(func() bool { return busy() || !h.ruleRouting() }).Children(func() {
+				settingsText(aiName, 9, 0, advancedWidth-35, 30, choiceSize, choiceWeight, txt)
 				textAt("⌄", 185, 0, 18, 30, 14, 600, dim)
 			})
 			h.settingsAI(anchor, open)
 		})
-		settingsRow(46.5, 46.5, "优先地区", settingHint("自动选点时优先考虑此地区"), func() {
+		settingsRow(advancedRow, advancedRow, "优先地区", settingHint("自动选点时优先考虑此地区"), func() {
 			options := []string{"", "hk", "tw", "jp", "sg", "kr", "us"}
 			labels := map[string]string{"": "不限"}
 			for _, group := range biz.RegionGroups() {
@@ -167,7 +170,7 @@ func (h *home) settingsAdvanced() {
 			}
 			ui.DynamicOn(func() string { return h.setting("autoRegion").(string) }, func(current string) {
 				sel := ui.NewSignal(current)
-				ui.SelectNamed(sel, options, func(k string) string { return labels[k] }).Label("优先地区").Disabled(busy).Style(settingsInput(38, 0, 210, 32)).OnChange(func() { h.savePreference("autoRegion", sel.Peek()) })
+				ui.SelectNamed(sel, options, func(k string) string { return labels[k] }).Label("优先地区").Disabled(busy).Style(settingsInput(248-advancedWidth, 1, advancedWidth, 30), s.Background(controlFill), s.BorderColor(controlEdge), s.FontWeight(choiceWeight), controlShadow.style(), s.Hover(s.Background(controlHover), s.BorderColor(controlHoverEdge)), s.Focused(s.BorderColor(focusInk))).OnChange(func() { h.savePreference("autoRegion", sel.Peek()) })
 			})
 		})
 		favorites := func() bool {
@@ -178,7 +181,7 @@ func (h *home) settingsAdvanced() {
 			}
 			return false
 		}
-		settingsRow(93, 46.5, "仅使用收藏节点", func() string {
+		settingsRow(2*advancedRow, advancedRow, "仅使用收藏节点", func() string {
 			if favorites() {
 				return "自动选点时只从收藏中选择"
 			}
@@ -186,19 +189,19 @@ func (h *home) settingsAdvanced() {
 		}, func() {
 			h.settingsToggle("autoFavoritesOnly", "仅使用收藏节点", 206, 4, func() bool { return h.setting("autoFavoritesOnly") != true && !favorites() })
 		})
-		settingsRow(139.5, 46.5, "自动故障切换", settingHint("自动节点复测失败时，换一条可用线路"), func() { h.settingsToggle("autoFailover", "自动故障切换", 206, 4) })
+		settingsRow(3*advancedRow, advancedRow, "自动故障切换", settingHint("自动节点复测失败时，换一条可用线路"), func() { h.settingsToggle("autoFailover", "自动故障切换", 206, 4) })
 	})
-	settingsGroup(254, 94, func() {
-		settingsRow(0, 46, "测速目标", settingHint("双源会同时测试 Google 和 Cloudflare"), func() {
+	settingsGroup(middle, 2*advancedRow+2, func() {
+		settingsRow(0, advancedRow, "测速目标", settingHint("双源会同时测试 Google 和 Cloudflare"), func() {
 			h.settingsChoices("delayTestTarget", "测速目标", []string{"双源", "Google", "Cloudflare"}, []any{"auto", "gstatic", "cloudflare"}, 0, 0, 248)
 		})
-		settingsRow(46, 46, "测速超时", settingHint("单次延迟测试的最长等待时间"), func() {
+		settingsRow(advancedRow, advancedRow, "测速超时", settingHint("单次延迟测试的最长等待时间"), func() {
 			h.settingsChoices("delayTestTimeoutMs", "测速超时", []string{"1.5 秒", "2 秒", "3 秒", "5 秒"}, []any{1500, 2000, 3000, 5000}, 0, 0, 248)
 		})
 	})
-	settingsGroup(356, workspaceHeight()-374, func() {
-		settingsRow(0, 46, "流量嗅探", settingHint("从流量中识别域名，以便按域名分流"), func() { h.settingsToggle("snifferEnabled", "流量嗅探", 206, 4) })
-		settingsRow(46, 46, "系统 DNS 回退", settingHint("直连时优先使用系统 DNS，适合校园网和公司内网"), func() { h.settingsToggle("dnsSystemFallback", "系统 DNS 回退", 206, 4) })
+	settingsGroup(bottom, 3*advancedRow+2, func() {
+		settingsRow(0, advancedRow, "流量嗅探", settingHint("从流量中识别域名，以便按域名分流"), func() { h.settingsToggle("snifferEnabled", "流量嗅探", 206, 4) })
+		settingsRow(advancedRow, advancedRow, "系统 DNS 回退", settingHint("直连时优先使用系统 DNS，适合校园网和公司内网"), func() { h.settingsToggle("dnsSystemFallback", "系统 DNS 回退", 206, 4) })
 		h.settingsPort()
 	})
 }
@@ -376,7 +379,7 @@ func (h *home) settingsPort() {
 			h.savePreference("customMixedPort", int(n))
 		}
 	}
-	settingsRow(92, workspaceHeight()-468, "监听端口", func() string {
+	settingsRow(2*advancedRow, advancedRow, "监听端口", func() string {
 		if message.Get() != "" {
 			return message.Get()
 		}

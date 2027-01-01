@@ -344,7 +344,7 @@ func settingsGroup(y, height float32, body func()) {
 func settingsRow(y, height float32, name string, detail func() string, controls func()) {
 	ui.Box().Style(at(0, y, 675, height)).Children(func() {
 		if y > 0 {
-			ui.Box().Style(at(0, 0, 677, 1), s.Background(edge))
+			ui.Box().Style(at(0, -1, 675, 1), s.Background(edge.Alpha(settingsDivider)))
 		}
 		textAt(name, 14, (height-38)/2, 380, 18, 13, 600, txt)
 		if detail != nil {
@@ -438,7 +438,7 @@ func (h *home) easySettings() {
 func (h *home) easyControls() {
 	d := h.data
 	x, y := float32(94), float32(13)
-	ui.Image(logos().idle).Style(at(x, y, 24, 24))
+	ui.Image(h.logos().idle).Style(at(x, y, 24, 24))
 	textAt("设置", x+30, 0, 56, titleBarHeight, 14, 700, txt)
 	line := 58 - titleBarHeight/2
 	ui.Row().Style(at(23, titleBarHeight, 338, line), s.Align(s.Center), s.Gap(7)).Children(func() {
@@ -500,7 +500,7 @@ func (h *home) easyControls() {
 		case 2:
 			surface(16, y-1, 348, 170, 13)
 		default:
-			ui.Box().Style(at(29, y, 322, 1), s.Background(edge))
+			ui.Box().Style(at(29, y, 322, 1), s.Background(edge.Alpha(easyDivider)))
 		}
 		textAt(r.name, 29, y, 117, 42, 13, 500, txt)
 		switch r.key {

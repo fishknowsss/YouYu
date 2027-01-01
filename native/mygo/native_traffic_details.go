@@ -12,10 +12,21 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
+const (
+	usageAppsWidth   = 717 * usageAppsFraction
+	usageLeft        = usageAppsWidth + usageInset
+	usageTableWidth  = 717 - usageAppsWidth - 2*usageInset
+	usageVariable    = usageTableWidth - 3*usageGap - 2*usageColumn
+	usageDomainWidth = usageVariable * usageDomainFraction
+	usageNodeX       = usageDomainWidth + usageGap
+	usageDownloadX   = usageTableWidth - 2*usageColumn - usageGap
+	usageUploadX     = usageTableWidth - usageColumn
+)
+
 func (p *usagePage) breakdown() {
 	surface(0, 220, 719, workspaceHeight()-220, 16).Children(func() {
 		textAt("应用", 16, 0, 48, 46, 14, 650, txt)
-		ui.Box().Style(at(257, 0, 1, workspaceHeight()-222), s.Background(edge))
+		ui.Box().Style(at(usageAppsWidth-1, 0, 1, workspaceHeight()-222), s.Background(edge))
 		apps := ui.NewMemoFunc(func() []biz.UsagePoint {
 			if r := p.current.Get(); r != nil && r.data != nil {
 				return r.data.Apps
@@ -57,23 +68,30 @@ func (p *usagePage) breakdown() {
 				q := p.selection.Peek()
 				q.app, q.offset = a.Label, 0
 				p.selection.Set(q)
-			}).Style(at(0, 0, 241, 45), s.Radius(8), s.Background(func() s.Color {
+			}).Style(at(0, 0, 241, usageAppHeight), s.Radius(usageAppRadius), s.Background(func() s.Color {
 				if current() {
-					return netSoft
+					return accentSoft
 				}
 				return s.Transparent
 			}), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(tint)), s.BorderWidth(1), s.BorderColor(s.Transparent)).Children(func() {
-				p.icons.show(a.Label, a.Icon, 8, 6, 31)
+				icon := at(8, (usageAppHeight-usageIconSide)/2-1, usageIconSide, usageIconSide)
+				if bmp := p.icons.bitmap(a.Icon); bmp != nil {
+					ui.Image(bmp).Style(icon)
+				} else {
+					ui.Row().Style(icon, s.Radius(usageIconRadius), s.Background(raised), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						label(initialForApp(a.Label), usageIconSize, usageIconWeight, softInk)
+					})
+				}
 				ink := txt
 				if current() {
 					ink = tint
 				}
-				ui.Text(a.Label).Style(at(43, 8, 115, 20), s.FontSize(13), s.FontWeight(600), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(a.Label).Style(at(43, (usageAppHeight-usageBottom-20)/2, 115, 20), s.FontSize(usageAppSize), s.FontWeight(usageAppWeight), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
 				usageNumber(total, 158, 8, 73, 20, 13, ink)
 				ui.Box().Style(at(43, 33, 188, 3), s.Radius(2), s.Background(txt.Alpha(.08)))
-				ui.Box().Style(at(43, 33, 188, 3), s.Width(func() float32 { return max(1, float32(total)*188/float32(amount.Get())) }), s.Radius(2), s.Background(downloadColor))
+				ui.Box().Style(at(43, 33, 188, 3), s.Width(func() float32 { return max(usageShareMin, float32(total)*188/float32(amount.Get())) }), s.Radius(2), s.Background(downloadColor))
 			})
-		}).RowHeight(45).Style(at(8, 46, 246, workspaceHeight()-277))
+		}).RowHeight(usageAppHeight).Style(at(8, 46, 246, workspaceHeight()-277))
 		overlayScroll(list.Element)
 		list.Label("应用流量列表")
 		ui.Watch(p.search.Get, func(_, _ string) { list.ScrollTo(0, s.Start) })
@@ -110,9 +128,14 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 	})
 	usagePair(usageBar{down: a.Download, up: a.Upload}, 474, 9)
 	for i, name := range []string{"域名", "节点", "下载", "上传"} {
-		netCell(name, []float32{274, 449, 600, 680}[i], 46, 38, 29, 550, dim)
+		x := []float32{0, usageNodeX, usageDownloadX, usageUploadX}[i]
+		align := s.Start
+		if i >= 2 {
+			align = s.End
+		}
+		ui.Row().Style(at(usageLeft+x, 46, usageColumn, 29), s.Align(s.Center), s.Justify(align)).Children(func() { label(name, 12, 500, dim) })
 	}
-	netLineAt(274, 74, 427)
+	netLineAt(usageLeft, 74, usageTableWidth)
 	height := workspaceHeight() - 302
 	data, offset := r.data, r.selection.offset
 	if data.DestinationCount > 50 || offset > 0 {
@@ -129,14 +152,16 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 		pager("下一页", 652, offset+50 >= data.DestinationCount, func() { page(offset + 50) })
 	}
 	destinations := ui.List(func() []biz.UsagePoint { return data.Destinations }, func(v biz.UsagePoint) [2]string { return [2]string{v.Label, v.Node} }, func(d biz.UsagePoint, _ ui.ListRow) {
-		ui.Row().Style(at(0, 0, 163, 40), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(at(0, 0, usageDomainWidth, usageRow), s.Align(s.Center)).Children(func() {
 			ui.Text(d.Label).Style(s.Width(s.Fill), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(500), s.TextColor(txt)).TooltipTruncated()
 		})
-		netRoute(netDisplay(d.Node), 175, 0, 94, 40, 500, txt)
-		usageNumber(d.Download, 273, 0, 76, 40, 13, txt)
-		usageNumber(d.Upload, 353, 0, 74, 40, 13, txt)
-		netLineAt(0, 39, 427)
-	}).RowHeight(40).Style(at(274, 75, 436, height)).Label("流量去向")
+		netRoute(netDisplay(d.Node), usageNodeX, 0, usageVariable-usageDomainWidth, usageRow, 500, txt)
+		for i, n := range []int64{d.Download, d.Upload} {
+			x := usageDownloadX + float32(i)*(usageColumn+usageGap)
+			ui.Row().Style(at(x, 0, usageColumn, usageRow), s.Align(s.Center), s.Justify(s.End), s.Overflow(s.Clip)).Children(func() { label(dashboardBytes(n), 13, 500, txt) })
+		}
+		netLineAt(0, usageRow-1, usageTableWidth)
+	}).RowHeight(usageRow).Style(at(usageLeft, 75, usageTableWidth+9, height)).Label("流量去向")
 	overlayScroll(destinations.Element)
 }
 

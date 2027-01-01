@@ -7,7 +7,13 @@ import postcss from 'postcss';
 
 const base = resolve(import.meta.dirname, '..');
 const css = (file) => postcss.parse(readFileSync(resolve(base, '../../src/renderer', file), 'utf8'));
+const traffic = css('styles/traffic.css');
+const easy = css('styles/easy.css');
+const tests = css('styles/test.css');
+const pet = css('styles/pet.css');
+const settings = css('styles/settings.css');
 const home = css('styles/home.css');
+const nodes = css('styles/dashboard.css');
 const controls = css('styles/shell.css');
 const material = css('desktop/material.css'),
   shell = css('desktop/shell.css'),
@@ -36,6 +42,9 @@ const names = {
   frameLine: 'mac-frame-line',
   tint: 'accent-strong',
   onTint: 'mac-primary-bg',
+  nodeAccent: 'accent',
+  accentSoft: 'accent-soft',
+  nodeHover: 'accent-tint',
   fill: 'mac-track-bg',
   inset: 'surface',
   raised: 'surface-raised',
@@ -68,6 +77,7 @@ const names = {
 };
 const shadows = {
   surfaceShadow: 'card',
+  nodeHoverShadow: 'card-hover',
   pillShadow: 'nav-pill',
   controlShadow: 'btn',
   controlHoverShadow: 'btn-shadow-hover',
@@ -145,7 +155,9 @@ for (const [name, key] of Object.entries(names)) {
 }
 for (const [name, key] of Object.entries(shadows)) {
   const entries = [false, true].flatMap((hi) =>
-    [false, true].map((isDark) => shadow(values(isDark, hi)('mac-' + key + (key.endsWith('-hover') ? '' : '-shadow'))))
+    [false, true].map((isDark) =>
+      shadow(values(isDark, hi)('mac-' + key + (key.endsWith('shadow-hover') ? '' : '-shadow')))
+    )
   );
   out.push('var ' + name + ' = desktopShadows{' + entries.join(',') + '}');
 }
@@ -179,7 +191,107 @@ const featureList = declaration(tokens, ':root', 'font-feature-settings')
     assert(match, item);
     return match[1];
   });
+const grid = nodes.nodes.find((rule) => rule.selector === '.node-list.is-grid');
+const gridCard = grid.nodes.find((rule) => rule.selector === '& .node');
+const gridSize = (prop) => gridCard.nodes.find((n) => n.prop === prop).value;
+const [nodeGridTop, nodeGridInset] = gridSize('padding')
+  .split(' ')
+  .map((x) => Number(x.replace('px', '')));
+const [nodeGridLead, nodeMetricHeight] = gridSize('grid-template-rows')
+  .split(' ')
+  .map((x) => Number(x.replace('px', '')));
+const [nodeDelayWidth, nodeBandwidthWidth] = declaration(nodes, '.mac-node-actions', 'grid-template-columns')
+  .split(' ')
+  .map((x) => Number(x.replace('px', '')));
+const nodeMetricAlpha =
+  Number(declaration(nodes, '.mac-node-actions', 'background').match(/var\(--accent\) (\d+)%/)[1]) / 100;
+const advanced = settings.nodes.find((rule) => rule.selector === '.settings-advanced-tab');
+const advancedChoice = advanced.nodes.find((rule) => rule.selector === '& .choice-trigger');
+const fractions = (selector) =>
+  [...declaration(traffic, selector, 'grid-template-columns').matchAll(/([.\d]+)fr/g)].map((v) => Number(v[1]));
+const [apps, targets] = fractions('.usage-breakdown');
+const [domain, route] = fractions('.usage-dest');
+const totals = [...declaration(traffic, '.usage-dest', 'grid-template-columns').matchAll(/(\d+)px/g)];
+assert.equal(totals.length, 2);
+assert.equal(totals[0][1], totals[1][1]);
+function lineAlpha(sheet, selector, property) {
+  const part = declaration(sheet, selector, property).match(/color-mix\(in oklab, var\(--line\) (\d+)%, /);
+  assert(part, selector);
+  return Number(part[1]) / 100;
+}
 const rules = {
+  easyLine: number(easy, '.easy-status-capsule', 'line-height'),
+  easyGap: number(easy, '.easy-status-capsule', 'gap'),
+  easyHeight: number(easy, '.easy-status-capsule', 'height'),
+  easyRadius: number(easy, '.easy-status-capsule', 'border-radius'),
+  easyModeWeight: number(easy, '.easy-status-mode', 'font-weight', ''),
+  easyNodeSize: number(easy, '.easy-status-node', 'font-size'),
+  easySmallSize: number(easy, '.easy-status-capsule', 'font-size'),
+  easyDivider: lineAlpha(easy, '.easy-group > div + div', 'border-top'),
+  settingsDivider: lineAlpha(settings, '.settings-item-row:not(:last-child)', 'box-shadow'),
+  testDivider: lineAlpha(tests, '.route-test-row', 'border-bottom'),
+  usageIconSide: number(traffic, '.usage-icon', 'width'),
+  usageIconRadius: number(traffic, 'span.usage-icon', 'border-radius'),
+  usageIconSize: number(traffic, 'span.usage-icon', 'font-size'),
+  usageIconWeight: number(traffic, 'span.usage-icon', 'font-weight', ''),
+  usageAppsFraction: apps / (apps + targets),
+  usageDomainFraction: domain / (domain + route),
+  usageColumn: Number(totals[0][1]),
+  usageInset: Number(declaration(traffic, '.usage-targets', 'padding').match(/^0 (\d+)px /)[1]),
+  usageRow: number(traffic, '.usage-dest', 'min-height'),
+  flagSmallWidth: number(nodes, '.node-flag-svg.is-sm', 'width'),
+  flagSmallHeight: number(nodes, '.node-flag-svg.is-sm', 'height'),
+  flagRadius: number(nodes, '.node-flag-svg', 'border-radius'),
+  flagGap: number(nodes, '.node-flag-name', 'gap'),
+  usageTotalSize: number(traffic, '.usage-summary > strong', 'font-size'),
+  usageTotalWeight: number(traffic, '.usage-summary > strong', 'font-weight', ''),
+  usageTotalLine: number(traffic, '.usage-summary > strong', 'line-height'),
+  usageTotalSpacing: number(traffic, '.usage-summary > strong', 'letter-spacing', 'em'),
+  usageAppHeight: number(traffic, '.usage-app', 'height'),
+  usageAppSize: number(traffic, '.usage-app', 'font-size'),
+  usageAppRadius: number(traffic, '.usage-app', 'border-radius'),
+  usageAppWeight: number(traffic, '.usage-app', 'font-weight', ''),
+  usageBottom: number(traffic, '.usage-app > b', 'margin-bottom'),
+  usageGap: number(traffic, '.usage-dest', 'gap'),
+  usageShareMin: number(traffic, '.usage-share i', 'min-width'),
+  advancedRow: number(settings, '.settings-advanced-tab', '--settings-row-height'),
+  advancedGap: number(settings, '.settings-advanced-tab', 'gap'),
+  advancedWidth: Number(advancedChoice.nodes.find((n) => n.prop === 'width').value.replace('px', '')),
+  choiceSize: number(settings, '.choice-trigger', 'font-size'),
+  choiceWeight: number(settings, '.choice-trigger', 'font-weight', ''),
+  petGap: number(pet, '.pet-preview-grid', 'gap'),
+  petInset: Number(declaration(pet, '.pet-preview-grid', 'padding').match(/^0 (\d+)px$/)[1]),
+  petPadding: Number(declaration(pet, '.pet-preview-card', 'padding').match(/^0 0 (\d+)px$/)[1]),
+  petStageGap: number(pet, '.pet-preview-card', 'gap'),
+  petMetaGap: number(pet, '.mac-pet-meta', 'gap'),
+  petFont: number(pet, '.mac-pet-meta', 'font-size'),
+  petNameHeight: number(pet, '.mac-pet-name', 'line-height'),
+  petNameWeight: number(pet, '.mac-pet-name', 'font-weight', ''),
+  petHintHeight: number(pet, '.mac-pet-hint', 'line-height'),
+  petHintWeight: number(pet, '.mac-pet-hint', 'font-weight', ''),
+  nodeGridTop,
+  nodeGridInset,
+  nodeGridLead,
+  nodeMetricHeight,
+  nodeDelayWidth,
+  nodeBandwidthWidth,
+  nodeMetricAlpha,
+  nodeMetricGap: number(nodes, '.node-metric-btn', 'gap'),
+  nodeNameGap: number(nodes, '.node-name', 'gap'),
+  nodeRowSize: number(nodes, '.node', 'height'),
+  nodeTileSize: Number(gridSize('height').replace('px', '')),
+  nodeGridGap: Number(gridSize('gap').replace('px', '')),
+  nodeGap: number(nodes, '.node-list', '--node-gap'),
+  nodeCardRadius: number(tokens, ':root', '--radius-card'),
+  nodeRowRadius: number(tokens, ':root', '--radius-control'),
+  nodeActionRadius: number(tokens, ':root', '--radius-pill'),
+  nodeNameSize: number(nodes, '.node-name', 'font-size'),
+  nodeNameWeight: number(nodes, '.node-name', 'font-weight', ''),
+  nodeNameHeight: number(nodes, '.node-name', 'line-height', ''),
+  nodeMetricSize: number(nodes, '.node-metric-btn', 'font-size'),
+  nodeMetricWeight: number(nodes, '.node-metric-btn', 'font-weight', ''),
+  nodeStarAlpha: number(nodes, '& .node-favorite:not(.is-favorite)', 'opacity', ''),
+
   modeButtonWidth: number(shell, mode, 'min-width'),
   modeButtonHeight: number(shell, mode, 'height'),
   modeButtonInset: number(shell, 'html.youyu-desktop', '--mac-chrome-inset'),

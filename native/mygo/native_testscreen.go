@@ -255,7 +255,7 @@ func (h *home) testPage() {
 				}
 				return ""
 			})
-			ui.List(rows.Get, func(r probeRow) string { return r.Key }, func(r probeRow, _ ui.ListRow) {
+			ui.List(rows.Get, func(r probeRow) string { return r.Key }, func(r probeRow, row ui.ListRow) {
 				selectRow := func() { active.Set(r.Key) }
 				ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(func() s.Color {
 					if selected.Get() == r.Key {
@@ -312,7 +312,12 @@ func (h *home) testPage() {
 							ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled).FocusRing(false).Style(at(671, (height-25)/2, 24, 24), s.Radius(6), s.TextColor(dual("#847d90", "#958fa7")), s.Disabled(s.Opacity(.36)), s.Hover(s.TextColor(tint)), s.Pressed(s.Scale(.91)), s.FocusVisible(s.Background(focusFill))).Children(func() { ui.Icon(testRetry).Style(s.Size(14), s.FontSize(14)) })
 						}
 					})
-					netLineAt(0, height-1, 717)
+					ui.Box().Style(at(0, height-1, 717, 1), s.Background(func() s.Color {
+						if row.Index()+1 >= len(rows.Get()) {
+							return s.Transparent
+						}
+						return edge.Alpha(testDivider)
+					}))
 				})
 			}).RowHeight(height).Label("网站分流测试").Style(at(1, 59, 717, bodyHeight))
 			ui.Dynamic(func() {

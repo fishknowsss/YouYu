@@ -20,6 +20,9 @@ func (sh *desktopShadows) style() s.Attr {
 	return sh.when(nil, nil)
 }
 func (sh *desktopShadows) when(hovered func() bool, hover *desktopShadows) s.Attr {
+	return sh.states(hovered, hover, nil, nil)
+}
+func (sh *desktopShadows) states(hovered func() bool, hover *desktopShadows, selected func() bool, active *desktopShadows) s.Attr {
 	c := ui.Current()
 	return s.Shadow(func() []s.BoxShadow {
 		n := 0
@@ -28,6 +31,9 @@ func (sh *desktopShadows) when(hovered func() bool, hover *desktopShadows) s.Att
 		}
 		if c.Theme().Dark {
 			n++
+		}
+		if selected != nil && selected() {
+			return active[n]
 		}
 		if hovered != nil && hovered() {
 			return hover[n]

@@ -107,11 +107,13 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 		}
 		textAt(title, 18, summaryTop, 157, 18, 12, 500, dim)
 		value := dashboardBytes(b.up + b.down)
-		size := float32(26)
+		size := float32(usageTotalSize)
 		if len(value) > 7 {
 			size = 22
 		}
-		textAt(value, 18, summaryTop+20, 159, 36, size, 700, txt)
+		ui.Row().Style(at(18, summaryTop+23, 159, usageTotalLine), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+			ui.Text(value).Style(s.FontSize(size), s.FontWeight(usageTotalWeight), s.LineHeight(usageTotalLine/size), s.LetterSpacing(usageTotalSpacing*size), s.TextColor(txt), s.NoShrink(true))
+		})
 		for k, n := range []int64{b.down, b.up} {
 			y := summaryTop + 62 + float32(k)*25
 			ui.Box().Style(at(18, y+9, 8, 8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[k]))

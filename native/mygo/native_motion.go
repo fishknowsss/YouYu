@@ -6,39 +6,46 @@ import (
 	_ "embed"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/draw"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
-	"sync"
 	"time"
 )
 
 //go:embed assets/native-logo.png
 var brand []byte
 
+//go:embed assets/native-caption.png
+var caption []byte
+
 type marks struct{ idle, active, ink, small *ui.Bitmap }
 
-var logos = sync.OnceValue(func() marks {
+func (m *marks) title() *ui.Bitmap {
+	if m.small == nil {
+		picture, err := ui.DecodeBitmap(caption)
+		if err != nil {
+			panic(err)
+		}
+		m.small = picture
+	}
+	return m.small
+}
+
+func (h *home) logos() *marks {
+	m := &h.marks
+	if m.active != nil {
+		return m
+	}
 	img, err := png.Decode(bytes.NewReader(brand))
 	if err != nil {
 		panic(err)
 	}
-	// Filter in premultiplied alpha so the transparent outline cannot
-	// bleed into the ink. The title mark uses its own 2x sample.
-	scale := func(side int) *image.NRGBA {
-		dst := image.NewNRGBA(image.Rect(0, 0, side, side))
-		draw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
-		return dst
-	}
-	const side = 292
-	b := scale(side)
-	a := image.NewNRGBA(image.Rect(0, 0, side, side))
-
-	c := image.NewNRGBA(a.Bounds())
-	for y := range side {
-		for x := range side {
+	b := img.(*image.NRGBA)
+	a := image.NewNRGBA(b.Bounds())
+	c := image.NewNRGBA(b.Bounds())
+	for y := range b.Bounds().Dy() {
+		for x := range b.Bounds().Dx() {
 			pixel := b.NRGBAAt(x, y)
 			v := uint8(min(255., (.2126*float64(pixel.R)+.7152*float64(pixel.G)+.0722*float64(pixel.B))*1.02))
 			a.SetNRGBA(x, y, color.NRGBA{v, v, v, uint8(.62 * float64(pixel.A))})
@@ -46,8 +53,9 @@ var logos = sync.OnceValue(func() marks {
 			c.SetNRGBA(x, y, color.NRGBA{217, 173, 248, pixel.A})
 		}
 	}
-	return marks{ui.NewBitmap(a), ui.NewBitmap(b), ui.NewBitmap(c), ui.NewBitmap(scale(46))}
-})
+	m.idle, m.active, m.ink = ui.NewBitmap(a), ui.NewBitmap(b), ui.NewBitmap(c)
+	return m
+}
 
 const revealStartMS = gatherMS + openingStartMS
 const modeMotionMS = revealStartMS + openingMS
@@ -293,30 +301,29 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 	if r.W <= 0 {
 		return
 	}
-	brands := logos()
+	t := h.moving.Peek()
+	if t < 0 && h.pro.Peek() {
+		h.mark(true).logo(p, h.marks.title(), 1)
+		return
+	}
+	brands := h.logos()
 	logo := func(pro bool) *ui.Bitmap {
 		if pro || h.data.Peek().Status == "running" {
 			return brands.active
 		}
 		return brands.idle
 	}
-	t := h.moving.Peek()
 	if t < 0 {
-		pro := h.pro.Peek()
-		if !pro && h.page.Peek() != 0 {
+		if h.page.Peek() != 0 {
 			return
 		}
-		q := h.mark(pro)
-		if !pro {
-			k := h.press.Peek()
-			q.w *= k
-			q.h *= k
-			a := h.colorMix.Peek()
-			q.logo(p, brands.idle, 1-a)
-			q.logo(p, brands.active, a)
-		} else {
-			q.logo(p, brands.small, 1)
-		}
+		q := h.mark(false)
+		k := h.press.Peek()
+		q.w *= k
+		q.h *= k
+		a := h.colorMix.Peek()
+		q.logo(p, brands.idle, 1-a)
+		q.logo(p, brands.active, a)
 		return
 	}
 	e := h.entering

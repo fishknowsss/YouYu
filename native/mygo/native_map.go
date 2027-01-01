@@ -4,6 +4,7 @@ package main
 //go:generate node product/native-vectors.mjs
 
 import (
+	"embed"
 	"fmt"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -109,7 +110,49 @@ func routeArc(loc mapLocation, lane int) mapArc {
 func (a mapArc) point(t float32) ui.Point {
 	return ui.Point{X: lerp(lerp(a.a.X, a.c.X, t), lerp(a.c.X, a.b.X, t), t), Y: lerp(lerp(a.a.Y, a.c.Y, t), lerp(a.c.Y, a.b.Y, t), t)}
 }
+
+//go:embed assets/map-*.png
+var terrainFiles embed.FS
+
+// Only the immutable terrain is shared with the original WebKit renderer.
+// A dashboard owns one decoded image. Route changes reuse it, while a
+// change of appearance or display replaces it.
+type mapSurface struct {
+	dark, retina bool
+	get          func() *ui.Bitmap
+}
+
+func (m *mapSurface) prepare(dark bool, scale float32) func() *ui.Bitmap {
+	retina := scale > 1
+	if m.get == nil || m.dark != dark || m.retina != retina {
+		m.dark, m.retina = dark, retina
+		m.get = sync.OnceValue(func() *ui.Bitmap {
+			theme := "light"
+			if dark {
+				theme = "dark"
+			}
+			density := 1
+			if retina {
+				density = 2
+			}
+			raw, err := terrainFiles.ReadFile(fmt.Sprintf("assets/map-%s-%d.png", theme, density))
+			if err != nil {
+				return nil
+			}
+			image, _ := ui.DecodeBitmap(raw)
+			return image
+		})
+	}
+	return m.get
+}
+
 func (h *home) routeMap() {
+	var surface mapSurface
+	if h.moving.Peek() >= 0 {
+		c := ui.Current()
+		decode := surface.prepare(c.Theme().Dark, c.Scale().Get()*c.Zoom())
+		go decode()
+	}
 	type route struct {
 		node, region, colo, mode, extra string
 		running, checking, reduce       bool
@@ -144,7 +187,7 @@ func (h *home) routeMap() {
 		}
 		ui.ButtonBase().Label("网络概览").OnClick(h.networkDetails).Style(at(163, 133, 415, 181), s.BorderWidth(1), s.BorderColor(edge), s.Radius(16), s.Overflow(s.Clip), controlShadow.style(), ui.LiveOpacity(h.fading(133)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
 			ui.Box().Style(at(0, 0, 413, 179), s.Radius(15)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
-				drawMap(p, r, arcs, v.running)
+				surface.drawMap(p, r, arcs, v.running)
 			}).Cache()
 			if v.running && !v.reduce && len(arcs) > 0 {
 				ui.Box().Style(at(0, 0, 413, 179)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -205,29 +248,40 @@ var oceanGradient = ui.RadialGradient{
 	Stops: []ui.GradientStop{{At: 0, Color: mapOcean}, {At: 1, Color: dual("#d5dbf2", "#232942")}},
 }
 
-func drawMap(p *ui.Painter, r ui.Rect, arcs []mapArc, running bool) {
+func drawMapVectors(p *ui.Painter, r ui.Rect) {
+	width := r.W * .54 / .65
+	p.Transform(ui.Matrix{A: 1, D: r.H / width, X: r.X, Y: r.Y}, func() { p.FillRadialGradient(ui.Rect{W: r.W, H: width}, oceanGradient, 0) })
+	m := routeTransform(r)
+	f := m.A
+	coastOffset := m
+	coastOffset.Y += 1.65
+	p.Transform(coastOffset, func() {
+		p.FillPath(coast(), mapLand.Alpha(.45))
+		p.StrokePath(coast(), .75/f, mapShore.Alpha(.45))
+	})
+	p.Transform(m, func() {
+		p.FillPath(coast(), mapLand.Alpha(.95))
+		p.StrokePath(coast(), .75/f, mapShore.Alpha(.95))
+		for lon := -30; lon < 360; lon += 30 {
+			x := float32(lon+26) * 640 / 360
+			p.Line(x, -1, x, 281, .8/f, mapGrid)
+		}
+		for lat := -75; lat <= 75; lat += 30 {
+			y := projectMap(0, float64(lat)).Y
+			p.Line(-5, y, 645, y, .8/f, mapGrid)
+		}
+	})
+}
+func (surface *mapSurface) drawMap(p *ui.Painter, r ui.Rect, arcs []mapArc, running bool) {
 	p.Clip(r, 15, func() {
-		width := r.W * .54 / .65
-		p.Transform(ui.Matrix{A: 1, D: r.H / width, X: r.X, Y: r.Y}, func() { p.FillRadialGradient(ui.Rect{W: r.W, H: width}, oceanGradient, 0) })
+		if layer := surface.prepare(p.Theme().Dark, p.Scale())(); layer != nil && p.Scale() <= 2 {
+			p.ImageRegion(layer, ui.Rect{}, r)
+		} else {
+			drawMapVectors(p, r)
+		}
 		m := routeTransform(r)
 		f := m.A
-		coastOffset := m
-		coastOffset.Y += 1.65
-		p.Transform(coastOffset, func() {
-			p.FillPath(coast(), mapLand.Alpha(.45))
-			p.StrokePath(coast(), .75/f, mapShore.Alpha(.45))
-		})
 		p.Transform(m, func() {
-			p.FillPath(coast(), mapLand.Alpha(.95))
-			p.StrokePath(coast(), .75/f, mapShore.Alpha(.95))
-			for lon := -30; lon < 360; lon += 30 {
-				x := float32(lon+26) * 640 / 360
-				p.Line(x, -1, x, 281, .8/f, mapGrid)
-			}
-			for lat := -75; lat <= 75; lat += 30 {
-				y := projectMap(0, float64(lat)).Y
-				p.Line(-5, y, 645, y, .8/f, mapGrid)
-			}
 			dot := func(q ui.Point) {
 				for i, c := range []s.Color{tint, card, tint} {
 					var d ui.Path

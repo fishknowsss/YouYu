@@ -270,7 +270,7 @@ func (p *usagePage) overview() {
 	})
 }
 func (p *usagePage) empty(first string) {
-	ui.Image(logos().active).Style(at(336, 154, 44, 44))
+	ui.Image(p.h.logos().active).Style(at(336, 154, 44, 44))
 	ui.Box().Style(at(239, 158, 240, 36)).Draw(func(p *ui.Painter, r ui.Rect) {
 		x, y := r.X, r.Y
 		for i := range 2 {

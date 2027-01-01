@@ -133,7 +133,7 @@ func netEmpty(x, y, w, height float32, title, note, actionName string, fn func()
 
 type netIcons map[string]*ui.Bitmap
 
-func (icons netIcons) show(name, data string, x, y, size float32) {
+func (icons netIcons) bitmap(data string) *ui.Bitmap {
 	const prefix = "data:image/png;base64,"
 	if strings.HasPrefix(data, prefix) && len(data) < 512<<10 {
 		bmp, loaded := icons[data]
@@ -146,16 +146,24 @@ func (icons netIcons) show(name, data string, x, y, size float32) {
 			}
 			icons[data] = bmp
 		}
-		if bmp != nil {
-			ui.Image(bmp).Style(at(x, y, size, size))
-			return
-		}
+		return bmp
 	}
+	return nil
+}
+
+func initialForApp(name string) string {
 	first := "?"
 	if name != "" && name != "未识别应用" {
 		first = strings.ToUpper(string([]rune(name)[0]))
 	}
-	ui.Row().Style(at(x, y, size, size), s.Radius(size*.29), s.Background(netSoft), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(first, 12, 600, tint) })
+	return first
+}
+func (icons netIcons) show(name, data string, x, y, size float32) {
+	if bmp := icons.bitmap(data); bmp != nil {
+		ui.Image(bmp).Style(at(x, y, size, size))
+		return
+	}
+	ui.Row().Style(at(x, y, size, size), s.Radius(size*.29), s.Background(netSoft), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(initialForApp(name), 12, 600, tint) })
 }
 
 func netAmount(v int64) string {
@@ -178,9 +186,9 @@ func netDisplay(v string) string {
 func netRoute(name string, x, y, w, height float32, weight int, col s.Color) {
 	route, flag := petRoute(name)
 	if flag != nil {
-		ui.Image(flag).Style(at(x, y+(height-12)/2, 16, 12), s.Radius(2), s.Overflow(s.Clip))
-		x += 20
-		w -= 20
+		ui.Image(flag).Style(at(x, y+(height-flagSmallHeight)/2, flagSmallWidth, flagSmallHeight), s.Radius(flagRadius), s.Overflow(s.Clip))
+		x += flagSmallWidth + flagGap
+		w -= flagSmallWidth + flagGap
 	}
 	netCell(route, x, y, w, height, weight, col)
 }

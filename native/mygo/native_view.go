@@ -18,6 +18,7 @@ var capsuleHoverShadow = controlHoverShadow.raisedBy(s.BoxShadow{Y: 5, Blur: 10,
 var easyDown = ui.MustParseSVG([]byte(downSVG))
 
 func (h *home) view() {
+	ui.OnCleanup(func() { h.marks = marks{} })
 	h.data = ui.NewSignal(h.initial)
 	h.initial = nil
 	h.rates = ui.NewSignalFunc([]biz.RateSample(nil), slices.Equal[[]biz.RateSample])
@@ -219,39 +220,39 @@ func (h *home) easy() {
 						measure := func(text string, size, weight int) float32 {
 							return ui.ShapeText(text, s.Of(desktopTypography(), s.FontSize(size), s.FontWeight(weight), s.SingleLine(true)), 0).Width
 						}
-						w := float32(15+13+14+8) + measure(name, 13, 600)
+						w := float32(15+13+14+easyGap) + measure(name, easyNodeSize, 600)
 						if flag != nil {
-							w += 22
+							w += flagSmallWidth + flagGap
 						}
 						if delay := h.easyDelay(); delay != "" {
-							w += 8 + measure(delay, 12, 600)
+							w += easyGap + measure(delay, easySmallSize, 600)
 						}
 						if mode := easyMode(d); mode != "" {
-							w += 8 + measure(mode, 12, 500)
+							w += easyGap + measure(mode, easySmallSize, easyModeWeight)
 						}
 						return min(324, float32(math.Ceil(float64(w))))
 					})
 					capsuleHover := ui.NewSignal(false)
-					button("选择节点", 71, 298, 238, 36, 18, false, func() { h.openPage(1) }).OnHover(capsuleHover.Set).
+					button("选择节点", 71, 298, 238, easyHeight, easyRadius, false, func() { h.openPage(1) }).OnHover(capsuleHover.Set).
 						Disabled(func() bool { return h.phase() == "starting" || h.phase() == "stopping" }).
-						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 10, 0, 14), s.Gap(8), s.Justify(s.Start), s.TextColor(txt), s.BorderColor(dual("#c8c3d1", "#51495f")), capsuleShadow.when(capsuleHover.Get, &capsuleHoverShadow), s.Hover(s.Background(controlFill), s.BorderColor(dim))).Children(func() {
+						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 10, 0, 14), s.Gap(easyGap), s.Justify(s.Start), s.TextColor(txt), s.BorderColor(dual("#c8c3d1", "#51495f")), capsuleShadow.when(capsuleHover.Get, &capsuleHoverShadow), s.Hover(s.Background(controlFill), s.BorderColor(dim))).Children(func() {
 						ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
 							name, flag := petRoute(name)
-							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+							ui.Row().Style(s.Gap(flagGap), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 								if flag != nil {
 									smallNodeFlag(flag)
 								}
-								ui.Text(name).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600), s.TextColor(txt))
+								ui.Text(name).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(easyNodeSize), s.LineHeight(float32(easyLine)/easyNodeSize), s.FontWeight(600), s.TextColor(txt))
 							})
 						})
 						ui.DynamicOn(h.easyDelay, func(delay string) {
 							if delay != "" {
-								label(delay, 12, 600, netGood)
+								ui.Text(delay).Style(s.FontSize(easySmallSize), s.LineHeight(float32(easyLine)/easySmallSize), s.FontWeight(600), s.TextColor(netGood), s.NoShrink(true))
 							}
 						})
 						ui.DynamicOn(func() string { return easyMode(h.data.Get()) }, func(mode string) {
 							if mode != "" {
-								label(mode, 12, 500, dim)
+								ui.Text(mode).Style(s.FontSize(easySmallSize), s.LineHeight(float32(easyLine)/easySmallSize), s.FontWeight(easyModeWeight), s.TextColor(dim), s.NoShrink(true))
 							}
 						})
 						ui.Icon(easyDown).Style(s.Size(14), s.FontSize(14), s.NoShrink(true), s.TextColor(txt))
