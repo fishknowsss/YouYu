@@ -227,6 +227,18 @@ func nativeMetrics(d mygo.Display) (metrics, error) {
 	return m, err
 }
 
+// MyGo installs its authenticated bridge before document-start scripts.
+// Start only on the bundled main page. The normal role and snapshot calls
+// still perform both caller checks and the renderer consumes each reply once.
+const mainPreload = `
+if (location.href === 'mygo://localhost/?native=1' && window.mygo) {
+  const role = window.mygo.call('Desktop.Invoke', 'role', {});
+  const snapshot = role.then(() => window.mygo.call('Business.Invoke', 'getSnapshot', [], 0));
+  snapshot.catch(() => {});
+  window.__youyuFirst = { role, snapshot };
+}
+`
+
 func newMainWindow(m metrics) *mygo.Window {
 	// Only the professional layout uses display scaling. Keep the WebView
 	// at native zoom so switching modes never multiplies the two scales.
@@ -238,6 +250,7 @@ func newMainWindow(m metrics) *mygo.Window {
 		Page: mygo.PageOptions{ZoomFactor: 1, PreloadScript: verification.probe},
 	}
 	if runtime.GOOS == "darwin" {
+		options.Page.PreloadScript += mainPreload
 		options.TitleBarStyle = mygo.TitleBarHiddenInset
 		options.TrafficLightPosition = &mygo.Point{X: 24, Y: 19}
 	} else if runtime.GOOS == "windows" {

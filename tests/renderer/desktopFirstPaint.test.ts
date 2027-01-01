@@ -200,3 +200,18 @@ it('overlaps the first Mac snapshot with mounting and retries a failed read with
   await expect(window.youyu!.getSnapshot()).resolves.toMatchObject({ status: 'running' });
   expect(call).toHaveBeenCalledTimes(3);
 });
+
+it('consumes document-start replies once and reads subsequent snapshots from the live bridge', async () => {
+  const call = vi.fn().mockResolvedValue({ status: 'running' });
+  vi.stubGlobal('mygo', { platform: 'darwin', call, on: () => () => {} });
+  vi.stubGlobal('__youyuFirst', {
+    role: Promise.resolve({ mode: 'easy', professionalScale: 1, role: 'main' }),
+    snapshot: Promise.resolve({ status: 'stopped' })
+  });
+  document.body.innerHTML = '<div id="root"></div>';
+  await installNativeBridge();
+  await expect(window.youyu!.getSnapshot()).resolves.toMatchObject({ status: 'stopped' });
+  expect(call).not.toHaveBeenCalled();
+  await expect(window.youyu!.getSnapshot()).resolves.toMatchObject({ status: 'running' });
+  expect(call).toHaveBeenCalledExactlyOnceWith('Business.Invoke', 'getSnapshot', [], 0);
+});
