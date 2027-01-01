@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+var easyGear = ui.MustParseSVG([]byte(gearSVG))
+var easyDown = ui.MustParseSVG([]byte(downSVG))
+
 func (h *home) view() {
 	h.data = ui.NewSignal(h.initial)
 	h.initial = nil
@@ -204,7 +207,15 @@ func (h *home) easy() {
 					}
 					h.easyPower()
 					h.easyUpdate()
-					button("选择节点", 65, 298, 250, 36, 18, false, func() { h.openPage(1) }).Style(s.Padding(0, 10), s.Gap(6)).Children(func() {
+					width := ui.NewMemo(func() float32 {
+						if h.easyDelay() != "" {
+							return 300
+						}
+						return 238
+					})
+					button("选择节点", 71, 298, 238, 36, 18, false, func() { h.openPage(1) }).
+						Disabled(func() bool { return h.phase() == "starting" || h.phase() == "stopping" }).
+						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 9), s.Gap(5)).Children(func() {
 						ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
 							name, flag := petRoute(name)
 							if flag != nil {
@@ -212,16 +223,20 @@ func (h *home) easy() {
 							}
 							ui.Text(name).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600))
 						})
-						ui.Text(h.easyDelay).Style(s.FontSize(12), s.TextColor(tint), s.NoShrink(true))
+						ui.DynamicOn(h.easyDelay, func(delay string) {
+							if delay != "" {
+								label(delay, 12, 600, netGood)
+							}
+						})
 						ui.Text(func() string { return easyMode(h.data.Get()) }).Style(s.FontSize(12), s.TextColor(dim), s.NoShrink(true))
-						petIcon("next", dim)
+						ui.Icon(easyDown).Style(s.Size(14), s.FontSize(14), s.NoShrink(true), s.TextColor(dim))
 					})
 					ui.DynamicOn(func() bool { return h.data.Get().Status == "failed" }, func(failed bool) {
 						if failed {
 							action("重试恢复", 125, 350, 130, 32, 9, true, h.power)
 						}
 					})
-					ui.ButtonBase().Label("设置").Style(at(330, 370, 36, 36), s.Radius(10), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(navigation()[6]).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
+					ui.ButtonBase().Label("设置").Style(at(330, 370, 36, 36), s.Radius(10), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(easyGear).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
 				})
 			}
 		})

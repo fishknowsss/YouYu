@@ -283,3 +283,44 @@ func TestNativeReversalSkipsQueuedFrame(t *testing.T) {
 		t.Fatalf("reversal used time from before press: %v -> %v", before, h.moving.Peek())
 	}
 }
+
+func TestNativeDashboardUsageAndBandwidth(t *testing.T) {
+	d := networkFixture()
+	d.SubscriptionTraffic = &biz.PersistentTrafficStats{
+		TodayDownload: 9 << 20,
+		Proxy:         &biz.ProxyTotals{TodayDownload: 1 << 20, TodayUpload: 1, TotalDownload: 3 << 20, AverageDays: 3, AverageDownload: 1 << 19},
+	}
+	d.Traffic = biz.PersistentTrafficStats{TodayDownload: 8 << 20}
+	var started, cancelled int
+	n := networkTest(t, &d, func(method string, args []any, done func(any, error)) {
+		switch method {
+		case "getTestSession":
+			done(biz.TestSession{TestEpoch: d.TestEpoch, RouteEpoch: d.RouteEpoch}, nil)
+		case "testNodeBandwidth":
+			if args[0] != nil {
+				t.Fatal("not the current route", args)
+			}
+			started++
+		case "cancelOperation":
+			cancelled++
+			done(true, nil)
+		default:
+			t.Fatalf("unexpected call %s", method)
+		}
+	})
+	if !n.HasExactText("1.0MB") || !n.HasExactText("3.0MB") || !n.HasExactText("下载 512.0KB") || !n.HasExactText("<1%") || !n.HasExactText(">99%") {
+		t.Fatal("proxy totals, daily average or proportions", n.Texts())
+	}
+	n.click("全部")
+	if !n.HasExactText("8.0MB") {
+		t.Fatal("legacy aggregate fallback", n.Texts())
+	}
+	n.click("本订阅")
+	for range 2 {
+		n.ClickAt(ui.Point{X: 852, Y: 158})
+		n.Frame()
+	}
+	if started != 1 || cancelled != 1 || n.h.page.Peek() != 0 {
+		t.Fatal(started, cancelled, n.h.page.Peek())
+	}
+}

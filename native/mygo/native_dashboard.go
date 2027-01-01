@@ -171,7 +171,25 @@ func (h *home) addRates(samples []biz.RateSample) {
 	slices.SortFunc(samples, func(a, b biz.RateSample) int { return cmp.Compare(a.At, b.At) })
 	h.rates.Set(samples)
 }
+
+var dashboardMeter = ui.MustParseSVG([]byte(meterSVG))
+
 func (h *home) throughput() {
+	// The dashboard shows only an icon. Restore details on first interaction,
+	// without loading a second test session during the initial view switch.
+	p := h.routesUI()
+	ui.Effect(func() { p.reset(netContextOf(h.data.Get())) })
+	inspect := ui.NewSignal(p.bandwidth != nil)
+	activate := func(on bool) {
+		if on {
+			inspect.Set(true)
+		}
+	}
+	ui.DynamicOn(inspect.Get, func(active bool) {
+		if active {
+			h.followBandwidth()
+		}
+	})
 	ui.DynamicOn(func() bool { return h.visible.Get() && h.data.Get().Status == "running" }, func(running bool) {
 		if !running {
 			return
@@ -219,8 +237,15 @@ func (h *home) throughput() {
 		}
 		surface(588, 133, 294, 181, 16).Style(ui.LiveOpacity(h.fading(133))).Children(func() {
 			textAt("实时吞吐", 12, 12, 70, 24, 12, 650, txt)
-			textAt("峰值 "+bytesLabel(peak)+"/s", 66, 12, 180, 24, 12, 500, dim)
-			button("测试", 250, 9, 30, 30, 8, false, func() { h.page.Set(2) }).Children(func() { petIcon("test", dim) })
+			textAt("峰值 "+dashboardBytes(peak)+"/s", 66, 12, 180, 24, 12, 500, dim)
+			title, tip, disabled := h.bandwidthView("")
+			button(title, 250, 9, 30, 30, 8, false, func() { h.nodeBandwidth("") }).OnHover(activate).OnFocus(activate).Disabled(disabled).Tooltip(tip).Children(func() {
+				if h.netUI.bandwidth != nil {
+					ui.Spinner().Style(s.Size(16), s.TextColor(tint))
+				} else {
+					ui.Icon(dashboardMeter).Style(s.Size(16), s.FontSize(16), s.TextColor(dim))
+				}
+			})
 			for i, t := range []string{fmt.Sprint(limit), fmt.Sprint(limit / 2), "0"} {
 				rightText(t, 5, 40+float32(i*31), 30, 21, 12, 500, dim)
 			}
@@ -271,7 +296,7 @@ func (h *home) throughput() {
 				x := float32(12 + i*141)
 				textAt([]string{"↓", "↑"}[i], x, 145, 16, 30, 14, 650, []s.Color{tint, dual("#007b56", "#7bdeac")}[i])
 				textAt(t, x+16, 145, 44, 30, 12, 500, txt)
-				rightText(bytesLabel([]int64{d.Runtime.DownloadPerSecond, d.Runtime.UploadPerSecond}[i])+"/s", x+42, 145, 84, 30, 14, 650, txt)
+				rightText(dashboardBytes([]int64{d.Runtime.DownloadPerSecond, d.Runtime.UploadPerSecond}[i])+"/s", x+42, 145, 84, 30, 14, 650, txt)
 			}
 		})
 
@@ -290,6 +315,55 @@ func bytesLabel(n int64) string {
 	}
 	return ""
 }
+func dashboardBytes(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%dB", max(n, 0))
+	}
+	v := float64(n)
+	for _, unit := range []string{"KB", "MB", "GB", "TB", "PB", "EB"} {
+		v /= 1024
+		if math.Round(v) >= 1024 {
+			continue
+		}
+		if math.Round(v) >= 1000 {
+			return fmt.Sprintf("%d%s", int(math.Round(v)), unit)
+		}
+		return fmt.Sprintf("%.1f%s", math.Round(v*10)/10, unit)
+	}
+	return "0B"
+}
+
+func nodeDuration(ms int64) string {
+	m := int64(math.Round(float64(ms) / 60000))
+	switch {
+	case m >= 60 && m%60 != 0:
+		return fmt.Sprintf("%d小时%d分", m/60, m%60)
+	case m >= 60:
+		return fmt.Sprintf("%d小时", m/60)
+	case m > 0:
+		return fmt.Sprintf("%d分钟", m)
+	default:
+		return "不足1分钟"
+	}
+}
+
+func trafficShare(down, up int64, upload bool) string {
+	if down+up == 0 {
+		return "—"
+	}
+	pct := int(math.Round(100 * float64(down) / float64(down+up)))
+	if upload {
+		down, up, pct = up, down, 100-pct
+	}
+	if pct == 0 && down > 0 {
+		return "<1%"
+	}
+	if pct == 100 && up > 0 {
+		return ">99%"
+	}
+	return fmt.Sprintf("%d%%", pct)
+}
+
 func (h *home) traffic(d *biz.AppSnapshot) {
 	y := float32(324)
 	if h.page.Peek() != 0 {
@@ -299,17 +373,27 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 		textAt("流量统计", 14, 8, 90, 24, 12, 650, txt)
 		textAt("节点使用", 438, 8, 90, 24, 12, 650, txt)
 		ui.Dynamic(func() {
-			t := d.Traffic
+			scoped := &d.Traffic
 			if !h.all.Get() && d.SubscriptionTraffic != nil {
-				t = *d.SubscriptionTraffic
+				scoped = d.SubscriptionTraffic
 			}
-			ui.Box().Style(at(292, 8, 108, 26), s.Radius(7), s.Background(fill))
-			for i, name := range []string{"本订阅", "全部"} {
-				color, fg := s.Transparent, dim
-				if (i == 1) == h.all.Get() {
-					color, fg = card, tint
+			t := scoped.Proxy
+			if t == nil {
+				t = &biz.ProxyTotals{
+					TodayDownload: scoped.TodayDownload, TodayUpload: scoped.TodayUpload,
+					TotalDownload: scoped.TotalDownload, TotalUpload: scoped.TotalUpload,
+					AverageDays: scoped.AverageDays, AverageDownload: scoped.AverageDownload, AverageUpload: scoped.AverageUpload,
 				}
-				ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(295+float32(i*53), 11, 50, 20), s.Background(color), s.Radius(5)).Children(func() { label(name, 12, 600, fg) })
+			}
+			if d.SubscriptionTraffic != nil {
+				ui.Box().Style(at(292, 8, 108, 26), s.Radius(7), s.Background(fill))
+				for i, name := range []string{"本订阅", "全部"} {
+					color, fg := s.Transparent, dim
+					if (i == 1) == h.all.Get() {
+						color, fg = card, tint
+					}
+					ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(295+float32(i*53), 11, 50, 20), s.Background(color), s.Radius(5)).Children(func() { label(name, 12, 600, fg) })
+				}
 			}
 			for i, title := range []string{"今日", "累计"} {
 				x := float32(16 + 200*i)
@@ -335,14 +419,11 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 						p.StrokePath(&arc, 5, s.Hex("#16bf99"))
 					}
 				}).Children(func() { label(title, 12, 550, txt) })
-				textAt(bytesLabel(up+down), x+62, 43, 114, 20, 14, 650, txt)
+				textAt(dashboardBytes(up+down), x+62, 43, 114, 20, 14, 650, txt)
 				for j, v := range []int64{down, up} {
 					y := float32(65 + 18*j)
-					pct := "—"
-					if up+down > 0 {
-						pct = fmt.Sprintf("%.0f%%", 100*float64(v)/float64(up+down))
-					}
-					textAt([]string{"↓ ", "↑ "}[j]+bytesLabel(v), x+62, y, 100, 19, 12, 500, dim)
+					pct := trafficShare(down, up, j == 1)
+					textAt([]string{"↓ ", "↑ "}[j]+dashboardBytes(v), x+62, y, 100, 19, 12, 500, dim)
 					textAt(pct, x+164, y, 36, 19, 12, 500, dim)
 				}
 			}
@@ -351,21 +432,21 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 				for i, value := range []int64{t.AverageDownload, t.AverageUpload} {
 					x := float32(118 + i*118)
 					ui.Box().Style(at(x, 118, 8, 8), s.Radius(3), s.Background([]s.Color{tint, s.Hex("#16bf99")}[i]))
-					textAt([]string{"下载 ", "上传 "}[i]+bytesLabel(value), x+12, 110, 104, 24, 12, 550, dim)
+					textAt([]string{"下载 ", "上传 "}[i]+dashboardBytes(value), x+12, 110, 104, 24, 12, 550, dim)
 				}
 			} else {
 				textAt("有完整一天的记录后显示日均用量", 14, 110, 334, 24, 12, 500, dim)
 			}
 			ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(at(350, 109, 58, 26), s.Radius(7), s.Hover(s.Background(fill))).Children(func() { label("明细 〉", 12, 550, tint) })
 			ui.Box().Style(at(419, 12, 1, 118), s.Background(edge))
-			for i, node := range []*biz.TrafficNodeUsageSummary{t.NodeUsage.MostUsed, t.NodeUsage.LongestUsed} {
+			for i, node := range []*biz.TrafficNodeUsageSummary{scoped.NodeUsage.MostUsed, scoped.NodeUsage.LongestUsed} {
 				y := float32(53 + i*44)
 				name, count := "暂无", "—"
 				if node != nil {
 					name = node.Name
-					count = bytesLabel(node.Upload + node.Download)
+					count = dashboardBytes(node.Upload + node.Download)
 					if i == 1 {
-						count = fmt.Sprintf("%d小时", node.DurationMs/3600000)
+						count = nodeDuration(node.DurationMs)
 					}
 				}
 				ui.Row().Style(at(438, y, 35, 21), s.Background(fill), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label([]string{"最常", "最长"}[i], 12, 550, dim) })
