@@ -12,13 +12,15 @@ static void emitPet(NSWindow *panel, char *op) {
 }
 
 extern void YYPetPointerAt(uintptr_t handle, int x, int y);
-extern void YYPetMenuAt(uintptr_t handle, int x, int y);
+extern void YYPetInputAt(uintptr_t handle, char *op, int x, int y);
 
-static void showPetMenu(NSWindow *panel, NSEvent *event) {
+// A busy run loop may deliver a press after the pointer has moved. Keep
+// both drag endpoints in screen coordinates from the original events.
+static void emitPetAt(NSWindow *panel, NSEvent *event, char *op) {
     NSPoint point = event ? [panel convertPointToScreen:event.locationInWindow]
                           : NSMakePoint(NSMidX(panel.frame), NSMidY(panel.frame));
-    YYPetMenuAt((uintptr_t)(__bridge void *)panel, (int)lround(point.x),
-                (int)lround(NSMaxY(NSScreen.screens.firstObject.frame) - point.y));
+    YYPetInputAt((uintptr_t)(__bridge void *)panel, op, (int)lround(point.x),
+                 (int)lround(NSMaxY(NSScreen.screens.firstObject.frame) - point.y));
 }
 
 @interface YYPetPanel : NSPanel
@@ -78,15 +80,16 @@ static void showPetMenu(NSWindow *panel, NSEvent *event) {
 }
 - (void)mouseDown:(NSEvent *)event {
     if (event.modifierFlags & NSEventModifierFlagControl) {
-        showPetMenu(self.window, event);
+        emitPetAt(self.window, event, "petMenu");
         return;
     }
     [self.window makeFirstResponder:self];
-    emitPet(self.window, event.clickCount >= 2 ? "showMain" : "startDrag");
+    if (event.clickCount >= 2) emitPet(self.window, "showMain");
+    else emitPetAt(self.window, event, "startDrag");
 }
 - (void)mouseDragged:(NSEvent *)event {} // The shared player samples only during a drag.
-- (void)mouseUp:(NSEvent *)event { emitPet(self.window, "stopDrag"); }
-- (void)rightMouseDown:(NSEvent *)event { showPetMenu(self.window, event); }
+- (void)mouseUp:(NSEvent *)event { emitPetAt(self.window, event, "stopDrag"); }
+- (void)rightMouseDown:(NSEvent *)event { emitPetAt(self.window, event, "petMenu"); }
 - (void)rightMouseUp:(NSEvent *)event {}
 - (void)keyDown:(NSEvent *)event {
     if (event.isARepeat) return;
@@ -107,7 +110,7 @@ static void showPetMenu(NSWindow *panel, NSEvent *event) {
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
 - (NSString *)accessibilityLabel { return @"YouYu 桌宠"; }
 - (BOOL)accessibilityPerformShowMenu {
-    showPetMenu(self.window, nil);
+    emitPetAt(self.window, nil, "petMenu");
     return YES;
 }
 - (BOOL)accessibilityPerformPress {

@@ -98,10 +98,10 @@ func YYPetPointerAt(handle C.uintptr_t, x, y C.int) {
 	}
 }
 
-//export YYPetMenuAt
-func YYPetMenuAt(handle C.uintptr_t, x, y C.int) {
+//export YYPetInputAt
+func YYPetInputAt(handle C.uintptr_t, op *C.char, x, y C.int) {
 	if w := shownPet; w != nil && w.surface.handle == uintptr(handle) {
-		queuePetInput(petInput{owner: w, op: "petMenu", cursor: mygo.Point{X: int(x), Y: int(y)}})
+		queuePetInput(petInput{owner: w, op: C.GoString(op), cursor: mygo.Point{X: int(x), Y: int(y)}})
 	}
 }
 
