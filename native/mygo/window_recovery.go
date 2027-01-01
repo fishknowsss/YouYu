@@ -71,20 +71,30 @@ func (d *Desktop) rendererReady(mounted bool) {
 	d.cancelProbe()
 	if !d.mainReady {
 		d.mainReady = true
-		if runtime.GOOS == "darwin" {
-			d.main.SetOpacity(1)
-			if verification.revealed != nil {
-				close(verification.revealed)
-				verification.revealed = nil
+		present := func() {
+			if !d.mainShowPending {
+				return
 			}
-		}
-		if d.mainShowPending {
 			d.mainShowPending = false
 			if d.mainPassive {
 				d.main.ShowInactive()
 			} else {
 				d.presentMainLocked()
 			}
+		}
+		if runtime.GOOS == "darwin" {
+			// A separate opacity change can expose the first frame before
+			// AppKit makes it key, consuming the first click for activation.
+			mygo.RunOnMain(func() {
+				present()
+				d.main.SetOpacity(1)
+			})
+			if verification.revealed != nil {
+				close(verification.revealed)
+				verification.revealed = nil
+			}
+		} else {
+			present()
 		}
 	}
 	if mounted {
