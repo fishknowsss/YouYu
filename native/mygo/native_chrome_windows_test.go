@@ -266,6 +266,12 @@ func TestNativeMovingButtonHit(t *testing.T) {
 		hitMovingButton(frames, 1003, 1100, point(172, 101)) {
 		t.Fatal("wrong button or resize target")
 	}
+	// The WM_NCLBUTTONDOWN observed on the hosted VM was stamped as the
+	// frame changed. The press was still inside the prior button padding.
+	vm := []modeButtonFrame{{486828, movingButtonBounds(physicalRect{168, 93, 856, 621}, 1)}}
+	if !hitMovingButton(vm, 486828, 486828, point(181, 104)) || hitMovingButton(vm, 486828, 486828, point(167, 104)) {
+		t.Fatal("moving target diverged from the native button bounds")
+	}
 	second := []modeButtonFrame{{2, physicalRect{-500, -120, -346, -64}}}
 	if !hitMovingButton(second, ^uint32(0)-9, 6, point(-401, -79)) {
 		t.Fatal("negative display coordinates or tick rollover")

@@ -302,6 +302,8 @@ func nodeName(d *biz.AppSnapshot) string {
 	return "自动节点"
 }
 
+const modeTargetWidth, modeTargetHeight = 109, 52
+
 // Keep one input target while the window and both view trees change size.
 // A resize can move the title bar away from a stationary pointer before up.
 func (h *home) modeButton(c *ui.Context) {
@@ -315,13 +317,13 @@ func (h *home) modeButton(c *ui.Context) {
 		if runtime.GOOS == "windows" {
 			return 0
 		}
-		return c.Size().Get().Width - 109
+		return c.Size().Get().Width - modeTargetWidth
 	}
 	interrupted := false
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
 	var target ui.Element
-	ui.ButtonBase().Ref(&target).Label(title).FocusRing(false).Style(s.Position(s.Absolute), s.Left(side), s.Top(0), s.Width(109), s.Height(52)).
+	ui.ButtonBase().Ref(&target).Label(title).FocusRing(false).Style(s.Position(s.Absolute), s.Left(side), s.Top(0), s.Width(modeTargetWidth), s.Height(modeTargetHeight)).
 		HitTest(func(x, y float32, r ui.Rect) bool {
 			return h.moving.Peek() >= 0 || (x >= r.X+16 && x <= r.X+93 && y >= r.Y+13 && y <= r.Y+41)
 		}).OnHover(hovered.Set).OnPress(pressed.Set).OnPointer(func(e ui.PointerEvent) {

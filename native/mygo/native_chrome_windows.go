@@ -366,6 +366,15 @@ var modeTrail struct {
 	frames [8]modeButtonFrame
 }
 
+func movingButtonBounds(client physicalRect, scale float64) physicalRect {
+	// During motion the whole ButtonBase accepts a press, including its padding.
+	return physicalRect{
+		client.Left, client.Top,
+		client.Left + int32(math.Round(modeTargetWidth*scale)),
+		client.Top + int32(math.Round(modeTargetHeight*scale)),
+	}
+}
+
 func rememberModeButton(hwnd uintptr, h *home, client physicalRect, scale float64) {
 	if modeTrail.hwnd != hwnd {
 		modeTrail.frames = [8]modeButtonFrame{}
@@ -373,10 +382,9 @@ func rememberModeButton(hwnd uintptr, h *home, client physicalRect, scale float6
 	modeTrail.hwnd, modeTrail.home = hwnd, h
 	frames := modeTrail.frames[:]
 	copy(frames[1:], frames)
-	px := func(x float64) int32 { return int32(math.Round(x * scale)) }
 	frames[0] = modeButtonFrame{
 		until: uint32(windows.DurationSinceBoot().Milliseconds()),
-		box:   physicalRect{client.Left + px(16), client.Top + px(13), client.Left + px(93), client.Top + px(41)},
+		box:   movingButtonBounds(client, scale),
 	}
 }
 
@@ -389,7 +397,7 @@ func hitMovingButton(frames []modeButtonFrame, when, now uint32, lp uintptr) boo
 		if f.box.Right <= f.box.Left || now-f.until > 80 || int32(f.until-when) < 0 {
 			break
 		}
-		if x >= f.box.Left && x <= f.box.Right && y >= f.box.Top && y <= f.box.Bottom {
+		if x >= f.box.Left && x < f.box.Right && y >= f.box.Top && y < f.box.Bottom {
 			return true
 		}
 	}
