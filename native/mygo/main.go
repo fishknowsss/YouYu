@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
@@ -71,6 +72,9 @@ func main() {
 	}
 	if verification.parse != nil && verification.parse() {
 		return
+	}
+	if nativeMainEnabled() && os.Getenv("MYGO_GPU") == "" {
+		_ = os.Setenv("MYGO_GPU", "0")
 	}
 	if productVersion == "" {
 		log.Fatal("请从项目根目录启动 YouYu")
@@ -243,7 +247,20 @@ func newMainWindow(m metrics) *mygo.Window {
 	} else if runtime.GOOS == "windows" {
 		options.TitleBarHeight = 52
 	}
+	var homeUI *home
+	if nativeMainEnabled() {
+		if v, err := service.call(context.Background(), "getSnapshot"); err == nil {
+			if snapshot, ok := v.(biz.AppSnapshot); ok {
+				homeUI = newNativeHome(&snapshot, desktop.mode == "advanced")
+				options.Page = mygo.PageOptions{}
+				options.Content = ui.View(homeUI.view)
+			}
+		}
+	}
 	w := mygo.NewWindow(options)
+	if homeUI != nil {
+		homeUI.attach(w)
+	}
 	configureMainChrome(w)
 	return w
 }

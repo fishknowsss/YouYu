@@ -213,7 +213,7 @@ func allowedDesktop(role, op string) bool {
 func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (DesktopReply, error) {
 	w := mygo.CallerWindow(ctx)
 	role := d.roleOf(w)
-	if w == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
+	if w == nil || w.Page() == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
 		return DesktopReply{}, fmt.Errorf("desktop permission denied: %s for %s", op, role)
 	}
 	return d.perform(ctx, func() (DesktopReply, error) {
@@ -512,6 +512,9 @@ func initDesktop(d *Desktop) error {
 // A fully hidden WKWebView suspends animation frames. Let it paint at
 // zero opacity without activation, then reveal the completed first frame.
 func (d *Desktop) loadMain() error {
+	if d.main.Page() == nil {
+		return nil
+	}
 	if runtime.GOOS == "darwin" && d.mainShowPending {
 		d.main.SetOpacity(0)
 		d.main.ShowInactive()
@@ -555,7 +558,7 @@ func (d *Desktop) notifySnapshot(revision uint64) {
 		return
 	}
 	if d.mainReady {
-		_ = SnapshotChanged.Emit(d.main, revision)
+		notifyMainSnapshot(d.main, revision)
 		return
 	}
 	// A tray change (zero) requires a read even if the initial snapshot
@@ -644,7 +647,12 @@ func (d *Desktop) run() {
 			d.handlePetInput(event)
 		case <-updateChanged:
 			if d.main != nil && !d.stopping.Load() {
-				_ = updateEvent.Emit(d.main, updateState())
+				if h := windowHome(d.main); h != nil {
+					v := updateState()
+					h.post(func() { h.setUpdate(v) })
+				} else {
+					_ = updateEvent.Emit(d.main, updateState())
+				}
 			}
 		case rate := <-rates:
 			d.trayRates = rate
@@ -653,7 +661,12 @@ func (d *Desktop) run() {
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				usage, scoped, id := engine.UsageBySubscription()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
-				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, SubscriptionTraffic: scoped, ActiveSubscriptionID: id, Runtime: stats})
+				patch := usagePatch{Traffic: usage, SubscriptionTraffic: scoped, ActiveSubscriptionID: id, Runtime: stats}
+				if h := windowHome(d.main); h != nil {
+					h.post(func() { h.setUsage(patch) })
+				} else {
+					_ = UsageUpdated.Emit(d.main, patch)
+				}
 			} else {
 				d.updateTrayUsage(engine.TodayUsage())
 			}

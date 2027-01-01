@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"math"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+)
+
+func (h *home) view() {
+	h.data = ui.NewSignal(h.initial)
+	h.initial = nil
+	h.rates = ui.NewSignalFunc([]biz.RateSample(nil), slices.Equal[[]biz.RateSample])
+	h.draft = ui.NewSignal("")
+	h.filter = ui.NewSignal("")
+	h.busy = ui.NewSignal("")
+	h.notice = ui.NewSignal("")
+	h.visible = ui.NewSignal(true)
+	h.page = ui.NewSignal(0)
+	h.pro = ui.NewSignal(h.aim)
+	h.all = ui.NewSignal(false)
+	h.initMotion()
+	h.hovered = ui.NewSignal(false)
+	h.press = ui.NewAnimated(1, ui.Animation{Duration: 100 * time.Millisecond})
+	h.colorMix = ui.NewAnimated(0, ui.Animation{Duration: 120 * time.Millisecond})
+	h.preferences()
+
+	c := ui.Current()
+	h.connected = ui.NewSignal(false)
+	running := h.data.Peek().Status == "running"
+	ui.Watch(func() bool { return h.data.Get().Status == "running" }, func(active, _ bool) {
+		if active && !running {
+			h.connected.Set(true)
+			ui.OnCleanup(c.After(900*time.Millisecond, func() { h.connected.Set(false) }))
+		} else {
+			h.connected.Set(false)
+		}
+		running = active
+	})
+	theme := ui.NewMemo(func() string { return h.setting("themePreference").(string) })
+	ui.Effect(func() {
+		switch theme.Get() {
+		case "light":
+			c.SetTheme(ui.LightTheme())
+		case "dark":
+			c.SetTheme(ui.DarkTheme())
+		default:
+			c.SetTheme(nil)
+		}
+	})
+	ui.Effect(func() {
+		mix := float32(0)
+		switch h.phase() {
+		case "running":
+			mix = 1
+		case "starting":
+			mix = .74
+		case "stopping":
+			mix = .48
+		case "failed":
+			mix = .38
+		}
+		if h.hovered.Get() {
+			mix = max(.84, mix)
+		}
+		h.colorMix.Set(mix)
+	})
+	ui.Effect(func() {
+		if h.moving.Get() >= 0 {
+			return
+		}
+		sz, z := c.Size().Get(), c.Zoom()
+		if sz.Width <= 0 || sz.Height <= 0 {
+			return
+		}
+		width, height := float32(380), float32(420)
+		if h.pro.Get() {
+			width, height = 900, 600
+		}
+		target := min(1, sz.Width*z/width, sz.Height*z/height)
+		if math.Abs(float64(z-target)) > .0001 {
+			c.SetZoom(target)
+		}
+	})
+	ui.Box().Style(s.Size(s.Fill), s.Background(paper), s.Overflow(s.Clip)).Children(func() {
+		ui.DynamicOn(h.pro.Get, func(pro bool) {
+			width, height := float32(380), float32(420)
+			if pro {
+				width, height = 900, 600
+			}
+			ui.Box().Style(s.Position(s.Absolute), s.Left(func() float32 { return max(0, (c.Size().Get().Width-width)/2) }), s.Top(func() float32 { return max(0, (c.Size().Get().Height-height)/2) }), s.Width(width), s.Height(height)).Children(func() {
+				if pro {
+					h.professional()
+				} else {
+					h.easy()
+				}
+				var layer ui.Element
+				ui.Box().Ref(&layer).Style(s.Position(s.Absolute), s.Size(s.Fill)).PassThrough(true).Draw(h.paint)
+				ui.Effect(func() {
+					h.moving.Get()
+					h.page.Get()
+					h.data.Get()
+					h.press.Get()
+					h.colorMix.Get()
+					layer.Repaint()
+				})
+				ui.DynamicOn(h.notice.Get, func(msg string) {
+					if msg != "" {
+						x, y, w, ht := float32(18), height-58, float32(344), float32(44)
+						if pro {
+							x, y, w, ht = 304, 7, 374, 39
+						} else if h.page.Peek() != 0 {
+							x, y, w, ht = 112, 51, 159, 29
+						}
+						ui.Row().PassThrough(true).Style(at(x, y, w, ht), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 8), s.Background(card), s.Radius(10), s.BorderColor(edge), s.BorderWidth(1), s.Shadow(shadow)).Children(func() {
+							ui.Text(msg).PassThrough(true).Style(s.FontSize(12), s.MaxLines(2), s.Ellipsis("…"), s.TextColor(txt))
+						})
+					}
+				})
+			})
+		})
+		h.modeButton(c)
+	})
+	h.dialogLayers()
+	if runtime.GOOS != "darwin" {
+		for i, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.KeyR, ui.KeyComma, ui.KeyW} {
+			ui.Shortcut(ui.Cmd, key, func() {
+				h.shortcut([]string{"page:1", "page:2", "page:3", "page:4", "page:5", "page:6", "page:7", "refresh", "settings", "hide"}[i])
+			})
+		}
+	}
+	sequence := [...]ui.Key{ui.KeyUp, ui.KeyUp, ui.KeyDown, ui.KeyDown, ui.KeyLeft, ui.KeyRight, ui.KeyLeft, ui.KeyRight, ui.KeyB, ui.KeyA}
+	pos := 0
+	ui.Watch(func() ui.Key {
+		keys := c.KeysDown()
+		if len(keys) != 1 {
+			return ui.KeyUnknown
+		}
+		return keys[0]
+	}, func(k, _ ui.Key) {
+		if k == ui.KeyUnknown {
+			return
+		}
+		if c.FocusTakesText() || c.FocusInOverlay() {
+			pos = 0
+			return
+		}
+		if k == sequence[pos] {
+			pos++
+			if pos == len(sequence) {
+				pos = 0
+				h.toggle()
+			}
+		} else {
+			pos = 0
+			if k == sequence[0] {
+				pos++
+			}
+		}
+	})
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if !h.pro.Peek() && h.dialogs[0].Peek() == nil {
+			h.page.Set(0)
+		}
+	})
+}
+
+func (h *home) easy() {
+	ui.Box().DragWindow().Style(at(0, 0, 380, 52))
+	ui.Box().Style(at(0, 0, 380, 420), ui.LiveOpacity(h.fading(205))).Children(func() {
+		ui.DynamicOn(h.page.Get, func(page int) {
+			switch page {
+			case 1, 6:
+				ease := ui.CubicBezier(.2, .78, .18, 1)
+				reveal := ui.NewAnimated(0, ui.Animation{Duration: 300 * time.Millisecond, Ease: ease})
+				reveal.Set(1)
+				ui.Box().Style(at(0, 0, 380, 420), ui.LiveOpacity(reveal)).Children(func() {
+					if page == 1 {
+						h.nodeList(false)
+					} else {
+						h.easySettings()
+					}
+					action("返回", 280, 51, 74, 28, 8, false, func() { h.openPage(0) })
+				})
+			default:
+				ui.ButtonBase().Label("进入专业视图").TabStop(false).OnClick(func() {
+					h.unlockClicks++
+					if h.unlockClicks == 7 {
+						h.toggle()
+					}
+				}).Style(at(0, 368, 52, 52))
+				ui.DynamicOn(func() bool {
+					d := h.data.Get()
+					return !hasNativeSource(d) && d.Status != "failed" && d.Status != "running"
+				}, func(empty bool) {
+					if empty {
+						h.onboarding()
+						return
+					}
+					h.easyPower()
+					h.easyUpdate()
+					button("选择节点", 65, 298, 250, 36, 18, false, func() { h.openPage(1) }).Style(s.Padding(0, 10), s.Gap(6)).Children(func() {
+						ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
+							name, flag := petRoute(name)
+							if flag != nil {
+								petMenuFlag(flag)
+							}
+							ui.Text(name).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600))
+						})
+						ui.Text(h.easyDelay).Style(s.FontSize(12), s.TextColor(tint), s.NoShrink(true))
+						ui.Text(func() string { return easyMode(h.data.Get()) }).Style(s.FontSize(12), s.TextColor(dim), s.NoShrink(true))
+						petIcon("next", dim)
+					})
+					ui.DynamicOn(func() bool { return h.data.Get().Status == "failed" }, func(failed bool) {
+						if failed {
+							action("重试恢复", 125, 350, 130, 32, 9, true, h.power)
+						}
+					})
+					ui.ButtonBase().Label("设置").Style(at(330, 370, 36, 36), s.Radius(10), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(navigation()[6]).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
+				})
+			}
+		})
+	})
+}
+func (h *home) onboarding() {
+	save := func() {
+		if h.busy.Peek() == "" {
+			if strings.TrimSpace(h.draft.Peek()) == "" {
+				h.notify("请粘贴订阅地址")
+				return
+			}
+			h.addSubscriptionText(h.draft.Peek(), true)
+		}
+	}
+	surface(34, 213, 312, 129, 12)
+	ui.Row().Style(at(34, 223, 312, 24), s.Justify(s.Center), s.Align(s.Center)).Children(func() { label("添加订阅后即可连接", 13, 600, txt) })
+	ui.TextInput(h.draft).Placeholder("粘贴订阅地址 https://...").OnSubmit(save).Label("订阅链接").Style(at(47, 252, 202, 35), s.Radius(7), s.Background(inset), s.FontSize(13), s.TextColor(txt), s.Padding(0, 9), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(tint)))
+	action("识别剪贴板", 255, 252, 78, 35, 7, false, func() {
+		text := strings.TrimSpace(ui.Current().Clipboard().Text())
+		if text == "" {
+			h.notify("剪贴板为空")
+			return
+		}
+		line, _, _ := strings.Cut(text, "\n")
+		line = strings.TrimSpace(line)
+		if biz.ValidateSubscriptionAddress(line, false) == nil {
+			h.draft.Set(line)
+			save()
+			return
+		}
+		if biz.ValidateSubscriptionAddress(line, true) == nil {
+			h.draft.Set(line)
+			h.notify("内网或 HTTP 地址请在设置中确认")
+			return
+		}
+		h.addSubscriptionText(text, false)
+	})
+	ui.DynamicOn(h.busy.Get, func(busy string) {
+		if busy != "" {
+			action("取消", 47, 296, 202, 34, 7, true, h.cancelOperation)
+		} else {
+			action("保存并连接", 47, 296, 202, 34, 7, true, save)
+		}
+	})
+	action("粘贴节点", 257, 296, 76, 34, 7, false, func() { h.openSubscriptionDraft(biz.SubscriptionProfile{Kind: "manual"}) })
+}
+func nodeName(d *biz.AppSnapshot) string {
+	if d.Status == "running" && (d.Mode == "direct" || d.Strategy == "direct" || d.CurrentNode == "DIRECT") {
+		return "直连"
+	}
+	if d.Status != "running" && d.Strategy == "auto" {
+		return "自动节点"
+	}
+	if d.CurrentNode != "" {
+		return d.CurrentNode
+	}
+	for _, n := range d.Nodes {
+		if n.Active {
+			return n.Name
+		}
+	}
+	return "自动节点"
+}
+
+// Keep one input target while the window and both view trees change size.
+// A resize can move the title bar away from a stationary pointer before up.
+func (h *home) modeButton(c *ui.Context) {
+	title := func() string {
+		if h.pro.Get() {
+			return "简洁视图"
+		}
+		return "专业视图"
+	}
+	side := func() float32 {
+		if runtime.GOOS == "windows" {
+			return 0
+		}
+		return c.Size().Get().Width - 109
+	}
+	interrupted := false
+	hovered := ui.NewSignal(false)
+	pressed := ui.NewSignal(false)
+	var target ui.Element
+	ui.ButtonBase().Ref(&target).Label(title).FocusRing(false).Style(s.Position(s.Absolute), s.Left(side), s.Top(0), s.Width(109), s.Height(52)).
+		HitTest(func(x, y float32, r ui.Rect) bool {
+			return h.moving.Peek() >= 0 || (x >= r.X+16 && x <= r.X+93 && y >= r.Y+13 && y <= r.Y+41)
+		}).OnHover(hovered.Set).OnPress(pressed.Set).OnPointer(func(e ui.PointerEvent) {
+		if e.Button != 0 {
+			return
+		}
+		switch e.Kind {
+		case ui.PointerPress:
+			interrupted = h.moving.Peek() >= 0
+			if interrupted {
+				h.toggle()
+			}
+		case ui.PointerCancel:
+			interrupted = false
+		}
+	}).OnKey(func(key ui.KeyEvent) bool {
+		if key.Key == ui.KeyEnter || key.Key == ui.KeySpace {
+			interrupted = false
+		}
+		return false
+	}).OnClick(func() {
+		if interrupted {
+			interrupted = false
+			return
+		}
+		h.toggle()
+	}).Children(func() {
+		ui.Row().PassThrough(true).Style(at(16, 13, 77, 28), s.Align(s.Center), s.Justify(s.Center), s.Background(card), s.BorderWidth(1), s.BorderColor(func() s.Color {
+			if hovered.Get() || target.FocusVisible() {
+				return tint
+			}
+			return edge
+		}), s.Radius(14), s.Shadow(shadow), s.Scale(func() float32 {
+			if pressed.Get() {
+				return .97
+			}
+			return 1
+		}), ui.LiveOpacity(h.fading(0))).Children(func() {
+			ui.Text(title).PassThrough(true).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(txt))
+		})
+	})
+}

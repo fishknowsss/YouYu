@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"cmp"
+	_ "embed"
+	"fmt"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed assets/native-land.txt
+var land string
+var coast = sync.OnceValue(func() *ui.Path {
+	p, err := ui.ParsePath(land)
+	if err != nil {
+		panic(err)
+	}
+	return p
+})
+var navigation = sync.OnceValue(func() []*ui.SVG {
+	var result []*ui.SVG
+	for _, d := range navPaths {
+		result = append(result, ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"><path d="`+d+`"/></svg>`)))
+	}
+	return result
+})
+var names = []string{"首页", "节点", "测试", "流量", "连接", "桌宠", "设置"}
+
+func (h *home) professional() {
+	ui.Box().Style(at(0, 0, 900, 600), s.Background(nav), ui.LiveOpacity(h.fading(0))).Children(func() {
+		ui.Row().DragWindow().Style(at(0, 0, 900, 54))
+		textAt("YouYu", 193, 0, 100, 54, 14, 700, txt)
+		ui.Box().Style(at(144, 54, 776, 580), s.Background(inset), s.Radius(16), s.BorderWidth(1), s.BorderColor(edge))
+		ui.DynamicOn(h.page.Get, func(page int) {
+			for i, name := range names {
+				active := i == page
+				col := dim
+				bg := s.Transparent
+				bd := s.Transparent
+				if active {
+					col = tint
+					bg = card
+					bd = edge
+				}
+				btn := ui.ButtonBase().Label(name).FocusRing(false).OnClick(func() { h.openPage(i) }).Style(at(10, 64+float32(46*i), 124, 40), s.Justify(s.Start), s.Gap(9), s.Padding(0, 11), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd), s.Radius(8), s.Hover(s.Background(card)), s.FocusVisible(s.BorderColor(tint)))
+				if active {
+					btn.Style(s.Shadow(shadow))
+				}
+				btn.Children(func() {
+					ui.Icon(navigation()[i]).Style(s.Size(18), s.FontSize(18), s.TextColor(col))
+					label(name, 15, 600, col)
+				})
+			}
+			ui.Row().Style(at(28, 544, 88, 28), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c6b6ec", "#665480")), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() { label("v"+productVersion, 12, 500, dim) })
+			if page == 0 {
+				h.dashboard()
+				return
+			}
+			ui.Box().Style(at(163, 69, 719, 515), ui.LiveOpacity(h.fading(160))).Children(func() {
+				switch page {
+				case 1:
+					h.nodeList(true)
+				case 2:
+					h.testPage()
+				case 3:
+					h.trafficPage()
+				case 4:
+					h.connectionsPage()
+				case 5:
+					h.petPage()
+				case 6:
+					h.settingsPage()
+				}
+			})
+		})
+	})
+}
+func (h *home) dashboard() {
+	ui.DynamicOn(func() string {
+		d := h.data.Get()
+		return d.Mode + "|" + d.Status + "|" + h.busy.Get() + "|" + nodeName(d)
+	}, func(_ string) {
+		d := h.data.Peek()
+		surface(163, 69, 719, 54, 16)
+		ui.ButtonBase().Label("选择节点").OnClick(func() { h.page.Set(1) }).Style(at(178, 75, 353, 42), s.Justify(s.Start), s.Gap(8), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
+			n, flag := petRoute(nodeName(d))
+			if flag != nil {
+				petMenuFlag(flag)
+			} else {
+				ui.Icon(navigation()[1]).Style(s.Size(20, 16), s.FontSize(12), s.TextColor(dim), s.Background(fill))
+			}
+			ui.Text(n).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(16), s.FontWeight(650), s.TextColor(txt))
+			petIcon("next", dim)
+		})
+		ui.Box().Style(at(555, 77, 188, 38), s.Radius(10), s.Background(fill), s.BorderWidth(1), s.BorderColor(edge))
+		for i, title := range []string{"规则", "全局", "直连"} {
+			method := []string{"rule", "global", "direct"}[i]
+			col := txt
+			bg := s.Transparent
+			if method == d.Mode || d.Mode == "" && i == 0 {
+				col = on
+				bg = tint
+			}
+			ui.ButtonBase().Label(title).OnClick(func() {
+				if h.busy.Peek() == "" && h.data.Peek().Mode != method {
+					h.savePreference("mode", method)
+				}
+			}).Style(at(560+float32(i*61), 82, 57, 28), s.Radius(6), s.Background(bg), s.Hover(s.Opacity(.82))).Children(func() { label(title, 12, 600, col) })
+		}
+		name := "启动代理"
+		if d.Status == "running" {
+			name = "停止代理"
+		} else if d.Status == "failed" {
+			name = "重试恢复"
+		}
+		switch ui.Untrack(h.powerAction) {
+		case "cancel":
+			name = "取消连接"
+		case "":
+			name = "处理中"
+			if h.busy.Peek() == "stop" {
+				name = "停止中"
+			}
+		}
+		button(name, 753, 77, 114, 38, 8, true, h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Gap(7)).Children(func() {
+			petIcon("power", on)
+			ui.Text(func() string {
+				if name == "停止代理" && h.connected.Get() {
+					if !d.Features.TUNEnabled && !d.Features.SystemProxyEnabled {
+						return "仅本地端口"
+					}
+					if d.Mode == "direct" || d.Strategy == "direct" {
+						return "直连模式"
+					}
+					return "已连接"
+				}
+				return name
+			}).Style(s.FontSize(12), s.FontWeight(650), s.TextColor(on))
+		})
+	})
+	h.routeMap()
+	h.throughput()
+	ui.Dynamic(func() { h.traffic(h.data.Get()) })
+	surface(163, 546, 719, 38, 16).Style(ui.LiveOpacity(h.fading(546))).Children(func() {
+		ui.ButtonBase().Label("活动连接").OnClick(func() { h.openPage(4) }).Style(at(0, 0, 425, 36), s.Radius(12), s.Hover(s.Background(fill))).Children(func() {
+			textAt("⇄   活动连接", 14, 0, 90, 36, 12, 650, txt)
+			ui.DynamicOn(func() string {
+				d := h.data.Get()
+				if d.Status != "running" {
+					return "未连接"
+				}
+				return fmt.Sprintf("%d 个连接", d.Runtime.ActiveConnections)
+			}, func(v string) { textAt(v, 105, 0, 160, 36, 12, 500, dim) })
+			textAt("⌃", 392, 0, 20, 36, 12, 600, dim)
+		})
+		anchor := ui.ButtonBase().Label("诊断").Style(at(429, 0, 286, 36), s.Radius(12), s.Hover(s.Background(fill)))
+		h.diagnosticsPopover(anchor)
+	})
+}
+func (h *home) addRates(samples []biz.RateSample) {
+	now := time.Now().UnixMilli()
+	samples = slices.Clone(samples)
+	samples = slices.DeleteFunc(samples, func(v biz.RateSample) bool { return v.At <= now-60000 || v.At > now+500 })
+	slices.SortFunc(samples, func(a, b biz.RateSample) int { return cmp.Compare(a.At, b.At) })
+	h.rates.Set(samples)
+}
+func (h *home) throughput() {
+	ui.DynamicOn(func() bool { return h.visible.Get() && h.data.Get().Status == "running" }, func(running bool) {
+		if !running {
+			return
+		}
+		pending, disposed := false, false
+		ui.OnCleanup(func() { disposed = true })
+		read := func() {
+			if pending {
+				return
+			}
+			pending = true
+			h.request("getThroughput", func(value any, err error) {
+				pending = false
+				if disposed {
+					return
+				}
+				v, ok := value.([]biz.RateSample)
+				if !ok || err != nil {
+					v = h.rates.Peek()
+				}
+				h.addRates(v)
+			})
+		}
+		h.every(time.Second, read)
+		ui.AfterFrame(func() {
+			if !disposed {
+				read()
+			}
+		})
+	})
+	ui.Dynamic(func() {
+		d := h.data.Get()
+		samples := h.rates.Get()
+		peak := max(d.Runtime.UploadPerSecond, d.Runtime.DownloadPerSecond)
+		for _, v := range samples {
+			peak = max(peak, v.Down, v.Up)
+		}
+		unit, scale := "KB/s", int64(1024)
+		if peak >= 1024*1024 {
+			unit, scale = "MB/s", 1024*1024
+		}
+		limit := max(int64(100), ((peak+scale*10-1)/(scale*10))*10)
+		if scale > 1024 {
+			limit = max(int64(2), (peak+scale*2-1)/(scale*2)*2)
+		}
+		surface(588, 133, 294, 181, 16).Style(ui.LiveOpacity(h.fading(133))).Children(func() {
+			textAt("实时吞吐", 12, 12, 70, 24, 12, 650, txt)
+			textAt("峰值 "+bytesLabel(peak)+"/s", 66, 12, 180, 24, 12, 500, dim)
+			button("测试", 250, 9, 30, 30, 8, false, func() { h.page.Set(2) }).Children(func() { petIcon("test", dim) })
+			for i, t := range []string{fmt.Sprint(limit), fmt.Sprint(limit / 2), "0"} {
+				rightText(t, 5, 40+float32(i*31), 30, 21, 12, 500, dim)
+			}
+			ui.Box().Style(at(39, 51, 242, 63)).Draw(func(p *ui.Painter, r ui.Rect) {
+				for i := range 3 {
+					y := r.Y + float32(i)*31
+					for j := range 41 {
+						x := r.X + float32(j)*6
+						p.Line(x, y, x+1.4, y, 1, edge)
+					}
+				}
+				for i := range 3 {
+					x := r.X + float32(i+1)*60
+					for j := range 11 {
+						y := r.Y + float32(j)*6
+						p.Line(x, y, x, y+1.4, 1, edge)
+					}
+				}
+				p.Line(r.X, r.Y+62, r.X+r.W, r.Y+62, 1, edge)
+				now := time.Now().UnixMilli()
+				for i, c := range []s.Color{tint, s.Hex("#16af8a")} {
+					var path ui.Path
+					var prev int64
+					for _, v := range samples {
+						a := v.Down
+						if i == 1 {
+							a = v.Up
+						}
+						x := r.X + r.W*norm(1-float32(now-v.At)/60000)
+						y := r.Y + 62*(1-norm(float32(a)/float32(limit*scale)))
+						if prev == 0 || v.At-prev >= 3500 {
+							path.MoveTo(x, y)
+						} else {
+							path.LineTo(x, y)
+						}
+						prev = v.At
+					}
+					if len(samples) > 1 {
+						p.StrokePath(&path, 1.6, c)
+					}
+				}
+			})
+			textAt(unit+"   60 秒前", 6, 117, 99, 21, 12, 500, dim)
+			textAt("30 秒前", 140, 117, 74, 21, 12, 500, dim)
+			textAt("现在", 256, 117, 35, 21, 12, 500, dim)
+			ui.Box().Style(at(12, 142, 268, 1), s.Background(edge))
+			for i, t := range []string{"下行", "上行"} {
+				x := float32(12 + i*141)
+				textAt([]string{"↓", "↑"}[i], x, 145, 16, 30, 14, 650, []s.Color{tint, dual("#007b56", "#7bdeac")}[i])
+				textAt(t, x+16, 145, 44, 30, 12, 500, txt)
+				rightText(bytesLabel([]int64{d.Runtime.DownloadPerSecond, d.Runtime.UploadPerSecond}[i])+"/s", x+42, 145, 84, 30, 14, 650, txt)
+			}
+		})
+
+	})
+}
+func bytesLabel(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%dB", n)
+	}
+	v := float64(n)
+	for _, unit := range []string{"KB", "MB", "GB", "TB"} {
+		v /= 1024
+		if v < 1024 || unit == "TB" {
+			return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.1f", v), "0"), ".") + unit
+		}
+	}
+	return ""
+}
+func (h *home) traffic(d *biz.AppSnapshot) {
+	y := float32(324)
+	if h.page.Peek() != 0 {
+		y = 69
+	}
+	surface(163, y, 719, 212, 16).Style(ui.LiveOpacity(h.fading(y))).Children(func() {
+		textAt("流量统计", 14, 8, 90, 24, 12, 650, txt)
+		textAt("节点使用", 438, 8, 90, 24, 12, 650, txt)
+		ui.Dynamic(func() {
+			t := d.Traffic
+			if !h.all.Get() && d.SubscriptionTraffic != nil {
+				t = *d.SubscriptionTraffic
+			}
+			ui.Box().Style(at(292, 8, 108, 26), s.Radius(7), s.Background(fill))
+			for i, name := range []string{"本订阅", "全部"} {
+				color, fg := s.Transparent, dim
+				if (i == 1) == h.all.Get() {
+					color, fg = card, tint
+				}
+				ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(295+float32(i*53), 11, 50, 20), s.Background(color), s.Radius(5)).Children(func() { label(name, 12, 600, fg) })
+			}
+			for i, title := range []string{"今日", "累计"} {
+				x := float32(16 + 200*i)
+				down, up := t.TodayDownload, t.TodayUpload
+				if i == 1 {
+					down, up = t.TotalDownload, t.TotalUpload
+				}
+				ui.Row().Style(at(x, 47, 52, 52), s.Align(s.Center), s.Justify(s.Center)).Draw(func(p *ui.Painter, r ui.Rect) {
+					ring := edge
+					if down+up > 0 {
+						ring = dual("#7042dc", "#b099ff")
+					}
+					var path ui.Path
+					path.Circle(r.X+26, r.Y+26, 23.5)
+					p.StrokePath(&path, 5, ring)
+					if up > 0 {
+						var arc ui.Path
+						arc.MoveTo(r.X+26, r.Y+2.5)
+						for j := 1; j <= 48; j++ {
+							a := float64(j) / 48 * 2 * math.Pi * float64(up) / float64(up+down)
+							arc.LineTo(r.X+26-23.5*float32(math.Sin(a)), r.Y+26-23.5*float32(math.Cos(a)))
+						}
+						p.StrokePath(&arc, 5, s.Hex("#16bf99"))
+					}
+				}).Children(func() { label(title, 12, 550, txt) })
+				textAt(bytesLabel(up+down), x+62, 43, 114, 20, 14, 650, txt)
+				for j, v := range []int64{down, up} {
+					y := float32(65 + 18*j)
+					pct := "—"
+					if up+down > 0 {
+						pct = fmt.Sprintf("%.0f%%", 100*float64(v)/float64(up+down))
+					}
+					textAt([]string{"↓ ", "↑ "}[j]+bytesLabel(v), x+62, y, 100, 19, 12, 500, dim)
+					textAt(pct, x+164, y, 36, 19, 12, 500, dim)
+				}
+			}
+			if t.AverageDays > 0 {
+				textAt(fmt.Sprintf("过去 %d 天日均", t.AverageDays), 14, 110, 96, 24, 12, 500, dim)
+				for i, value := range []int64{t.AverageDownload, t.AverageUpload} {
+					x := float32(118 + i*118)
+					ui.Box().Style(at(x, 118, 8, 8), s.Radius(3), s.Background([]s.Color{tint, s.Hex("#16bf99")}[i]))
+					textAt([]string{"下载 ", "上传 "}[i]+bytesLabel(value), x+12, 110, 104, 24, 12, 550, dim)
+				}
+			} else {
+				textAt("有完整一天的记录后显示日均用量", 14, 110, 334, 24, 12, 500, dim)
+			}
+			ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(at(350, 109, 58, 26), s.Radius(7), s.Hover(s.Background(fill))).Children(func() { label("明细 〉", 12, 550, tint) })
+			ui.Box().Style(at(419, 12, 1, 118), s.Background(edge))
+			for i, node := range []*biz.TrafficNodeUsageSummary{t.NodeUsage.MostUsed, t.NodeUsage.LongestUsed} {
+				y := float32(53 + i*44)
+				name, count := "暂无", "—"
+				if node != nil {
+					name = node.Name
+					count = bytesLabel(node.Upload + node.Download)
+					if i == 1 {
+						count = fmt.Sprintf("%d小时", node.DurationMs/3600000)
+					}
+				}
+				ui.Row().Style(at(438, y, 35, 21), s.Background(fill), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label([]string{"最常", "最长"}[i], 12, 550, dim) })
+				ui.Row().Style(at(481, y, 141, 23), s.Align(s.Center), s.Gap(5)).Children(func() {
+					name, flag := petRoute(name)
+					if flag != nil {
+						petMenuFlag(flag)
+					}
+					ui.Text(name).Style(s.MinWidth(0), s.FontSize(13), s.FontWeight(550), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"))
+				})
+				rightText(count, 624, y, 79, 23, 12, 550, dim)
+			}
+		})
+		ui.Box().Style(at(0, 142, 718, 1), s.Background(edge))
+		plan, amount, hint := "未配置", "暂无节点", "尚未添加订阅，前往设置添加订阅链接或手动节点"
+		for _, v := range d.Subscriptions {
+			if v.ID == d.ActiveSubscriptionID {
+				plan = "无流量配额   " + v.Name
+				amount = fmt.Sprintf("共 %d 个节点，收藏 %d", len(d.Nodes), len(d.FavoriteNodes))
+				hint = "当前订阅未提供套餐配额，代理连接与节点切换不受影响"
+			}
+		}
+		if info := d.SubscriptionUserinfo; info != nil {
+			plan = subscriptionMeta(biz.SubscriptionProfile{}, info)
+			if info.Total != nil && *info.Total > 0 {
+				used := int64(0)
+				if info.Upload != nil {
+					used += *info.Upload
+				}
+				if info.Download != nil {
+					used += *info.Download
+				}
+				left := max(0, *info.Total-used)
+				amount = "剩余 " + bytesLabel(left)
+				hint = fmt.Sprintf("已用 %.1f%%", 100*float64(used)/float64(*info.Total))
+				if pace := d.SubscriptionPace; pace != nil && pace.DailyBytes > 0 {
+					hint += fmt.Sprintf("    近期日均 %s    预计可用 %.1f 天", bytesLabel(int64(pace.DailyBytes)), float64(left)/pace.DailyBytes)
+				}
+				ui.Box().Style(at(14, 178, 690, 3), s.Radius(1.5), s.Background(fill))
+				ui.Box().Style(at(14, 178, 690*norm(float32(used)/float32(*info.Total)), 3), s.Radius(1.5), s.Background(tint))
+			}
+		}
+		ui.ButtonBase().Label("订阅套餐").OnClick(func() { h.settingsTab("subscription"); h.openPro(6) }).Style(at(2, 144, 710, 64), s.Radius(10), s.Hover(s.Background(fill)))
+		textAt("订阅套餐", 14, 152, 60, 24, 12, 650, txt)
+		textAt(plan, 79, 152, 400, 24, 12, 500, dim)
+		rightText(amount, 492, 152, 210, 24, 12, 500, dim)
+		textAt(hint, 14, 180, 628, 22, 12, 500, dim)
+	})
+}

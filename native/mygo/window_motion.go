@@ -89,9 +89,12 @@ func (d *Desktop) rememberAdvancedSize(b mygo.Rectangle) {
 // the current movement. A stale request returns false without committing UI.
 func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (bool, error) {
 	w := mygo.CallerWindow(ctx)
-	if w == nil || d.roleOf(w) != "main" || mygo.CallerPage(ctx) != w.Page() {
+	if w == nil || w.Page() == nil || d.roleOf(w) != "main" || mygo.CallerPage(ctx) != w.Page() {
 		return false, errors.New("window mode permission denied")
 	}
+	return d.resizeMainWindow(ctx, w, mode, animated)
+}
+func (d *Desktop) resizeMainWindow(ctx context.Context, w *mygo.Window, mode string, animated bool) (bool, error) {
 	if mode != "easy" && mode != "advanced" {
 		return false, errors.New("invalid window mode")
 	}
@@ -100,18 +103,7 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		if d.main == nil || d.main != w {
 			return DesktopReply{}, errors.New("main window unavailable")
 		}
-		if d.frame != nil {
-			d.frame.done <- false
-		}
-		previous := d.mode
-		d.mode = mode
-		if mainWindowSnapped(w) {
-			// Changing the frame would detach the window from its Snap group.
-			d.frame = nil
-			d.finishMode(mode, mainContentBounds(w))
-		} else {
-			done = d.applyWindowMode(w, previous, animated)
-		}
+		done = d.beginMainResize(w, mode, animated)
 		return DesktopReply{}, nil
 	})
 	if err != nil || done == nil {
@@ -125,6 +117,22 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	case <-d.stop:
 		return false, errors.New("desktop stopped")
 	}
+}
+
+func (d *Desktop) beginMainResize(w *mygo.Window, mode string, animated bool) chan bool {
+	if d.frame != nil {
+		d.frame.done <- false
+	}
+	previous := d.mode
+	d.mode = mode
+	if mainWindowSnapped(w) {
+		// Changing the frame would detach the window from its Snap group.
+		d.frame = nil
+		d.finishMode(mode, mainContentBounds(w))
+	} else {
+		return d.applyWindowMode(w, previous, animated)
+	}
+	return nil
 }
 
 func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool) chan bool {
@@ -188,13 +196,23 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 	if d.frame.frame != b {
 		// A user can snap the window in the middle of the spring.
 		w := d.main
-		var snapped bool
+		shrinking := !settled && d.frame.mode == "easy" && w.Page() == nil
+		var snapped, pending bool
 		mygo.RunOnMain(func() {
+			// Let a queued press land before the shrinking title bar moves
+			// out from under it. The spring keeps advancing in real time.
+			if shrinking && nativeInputPending() {
+				pending = true
+				return
+			}
 			snapped = mainWindowSnapped(w)
 			if !snapped {
 				setMainContentBounds(w, b)
 			}
 		})
+		if pending {
+			return
+		}
 		if snapped {
 			d.finishMode(d.mode, mainContentBounds(w))
 			d.frame.done <- true
@@ -274,7 +292,7 @@ func (d *Desktop) emitShortcut(shortcut string) {
 	}
 	d.action(func() {
 		if d.main != nil && d.mainReady && d.main.IsVisible() {
-			_ = ShortcutTriggered.Emit(d.main, shortcut)
+			_ = emitMainShortcut(d.main, shortcut)
 			return
 		}
 		if strings.HasPrefix(shortcut, "page:") {
@@ -284,19 +302,19 @@ func (d *Desktop) emitShortcut(shortcut string) {
 			return
 		}
 		if d.main != nil && d.mainReady {
-			_ = ShortcutTriggered.Emit(d.main, shortcut)
+			_ = emitMainShortcut(d.main, shortcut)
 		}
 	})
 }
 
 func (d *Desktop) deliverSettings() {
 	if d.main != nil && d.mainReady && d.settingsPending {
-		if settingsRequested.Emit(d.main, true) == nil {
+		if emitMainShortcut(d.main, "settings") == nil {
 			d.settingsPending = false
 		}
 	}
 	if d.main != nil && d.mainReady && d.shortcutPending != "" {
-		if ShortcutTriggered.Emit(d.main, d.shortcutPending) == nil {
+		if emitMainShortcut(d.main, d.shortcutPending) == nil {
 			d.shortcutPending = ""
 		}
 	}

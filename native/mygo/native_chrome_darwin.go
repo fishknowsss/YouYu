@@ -198,6 +198,7 @@ func setMainContentBounds(w *mygo.Window, b mygo.Rectangle)            { w.SetCo
 func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
 func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }
 
+func nativeInputPending() bool            { return false }
 func mainWindowSnapped(*mygo.Window) bool { return false }
 
 func presentMainWindow(w *mygo.Window, inactive bool) {

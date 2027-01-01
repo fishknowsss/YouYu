@@ -37,23 +37,25 @@ func shouldQuitOnMainClose() bool {
 }
 
 func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
-	w.Page().OnRenderProcessGone(func(reason string) {
-		if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
-			d.action(func() { d.recoverWindow(w, reason == "browser-exited") })
-		}
-	})
-	w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
-	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
-		if runtime.GOOS == "windows" {
-			e.PreventDefault()
-			return
-		}
-		u, err := url.Parse(e.URL)
-		if err != nil || u.User != nil || u.Scheme != "mygo" || u.Host != "localhost" {
-			e.PreventDefault()
-		}
-	})
-	w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+	if w.Page() != nil {
+		w.Page().OnRenderProcessGone(func(reason string) {
+			if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
+				d.action(func() { d.recoverWindow(w, reason == "browser-exited") })
+			}
+		})
+		w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
+		w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if runtime.GOOS == "windows" {
+				e.PreventDefault()
+				return
+			}
+			u, err := url.Parse(e.URL)
+			if err != nil || u.User != nil || u.Scheme != "mygo" || u.Host != "localhost" {
+				e.PreventDefault()
+			}
+		})
+		w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+	}
 	w.OnClose(func(e *mygo.CloseEvent) {
 		requested := time.Now()
 		if verifyWindow && runtime.GOOS == "windows" && role == "main" {

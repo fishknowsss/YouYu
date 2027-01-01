@@ -20,6 +20,9 @@ func (d *Desktop) cancelProbe() {
 // React normally signals readiness itself. Probe only a slow or lost
 // notification, off the desktop thread, never polling a healthy renderer.
 func (d *Desktop) watchRenderer(last bool) {
+	if d.main != nil && d.main.Page() == nil {
+		return
+	}
 	d.cancelProbe()
 	w, gen := d.main, d.mainGen
 	delay := 1500 * time.Millisecond

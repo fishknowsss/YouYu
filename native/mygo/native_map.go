@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+//go:generate node product/native-vectors.mjs
+
+import (
+	"fmt"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"math"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+type mapLocation struct {
+	code     string
+	lon, lat float64
+}
+
+func projectMap(lon, lat float64) ui.Point {
+	miller := func(a float64) float64 { return 1.25 * math.Log(math.Tan(math.Pi/4+.4*a*math.Pi/180)) }
+	return ui.Point{X: float32(math.Mod(lon+386, 360) / 360 * 640), Y: float32(280 * (miller(76) - miller(min(80, max(-80, lat)))) / (miller(76) - miller(-56)))}
+}
+
+var cityPatterns = sync.OnceValue(func() []*regexp.Regexp {
+	patterns := make([]*regexp.Regexp, len(cityHints))
+	for i, h := range cityHints {
+		patterns[i] = regexp.MustCompile(h[0])
+	}
+	return patterns
+})
+
+func mapExit(region, colo, node string) mapLocation {
+	code := biz.MatchNodeRegion(node).Code
+	if region != "" {
+		code = biz.RegionCodeFromNetwork(region, "")
+		if code == "UK" {
+			code = "GB"
+		}
+		if region == "中国" {
+			code = "CN"
+		}
+		if code == "" {
+			return mapLocation{}
+		}
+	}
+	city, ok := cities[strings.ToUpper(colo)]
+	if ok && region == "" {
+		code = city.code
+	}
+	if !ok {
+		text := node
+		if region != "" {
+			text = region
+		}
+		for i, re := range cityPatterns() {
+			if re.MatchString(text) {
+				city = cities[cityHints[i][1]]
+				break
+			}
+		}
+		if city.code == "" {
+			for _, word := range strings.FieldsFunc(strings.ToUpper(text), func(r rune) bool { return r < 'A' || r > 'Z' }) {
+				if loc, ok := cities[word]; ok {
+					city = loc
+					break
+				}
+			}
+		}
+	}
+	if code == "" {
+		code = city.code
+	}
+	loc := regions[code]
+	if city.code == code && code != "" {
+		loc.lon, loc.lat = city.lon, city.lat
+	}
+	return loc
+}
+
+type mapArc struct {
+	a, b, c ui.Point
+	code    string
+}
+
+func routeArc(loc mapLocation, lane int) mapArc {
+	a := projectMap(115.6, 32.2)
+	b := projectMap(loc.lon, loc.lat)
+	c := ui.Point{X: (a.X + b.X) / 2, Y: (a.Y + b.Y) / 2}
+	dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
+	if math.Abs(dy) > math.Abs(dx) {
+		bend := .7
+		if lane == 1 {
+			bend = .6
+		} else if lane == 2 {
+			bend = -.5
+		}
+		c.X += float32(math.Copysign(math.Abs(dy), dx*dy) * bend)
+	} else {
+		const rad = math.Pi / 180
+		la, lb, delta := 32.2*rad, loc.lat*rad, (loc.lon-115.6)*rad
+		lat := math.Atan2(math.Sin(la)+math.Sin(lb), math.Hypot(math.Cos(la)+math.Cos(lb)*math.Cos(delta), math.Cos(lb)*math.Sin(delta))) / rad
+		c.Y -= max(float32(min(24, math.Abs(dx)*.49)), 2*(c.Y-projectMap(115.6, lat).Y))
+	}
+	return mapArc{a, b, c, loc.code}
+}
+func (a mapArc) point(t float32) ui.Point {
+	return ui.Point{X: lerp(lerp(a.a.X, a.c.X, t), lerp(a.c.X, a.b.X, t), t), Y: lerp(lerp(a.a.Y, a.c.Y, t), lerp(a.c.Y, a.b.Y, t), t)}
+}
+func (h *home) routeMap() {
+	type route struct {
+		node, region, colo, mode, extra string
+		running, checking, reduce       bool
+	}
+	ui.DynamicOn(func() route {
+		d := h.data.Get()
+		mode := "仅本地端口"
+		if d.Features.TUNEnabled {
+			mode = "TUN"
+		} else if d.Features.SystemProxyEnabled {
+			mode = "系统代理"
+		}
+		extra := ""
+		for _, e := range d.Network.Exits {
+			extra += "\n" + e.Node
+		}
+		return route{nodeName(d), d.Network.Region, d.Network.Colo, mode, extra, d.Status == "running", d.Network.CheckingExit, ui.Current().Preferences().ReduceMotion}
+	}, func(v route) {
+		loc := mapExit(v.region, v.colo, v.node)
+		arcs := []mapArc{}
+		if loc.code != "" {
+			arcs = append(arcs, routeArc(loc, 0))
+		}
+		for _, n := range strings.Split(v.extra, "\n") {
+			if n == "" {
+				continue
+			}
+			l := mapExit("", "", n)
+			if l.code != "" && l != loc {
+				arcs = append(arcs, routeArc(l, len(arcs)))
+			}
+		}
+		ui.ButtonBase().Label("网络概览").OnClick(h.networkDetails).Style(at(163, 133, 415, 181), s.BorderWidth(1), s.BorderColor(edge), s.Radius(16), s.Overflow(s.Clip), s.Shadow(shadow), ui.LiveOpacity(h.fading(133)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
+			ui.Box().Style(at(0, 0, 413, 179), s.Radius(15)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+				drawMap(p, r, arcs, v.running)
+			}).Cache()
+			if v.running && !v.reduce && len(arcs) > 0 {
+				ui.Box().Style(at(0, 0, 413, 179)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+					if !h.visible.Peek() {
+						return
+					}
+					f := r.W / 640
+					p.Transform(ui.Matrix{A: f, D: f, X: r.X, Y: r.Y}, func() {
+						for i, a := range arcs {
+							col := tint
+							if i > 0 {
+								col = dual("#118775", "#52cfaf")
+							}
+							ms := p.Now().UnixMilli()
+							u := ui.EaseOut(float32(ms%2800) / 2800)
+							var ripple ui.Path
+							ripple.Circle(a.b.X, a.b.Y, 9*(.85+1.25*u))
+							p.FillPath(&ripple, s.RGBA(135, 86, 210, .36*(1-u)))
+							t := float32((ms+int64(i)*734)%2600) / 2600
+							q := a.point(t)
+							var d ui.Path
+							d.Circle(q.X, q.Y, 4)
+							p.FillPath(&d, col)
+						}
+					})
+					p.RepaintNext()
+				})
+			}
+			textAt("CHN", 149, 78, 44, 20, 12, 600, txt)
+			for _, a := range arcs {
+				x, y := a.b.X*415/640, a.b.Y*415/640
+				off := float32(7)
+				if y < 95 && x > 122 && x < 189 {
+					off = -25
+				}
+				textAt(a.code, max(1, min(378, x-13)), max(1, min(154, y+off)), 36, 18, 12, 600, txt)
+			}
+			badge := float32(max(60, 12*len([]rune(v.mode))+12))
+			ui.Row().Style(at(405-badge, 149, badge, 21), s.Background(card), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(v.mode, 12, 550, txt) })
+			if v.checking {
+				textAt("检测出口中", 13, 147, 105, 24, 12, 500, dim)
+			}
+		})
+	})
+}
+func drawMap(p *ui.Painter, r ui.Rect, arcs []mapArc, running bool) {
+	p.Clip(r, 15, func() {
+		p.Fill(r, dual("#dce7f6", "#253248"), 0)
+		f := r.W / 640
+		p.Transform(ui.Matrix{A: f, D: f, X: r.X, Y: r.Y}, func() {
+			p.FillPath(coast(), dual("#f9fbfa", "#455269"))
+			p.StrokePath(coast(), .8/f, dual("#bfd5e1", "#556881"))
+			grid := s.RGBA(103, 153, 191, .11)
+			for x := float32(0); x < 640; x += 640.0 / 12 {
+				p.Line(x, 0, x, 280, 1, grid)
+			}
+			for lat := -45; lat < 75; lat += 30 {
+				y := projectMap(0, float64(lat)).Y
+				p.Line(0, y, 640, y, 1, grid)
+			}
+			dot := func(q ui.Point) {
+				for i, c := range []s.Color{tint, card, tint} {
+					var d ui.Path
+					d.Circle(q.X, q.Y, []float32{8, 6, 4}[i])
+					p.FillPath(&d, c)
+				}
+			}
+			for i, a := range arcs {
+				var path ui.Path
+				path.MoveTo(a.a.X, a.a.Y).QuadTo(a.c.X, a.c.Y, a.b.X, a.b.Y)
+				col := tint
+				if i > 0 {
+					col = dual("#118775", "#52cfaf")
+				}
+				if running {
+					p.StrokePath(&path, 2, col)
+				}
+				dot(a.b)
+
+			}
+			dot(projectMap(115.6, 32.2))
+		})
+	})
+}
+func (h *home) networkDetails() {
+	h.modal("网络概览", 494, 326, func() {
+		ui.Dynamic(func() {
+			d := h.data.Get()
+			n := d.Network
+			rows := [][2]string{{"当前节点", nodeName(d)}, {"出口地址", n.PublicIP}, {"出口地区", strings.TrimSpace(n.Region + " " + n.Colo)}, {"DNS", strings.TrimSpace(n.DNSMode + " " + n.DNSEndpoint)}, {"本地端口", fmt.Sprint(n.MixedPort)}, {"局域网", strings.Join(n.LANAddresses, ", ")}}
+			for i, r := range rows {
+				y := float32(i * 42)
+				textAt(r[0], 10, y, 84, 42, 13, 550, dim)
+				if r[1] == "" {
+					textAt("暂无", 104, y, 290, 42, 13, 500, dim)
+					continue
+				}
+				textAt(r[1], 104, y, 290, 42, 13, 550, txt)
+				action("复制", 410, y+6, 69, 30, 7, false, func() { h.copyText(r[1]) })
+			}
+		})
+		textAt("CHN 是固定参考起点，不代表设备位置", 10, 257, 425, 28, 12, 500, dim)
+		action("网络设置", 368, 287, 112, 30, 8, false, func() { h.dismiss(); h.settingsTab("network"); h.openPro(6) })
+	})
+}

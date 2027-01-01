@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"time"
+)
+
+func dual(l, d string) s.Color { return s.LightDark(s.Hex(l), s.Hex(d)) }
+
+var (
+	paper  = dual("#f4f3f7", "#1e1a25")
+	nav    = dual("#f1eff6", "#221f29")
+	card   = dual("#ffffff", "#302c38")
+	txt    = dual("#20192f", "#f3effa")
+	dim    = dual("#5c536f", "#c9c0da")
+	edge   = dual("#e1ddec", "#494250")
+	tint   = dual("#6d43af", "#bd98ff")
+	on     = dual("#ffffff", "#211629")
+	fill   = dual("#efedf4", "#3a3543")
+	inset  = dual("#faf9fc", "#201d29")
+	shadow = s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(30, 15, 54, .055)}
+)
+
+func at(x, y, w, h float32) s.Attr {
+	return s.Of(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(w), s.Height(h))
+}
+func textAt(value string, x, y, w, height, size float32, weight int, c s.Color) {
+	ui.Row().Style(at(x, y, w, height), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+		ui.Text(value).Style(s.FontWeight(weight), s.FontSize(size), s.TextColor(c), s.NoShrink(true))
+	})
+}
+func label(str string, size float32, weight int, col s.Color) {
+	ui.Text(str).Style(s.FontSize(size), s.FontWeight(weight), s.TextColor(col), s.NoShrink(true))
+}
+func surface(x, y, w, h, r float32) ui.Element {
+	return ui.Box().Style(at(x, y, w, h), s.Background(card), s.Radius(r), s.BorderWidth(1), s.BorderColor(edge), s.Shadow(shadow), s.Overflow(s.Clip))
+}
+func button(name string, x, y, w, h, r float32, active bool, fn func()) ui.Element {
+	bg, bd, ink := card, edge, txt
+	if active {
+		bg, bd, ink = tint, tint, on
+	}
+	return ui.ButtonBase().FocusRing(false).Label(name).OnClick(fn).Style(at(x, y, w, h), s.BorderWidth(1), s.Background(bg), s.Radius(r), s.BorderColor(bd), s.TextColor(ink), s.Shadow(shadow), s.FocusVisible(s.BorderColor(dim)), s.Hover(s.BorderColor(tint)), s.Pressed(s.Scale(.975)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 100 * time.Millisecond}}))
+}
+func action(name string, x, y, w, h, r float32, active bool, fn func()) {
+	button(name, x, y, w, h, r, active, fn).Children(func() { ui.Text(name).Style(s.FontWeight(600), s.FontSize(12)) })
+}
+
+type nativeDialog struct {
+	title         string
+	width, height float32
+	body          func()
+	shouldClose   func() bool
+}
+
+func (h *home) modal(title string, w, height float32, body func()) {
+	for _, item := range h.dialogs {
+		if item.Peek() == nil {
+			item.Set(&nativeDialog{title: title, width: w, height: height, body: body})
+			return
+		}
+	}
+}
+func (h *home) guardModal(shouldClose func() bool) {
+	for i := len(h.dialogs) - 1; i >= 0; i-- {
+		if d := h.dialogs[i].Peek(); d != nil {
+			d.shouldClose = shouldClose
+			return
+		}
+	}
+}
+func (h *home) dismiss() {
+	for i := len(h.dialogs) - 1; i >= 0; i-- {
+		if d := h.dialogs[i].Peek(); d != nil {
+			if d.shouldClose != nil && !d.shouldClose() {
+				return
+			}
+			d.shouldClose = nil
+			h.dialogs[i].Set(nil)
+			return
+		}
+	}
+}
+func (h *home) confirm(title, detail, actionName string, run func()) {
+	h.modal(title, 320, 145, func() {
+		ui.Text(detail).Style(at(5, 6, 310, 88), s.FontSize(13), s.TextColor(txt))
+		action("取消", 121, 105, 82, 32, 8, false, h.dismiss)
+		action(actionName, 213, 105, 102, 32, 8, true, func() { h.dismiss(); run() })
+	})
+}
+func (h *home) dialogLayers() {
+	for i := range h.dialogs {
+		item := ui.NewSignal[*nativeDialog](nil)
+		h.dialogs[i] = item
+		ui.Watch(item.Get, func(current, previous *nativeDialog) {
+			if current == nil && previous != nil && previous.shouldClose != nil && !previous.shouldClose() {
+				item.Set(previous)
+			}
+		})
+		ui.DialogFor(item, func(d *nativeDialog, panel ui.Element) {
+			panel.Label(d.title).Style(s.Width(d.width+24), s.Height(d.height+60), s.Padding(0), s.Background(card), s.Radius(16), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+				textAt(d.title, 16, 6, d.width-42, 34, 15, 650, txt)
+				action("关闭", d.width-40, 9, 52, 26, 7, false, h.dismiss)
+				ui.Box().Style(at(11, 45, d.width, d.height)).Children(d.body)
+			})
+		})
+	}
+}
+func (h *home) notify(msg string) {
+	if h.dismissNotice != nil {
+		h.dismissNotice()
+	}
+	h.notice.Set(msg)
+	h.dismissNotice = ui.Current().After(3500*time.Millisecond, func() { h.notice.Set("") })
+}
+func (h *home) copyText(v string) { ui.Current().Clipboard().SetText(v); h.notify("已复制") }
+
+func rightText(value string, x, y, w, height, size float32, weight int, color s.Color) {
+	ui.Row().Style(at(x, y, w, height), s.Justify(s.End), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+		label(value, size, weight, color)
+	})
+}

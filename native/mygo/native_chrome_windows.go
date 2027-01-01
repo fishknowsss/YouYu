@@ -342,6 +342,7 @@ func applyNativeWindowAppearance(w *mygo.Window, pref string) {
 }
 
 var (
+	getInputState        = desktopUser32.NewProc("GetInputState")
 	isWindowArranged     = desktopUser32.NewProc("IsWindowArranged")
 	mainComctl           = windows.NewLazySystemDLL("comctl32.dll")
 	setWindowSubclass    = mainComctl.NewProc("SetWindowSubclass")
@@ -349,6 +350,11 @@ var (
 	removeWindowSubclass = mainComctl.NewProc("RemoveWindowSubclass")
 	mainSubclass         = windows.NewCallback(mainWindowProc)
 )
+
+func nativeInputPending() bool {
+	pending, _, _ := getInputState.Call()
+	return pending != 0
+}
 
 func mainWindowSnapped(w *mygo.Window) bool {
 	if isWindowArranged.Find() != nil {
