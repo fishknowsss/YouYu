@@ -77,6 +77,11 @@ func setMainContentBounds(w *mygo.Window, b mygo.Rectangle) {
 		x, y := px(b.X)+frame.Left-client.Left, px(b.Y)+frame.Top-client.Top
 		width := px(b.Width) + (frame.Right - frame.Left) - (client.Right - client.Left)
 		height := px(b.Height) + (frame.Bottom - frame.Top) - (client.Bottom - client.Top)
+		if px(b.Width) < client.Right-client.Left {
+			if h := windowHome(w); h != nil && h.moving != nil && h.moving.Peek() >= 0 && !h.aim {
+				rememberModeButton(hwnd, h, client, scale)
+			}
+		}
 		setWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(width), uintptr(height), 0x14)
 	})
 }

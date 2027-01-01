@@ -252,3 +252,22 @@ func TestWindowsIconAssetInventory(t *testing.T) {
 		t.Fatalf("disconnected tray tile should remain neutral gray, got rgb(%d,%d,%d)", offR>>8, offG>>8, offB>>8)
 	}
 }
+
+func TestNativeMovingButtonHit(t *testing.T) {
+	point := func(x, y int16) uintptr { return uintptr(uint16(x)) | uintptr(uint16(y))<<16 }
+	frames := []modeButtonFrame{
+		{1032, physicalRect{191, 108, 268, 136}},
+		{1016, physicalRect{152, 95, 229, 123}},
+	}
+	// A point sent at (172,101) went to HTTOPLEFT 29 ms later.
+	if !hitMovingButton(frames, 1003, 1032, point(172, 101)) ||
+		hitMovingButton(frames, 1017, 1032, point(172, 101)) ||
+		hitMovingButton(frames, 1003, 1032, point(150, 94)) ||
+		hitMovingButton(frames, 1003, 1100, point(172, 101)) {
+		t.Fatal("wrong button or resize target")
+	}
+	second := []modeButtonFrame{{2, physicalRect{-500, -120, -346, -64}}}
+	if !hitMovingButton(second, ^uint32(0)-9, 6, point(-401, -79)) {
+		t.Fatal("negative display coordinates or tick rollover")
+	}
+}

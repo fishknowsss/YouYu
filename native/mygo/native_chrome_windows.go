@@ -342,6 +342,7 @@ func applyNativeWindowAppearance(w *mygo.Window, pref string) {
 }
 
 var (
+	getMessageTime       = desktopUser32.NewProc("GetMessageTime")
 	getInputState        = desktopUser32.NewProc("GetInputState")
 	isWindowArranged     = desktopUser32.NewProc("IsWindowArranged")
 	mainComctl           = windows.NewLazySystemDLL("comctl32.dll")
@@ -350,6 +351,50 @@ var (
 	removeWindowSubclass = mainComctl.NewProc("RemoveWindowSubclass")
 	mainSubclass         = windows.NewCallback(mainWindowProc)
 )
+
+// Windows can hit-test a queued title-bar press against a newer, smaller
+// frame. Only recover a press over the button at its original timestamp.
+type modeButtonFrame struct {
+	until uint32
+	box   physicalRect
+}
+
+// Main window thread only, cleared on WM_NCDESTROY.
+var modeTrail struct {
+	hwnd   uintptr
+	home   *home
+	frames [8]modeButtonFrame
+}
+
+func rememberModeButton(hwnd uintptr, h *home, client physicalRect, scale float64) {
+	if modeTrail.hwnd != hwnd {
+		modeTrail.frames = [8]modeButtonFrame{}
+	}
+	modeTrail.hwnd, modeTrail.home = hwnd, h
+	frames := modeTrail.frames[:]
+	copy(frames[1:], frames)
+	px := func(x float64) int32 { return int32(math.Round(x * scale)) }
+	frames[0] = modeButtonFrame{
+		until: uint32(windows.DurationSinceBoot().Milliseconds()),
+		box:   physicalRect{client.Left + px(16), client.Top + px(13), client.Left + px(93), client.Top + px(41)},
+	}
+}
+
+func hitMovingButton(frames []modeButtonFrame, when, now uint32, lp uintptr) bool {
+	if now-when > 80 {
+		return false
+	}
+	x, y := int32(int16(lp)), int32(int16(lp>>16))
+	for _, f := range frames {
+		if f.box.Right <= f.box.Left || now-f.until > 80 || int32(f.until-when) < 0 {
+			break
+		}
+		if x >= f.box.Left && x <= f.box.Right && y >= f.box.Top && y <= f.box.Bottom {
+			return true
+		}
+	}
+	return false
+}
 
 func nativeInputPending() bool {
 	pending, _, _ := getInputState.Call()
@@ -370,6 +415,8 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 	const (
 		wmSysCommand      = 0x0112
 		scMaximize        = 0xf030
+		wmNCLButtonDown   = 0x00a1
+		htTopLeft         = 13
 		wmNCLButtonDblClk = 0x00a3
 		htCaption         = 2
 		wmSettingChange   = 0x001a
@@ -377,6 +424,19 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 	)
 	if (msg == wmSysCommand && wp&0xfff0 == scMaximize) || (msg == wmNCLButtonDblClk && wp == htCaption) {
 		return 0
+	}
+	if msg == wmNCLButtonDown && wp == htTopLeft && modeTrail.hwnd == hwnd {
+		when, _, _ := getMessageTime.Call()
+		h := modeTrail.home
+		now := uint32(windows.DurationSinceBoot().Milliseconds())
+		if h != nil && h.moving.Peek() >= 0 && !h.aim && hitMovingButton(modeTrail.frames[:], uint32(when), now, lp) {
+			h.post(func() {
+				if h.moving.Peek() >= 0 && !h.aim {
+					h.toggle()
+				}
+			})
+			return 0
+		}
 	}
 	// Taskbar changes need not produce WM_DISPLAYCHANGE.
 	if msg == wmSettingChange && wp == spiSetWorkArea {
@@ -387,6 +447,9 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 		})
 	}
 	if msg == 0x0082 {
+		if modeTrail.hwnd == hwnd {
+			modeTrail.hwnd, modeTrail.home = 0, nil
+		}
 		removeWindowSubclass.Call(hwnd, data, id)
 	} // WM_NCDESTROY
 	result, _, _ := defSubclassProc.Call(hwnd, uintptr(msg), wp, lp)
