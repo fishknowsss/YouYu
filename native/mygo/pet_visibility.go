@@ -42,7 +42,6 @@ func (d *Desktop) updateFullscreen(now time.Time) {
 	}
 	if d.fullscreen.suppressed {
 		d.resetDock()
-		d.petNearCursor = false
 		d.pet.Hide()
 	} else {
 		d.playPet(d.state, now)

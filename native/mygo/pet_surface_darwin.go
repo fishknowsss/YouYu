@@ -3,7 +3,7 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit -framework CoreGraphics -framework ColorSync
+#cgo LDFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework ColorSync
 #include <stdint.h>
 void YYPetMenuCorners(uintptr_t handle);
 void YYPetDisplayID(uint32_t display, char *out, int size);
@@ -84,6 +84,18 @@ func (s *petSurface) present(frame *image.RGBA) error {
 		return errors.New("无法更新桌宠画面")
 	}
 	return nil
+}
+
+//export YYPetPointerAt
+func YYPetPointerAt(handle C.uintptr_t, x, y C.int) {
+	if w := shownPet; w != nil && w.surface.handle == uintptr(handle) {
+		// Only AppKit writes here. Coalesce movement without displacing a mouse-up.
+		select {
+		case <-desktop.petPointer:
+		default:
+		}
+		desktop.petPointer <- petInput{owner: w, op: "pointer", cursor: mygo.Point{X: int(x), Y: int(y)}}
+	}
 }
 
 //export YYPetMenuAt

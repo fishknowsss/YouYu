@@ -281,8 +281,6 @@ func (d *Desktop) setPetVisibleLocked(visible, persistPosition, syncSetting bool
 		d.fullscreen = fullscreenGuard{}
 		d.steps = nil
 		d.hit = mygo.Rectangle{}
-		d.petNearCursor = false
-		d.lastCursorCheck = time.Time{}
 		d.drag = nil
 		d.resetDock()
 		if d.pet != nil {

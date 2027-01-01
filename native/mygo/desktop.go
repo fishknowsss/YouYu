@@ -64,6 +64,7 @@ type Desktop struct {
 	petPreference        biz.PetPreferences
 	petTemporary         bool
 	petEvents            chan petInput
+	petPointer           chan petInput
 	roles                map[*mygo.Window]string
 	requests             chan desktopRequest
 	stop                 chan struct{}
@@ -99,9 +100,7 @@ type Desktop struct {
 	fullscreen           fullscreenGuard
 	petBounds            mygo.Rectangle
 	petDisplay           mygo.Display
-	petNearCursor        bool
 	steps                []stateStep
-	lastCursorCheck      time.Time
 	dockSince, nextBlink time.Time
 	dockSide             string
 	drop                 *petDrop
@@ -404,6 +403,7 @@ func initDesktop(d *Desktop) error {
 	initialSettings, hasInitialSettings := service.currentSettings()
 	d.state, d.petVisible = "edgeRight", initialPetVisible(initialSettings, hasInitialSettings, d.lazyAuxiliaryAtStartup())
 	d.petEvents = make(chan petInput, 32)
+	d.petPointer = make(chan petInput, 1)
 	d.mainMetrics = m
 	initNativeAppearance(currentThemePreference())
 	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
@@ -598,10 +598,8 @@ func (d *Desktop) run() {
 				if d.drag != nil || d.fullscreen.next.IsZero() {
 					interval = fullscreenInterval
 				}
-			} else if d.petNearCursor {
-				interval = 48 * time.Millisecond
-			} else {
-				interval = 120 * time.Millisecond
+			} else if !d.pet.menuVisible.Load() {
+				interval = d.nextDockTick(time.Now(), interval)
 			}
 		}
 		paused := d.pet != nil && d.pet.menuVisible.Load()
@@ -631,6 +629,8 @@ func (d *Desktop) run() {
 		select {
 		case <-d.stop:
 			return
+		case event := <-d.petPointer:
+			d.handlePetInput(event)
 		case event := <-d.petEvents:
 			d.handlePetInput(event)
 		case <-updateChanged:
@@ -690,23 +690,7 @@ func (d *Desktop) tick(now time.Time) {
 	if d.drag != nil && d.pet != nil {
 		d.movePet(now, d.pet.surface.pointer())
 	}
-	if !d.drawPet(now) {
-		return
-	}
-	if runtime.GOOS == "darwin" && d.drag == nil && d.petVisible {
-		pollGap := 115 * time.Millisecond
-		if d.petNearCursor {
-			pollGap = 46 * time.Millisecond
-		}
-		if now.Sub(d.lastCursorCheck) >= pollGap {
-			d.lastCursorCheck = now
-			p := mygo.Screen.CursorScreenPoint()
-			b := d.pet.Bounds()
-			const nearMargin = 160
-			d.petNearCursor = p.X >= b.X-nearMargin && p.X <= b.X+b.Width+nearMargin && p.Y >= b.Y-nearMargin && p.Y <= b.Y+b.Height+nearMargin
-			d.setIgnoring(!d.pet.art.Hit(p.X-b.X, p.Y-b.Y))
-		}
-	}
+	d.drawPet(now)
 }
 func (d *Desktop) setIgnoring(ignore bool) {
 	if d.pet == nil {

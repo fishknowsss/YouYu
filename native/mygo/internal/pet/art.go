@@ -3,6 +3,7 @@
 package pet
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,7 +93,8 @@ func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 				return
 			}
 			defer f.Close()
-			images[i], errs[i] = webp.Decode(f)
+			// The RIFF decoder otherwise issues a file read for every 4 KiB of pixels.
+			images[i], errs[i] = webp.Decode(bufio.NewReaderSize(f, 128<<10))
 		})
 	}
 	wg.Wait()
