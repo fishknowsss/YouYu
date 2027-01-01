@@ -3,10 +3,13 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/common/structure"
 	"github.com/metacubex/mihomo/common/yaml"
 )
 
@@ -45,5 +48,35 @@ func TestYouYuPolicy(t *testing.T) {
 	buf := []byte(prefix + groups + runtime)
 	if !bytes.Equal(desktopRuntime(buf, DefaultRawConfig()), buf) {
 		t.Fatal("unmanaged input changed")
+	}
+}
+
+// A distinct but equivalent replacer selects the upstream general path.
+func TestYouYuPolicyProxy(t *testing.T) {
+	decode := func(row map[string]any, replacer *strings.Replacer) (outbound.VlessOption, string) {
+		dst := outbound.VlessOption{BasicOption: outbound.BasicOption{ProviderName: "fixture"}}
+		d := structure.NewDecoder(structure.Option{TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: replacer})
+		err := d.Decode(row, &dst)
+		return dst, fmt.Sprint(err)
+	}
+	reference := strings.NewReplacer("_", "-")
+	for _, extra := range []map[string]any{
+		{"udp": true, "interface-name": "en0", "ws-opts": map[string]any{"path": "/test", "headers": map[string]any{"host": "loop.invalid"}}},
+		{"port": "445", "tls": true, "ip-version": "ipv4"},
+		{"interface_name": "eth0", "TLS": true, "unknown": true},
+		{"provider-name": "changed", "ProviderName": "changed"},
+		{"port": map[string]any{}, "udp": []any{}},
+		{"port": nil},
+		{"port": "10%bad"},
+	} {
+		row := map[string]any{"type": "vless", "name": "node", "uuid": "test", "server": "127.0.0.1", "port": 443}
+		for k, v := range extra {
+			row[k] = v
+		}
+		got, err := decode(row, structure.DefaultKeyReplacer)
+		want, refErr := decode(row, reference)
+		if err != refErr || !reflect.DeepEqual(got, want) || got.ProviderName != "fixture" {
+			t.Fatalf("proxy options differ: %v, %v", err, refErr)
+		}
 	}
 }
