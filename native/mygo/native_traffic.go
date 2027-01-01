@@ -215,7 +215,10 @@ func (p *usagePage) overview() {
 			ui.ButtonBase().Label("统计内容").Tooltip(note).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("代理流量").OnClick(func() {})
 				m.Item("本机汇总（含直连）").OnClick(p.openArchive)
-			}).Style(at(12, 14, 85, 32), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() { label("代理流量  ﹀", 14, 650, txt) })
+			}).Style(at(12, 14, 85, 32), s.Gap(4), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() {
+				label("代理流量", 14, 650, txt)
+				ui.Icon(easyDown).Style(s.Size(16), s.FontSize(16), s.TextColor(txt))
+			})
 		})
 		ui.DynamicOn(func() bool { return p.h.data.Get().ActiveSubscriptionID == "" }, func(disabled bool) {
 			netTabs(111, 14, 124, 32, []string{"本订阅", "全部"}, func() int {

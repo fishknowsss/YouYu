@@ -48,3 +48,28 @@ func TestFrameMotionMaintainsCenterAndRetargets(t *testing.T) {
 		t.Fatal("expanded frame outside work area")
 	}
 }
+
+func TestNativeFrameUnderDelayedDraw(t *testing.T) {
+	from := mygo.Rectangle{X: -962, Y: 56, Width: 900, Height: 600}
+	to := mygo.Rectangle{X: -702, Y: 146, Width: 380, Height: 420}
+	for _, pair := range [][2]mygo.Rectangle{{from, to}, {to, from}} {
+		start := time.Now()
+		m := newFrameMotion(pair[0], pair[1], start)
+		for frame := 1; frame <= 40; frame++ {
+			next, settled := m.step(start.Add(time.Duration(frame) * 24 * time.Millisecond))
+			if !settled {
+				next = presentNativeFrame(m.frame, next, false)
+			}
+			if abs(next.X-m.frame.X) > modeButtonWidth/4 || abs(next.Y-m.frame.Y) > modeButtonHeight/4 || abs(2*next.X+next.Width-(2*from.X+from.Width)) > 1 || abs(2*next.Y+next.Height-(2*from.Y+from.Height)) > 1 {
+				t.Fatal(frame, m.frame, next)
+			}
+			m.frame = next
+			if settled {
+				break
+			}
+		}
+		if m.frame != pair[1] {
+			t.Fatal("did not reach target", m.frame)
+		}
+	}
+}

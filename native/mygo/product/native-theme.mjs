@@ -7,6 +7,8 @@ import postcss from 'postcss';
 
 const base = resolve(import.meta.dirname, '..');
 const css = (file) => postcss.parse(readFileSync(resolve(base, '../../src/renderer', file), 'utf8'));
+const home = css('styles/home.css');
+const controls = css('styles/shell.css');
 const material = css('desktop/material.css'),
   shell = css('desktop/shell.css'),
   tokens = css('styles/tokens.css');
@@ -16,6 +18,13 @@ const out = [
   'import s "github.com/egoist/mygo/style"'
 ];
 const names = {
+  mapOcean: 'map-ocean',
+  mapLand: 'map-land',
+  mapShore: 'map-land-stroke',
+  mapGrid: 'map-graticule',
+  mapChip: 'map-chip-bg',
+  mapChipLine: 'map-chip-border',
+  scrollInk: 'scrollbar-thumb',
   paper: 'mac-compact-background',
   nav: 'mac-chrome',
   card: 'mac-panel-surface',
@@ -23,6 +32,7 @@ const names = {
   softInk: 'ink-soft',
   dim: 'muted',
   edge: 'line',
+  strongLine: 'line-strong',
   frameLine: 'mac-frame-line',
   tint: 'accent-strong',
   onTint: 'mac-primary-bg',
@@ -44,6 +54,10 @@ const names = {
   tintButtonLine: 'mac-tint-btn-border',
   activeNodeFill: 'mac-active-node-bg',
   activeNodeEdge: 'mac-active-node-border',
+  dangerFill: 'mac-danger-btn-bg',
+  dangerHover: 'mac-danger-btn-bg-hover',
+  dangerEdge: 'mac-danger-btn-border',
+  dangerInk: 'mac-danger-btn-color',
   netGood: 'success',
   netWarning: 'warning',
   netBad: 'danger',
@@ -56,6 +70,7 @@ const shadows = {
   surfaceShadow: 'card',
   pillShadow: 'nav-pill',
   controlShadow: 'btn',
+  controlHoverShadow: 'btn-shadow-hover',
   primaryShadow: 'primary',
   trackShadow: 'track',
   activeNodeShadow: 'active-node',
@@ -104,11 +119,16 @@ function values(dark, hi) {
         ].includes(rule.selector)
       )
         return;
-      if (rule.selector.includes('dark') && !dark) return;
+      if ((rule.selector.includes('dark') || rule.parent.selector?.includes('dark')) && !dark) return;
       if (rule.parent.type === 'atrule' && (!hi || !rule.parent.params.startsWith('(min-resolution:'))) return;
       for (const n of rule.nodes) if (n.type === 'decl' && n.prop.startsWith('--')) vars.set(n.prop, n.value);
     });
   }
+  home.walkRules((rule) => {
+    if (!rule.selector.includes('.world-map-panel') || rule.parent.type === 'atrule') return;
+    if ((rule.selector.includes('dark') || rule.parent.selector?.includes('dark')) && !dark) return;
+    for (const n of rule.nodes) if (n.type === 'decl' && n.prop.startsWith('--map-')) vars.set(n.prop, n.value);
+  });
   function value(k) {
     const v = vars.get('--' + k);
     assert(v, k);
@@ -125,23 +145,85 @@ for (const [name, key] of Object.entries(names)) {
 }
 for (const [name, key] of Object.entries(shadows)) {
   const entries = [false, true].flatMap((hi) =>
-    [false, true].map((isDark) => shadow(values(isDark, hi)('mac-' + key + '-shadow')))
+    [false, true].map((isDark) => shadow(values(isDark, hi)('mac-' + key + (key.endsWith('-hover') ? '' : '-shadow'))))
   );
   out.push('var ' + name + ' = desktopShadows{' + entries.join(',') + '}');
 }
-const px = (selector, key) => {
-  let found;
-  shell.walkRules(selector, (r) => {
-    for (const n of r.nodes) if (n.prop === key) found = n.value;
+// Read declarations from their owning rule only. Platform metrics and
+// fractional WebKit layout are checked independently against live windows.
+function declaration(sheet, selector, key) {
+  const found = new Set();
+  sheet.walkRules((rule) => {
+    if (rule.parent.name === 'container' || !rule.selectors.includes(selector)) return;
+    for (const n of rule.nodes) if (n.prop === key) found.add(n.value);
   });
-  assert.match(found, /^[0-9]+px$/);
-  return parseInt(found);
+  assert.equal(found.size, 1, selector + ' ' + key);
+  return [...found][0];
+}
+function number(sheet, selector, key, unit = 'px') {
+  const value = declaration(sheet, selector, key);
+  assert(value.endsWith(unit), selector + ' ' + key + ' ' + value);
+  const n = Number(value.slice(0, value.length - unit.length));
+  assert(Number.isFinite(n), value);
+  return n;
+}
+const brand = '& .mac-titlebar-brand',
+  mode = '& .mac-mode-button';
+const font = declaration(shell, mode, 'font').match(/^(\d+) (\d+)px\/(\d+)px /);
+const rail = '.scroll-rail > div::before';
+const shown = '.scroll-rail:is(.visible, :hover, .dragging) > div::before';
+const featureList = declaration(tokens, ':root', 'font-feature-settings')
+  .split(',')
+  .map((item) => {
+    const match = item.trim().match(/^'([a-z0-9]+)'\s+1$/);
+    assert(match, item);
+    return match[1];
+  });
+const rules = {
+  modeButtonWidth: number(shell, mode, 'min-width'),
+  modeButtonHeight: number(shell, mode, 'height'),
+  modeButtonInset: number(shell, 'html.youyu-desktop', '--mac-chrome-inset'),
+  modeButtonWeight: Number(font[1]),
+  modeButtonSize: Number(font[2]),
+  navRow: number(shell, '& .nav-list', '--mac-nav-row'),
+  navGap: number(shell, '& .nav-list', '--mac-nav-gap'),
+  brandSize: number(shell, brand, 'font-size'),
+  brandWeight: number(shell, brand, 'font-weight', ''),
+  brandSpacing: number(shell, brand, 'letter-spacing', 'em'),
+  textLeading: number(tokens, ':root', 'line-height', ''),
+  disabledOpacity: number(controls, 'button:disabled', 'opacity', ''),
+  railWidth: number(controls, '.scroll-rail', 'width'),
+  railThumbWidth: number(controls, rail, 'width'),
+  railShown: number(controls, shown, 'opacity', ''),
+  railHovered: number(controls, '.scroll-rail:hover > div::before', 'opacity', ''),
+  railPressed: number(controls, '.scroll-rail.dragging > div::before', 'opacity', ''),
+  railFadeInMS: Number(declaration(controls, shown, 'transition-duration').match(/^(\d+)ms/)[1]),
+  railFadeOutMS: Number(declaration(controls, rail, 'transition').match(/opacity\s+(\d+)ms/)[1]),
+  panelTitleSize: number(home, '.panel-kicker', 'font-size'),
+  panelTitleWeight: Number(light('font-weight-bold')),
+  nodeUsageSize: number(home, '.node-usage-name', 'font-size'),
+  nodeUsageLabelHeight: number(home, '.node-usage-label', 'height'),
+  ringBoxSize: Number(declaration(home, '.traffic-viz-row', 'grid-template-columns').match(/^(\d+)px /)[1]),
+  ringTextGap: number(home, '.traffic-viz-row', 'gap'),
+  gridOpacity: number(home, '.sparkline-guide', 'opacity', ''),
+  uploadAreaOpacity: number(home, '.telemetry-chart .is-up .sparkline-area', 'opacity', ''),
+  plotStroke: number(home, '.sparkline-line', 'stroke-width', '')
 };
-out.push(
-  'const modeButtonWidth=' + px('& .mac-mode-button', 'min-width'),
-  'const modeButtonHeight=' + px('& .mac-mode-button', 'height'),
-  'const modeButtonInset=' + px('html.youyu-desktop', '--mac-chrome-inset'),
-  'const navRow=' + px('& .nav-list', '--mac-nav-row'),
-  'const navGap=' + px('& .nav-list', '--mac-nav-gap')
-);
-writeFileSync(resolve(base, 'native_theme.go'), execFileSync('gofmt', { input: out.join('\n') }));
+for (const [key, value] of Object.entries(rules)) {
+  assert(Number.isFinite(value), key);
+  out.push('const ' + key + ' = ' + value);
+}
+for (const [key, selector] of [
+  ['gridDashes', '.sparkline-guide'],
+  ['uploadDashes', '.sparkline-up']
+]) {
+  const parts = declaration(home, selector, 'stroke-dasharray').split(/\s+/).map(Number);
+  assert(parts.length > 0 && parts.every((n) => n > 0), key);
+  out.push('var ' + key + ' = []float32{' + parts.join(',') + '}');
+}
+out.push('const desktopFeatures = ' + JSON.stringify(featureList.join(',')));
+const generated = execFileSync('gofmt', { input: out.join('\n') });
+const target = resolve(base, 'native_theme.go');
+if (process.argv.includes('--check'))
+  assert(readFileSync(target).equals(generated), '请运行 node native/mygo/product/native-theme.mjs');
+else writeFileSync(target, generated);

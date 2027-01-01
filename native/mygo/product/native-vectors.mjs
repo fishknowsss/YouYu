@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
+import { flight } from '../../../src/renderer/desktop/ink.ts';
 
 process.chdir(resolve(import.meta.dirname, '..'));
 const path = (file) => resolve('../../src/renderer', file);
@@ -54,8 +55,71 @@ for (const [, pattern, city] of geo.matchAll(/pattern: \/(.*?)\/i, colo: '(\w+)'
   data.push(array(['(?i)' + pattern, city]) + ',');
 }
 data.push('}');
-writeFileSync('native_vectors.go', execFileSync('gofmt', { input: data.join('\n') }));
-copyFileSync(path('assets/youyu-icon.png'), 'assets/native-logo.png');
+// The desktop flight is affine in the endpoints. Sample the original
+// function on a unit horizontal segment and apply the actual anchors in Go.
+for (const expanding of [true, false]) {
+  const name = expanding ? 'expandingFlight' : 'compactFlight';
+  const keyframes = flight({ x: 0, y: 0 }, { x: 1, y: 0 }, expanding);
+  data.push('var ' + name + '=[...]pose{');
+  for (const { transform } of keyframes) {
+    const match = transform.match(
+      /^translate3d\(([^,]+)px,([^,]+)px,0\) rotate\(([^)]+)deg\) scale\(([^,]+),([^)]+)\)$/
+    );
+    assert(match, transform);
+    const [u, arc, angle, sx, sy] = match.slice(1).map(Number);
+    assert([u, arc, angle, sx, sy].every(Number.isFinite), name);
+    data.push(array([u, arc, sx, sy, angle]) + ',');
+  }
+  assert(keyframes.length >= 2, name);
+  data.push('}');
+}
+const rate = read('hooks/useThroughput.ts');
+const overview = read('components/HomeNetworkOverview.tsx');
+const chart = overview.match(/const NICE_STEPS\s*=\s*(\[[^\]]+\])/);
+const steps = JSON.parse(chart[1]);
+assert(steps.length && steps.every((v, i) => v > 0 && (!i || v > steps[i - 1])));
+data.push('var chartSteps=[...]float64' + array(steps));
+const motion = read('desktop/modeMotion.ts');
+const gather = motion.slice(motion.indexOf('const gather ='), motion.indexOf('const fly ='));
+const fly = motion.slice(motion.indexOf('const fly ='));
+function literal(src, expr) {
+  const m = src.match(expr);
+  assert(m, String(expr));
+  const n = Number(m[1].replaceAll('_', ''));
+  assert(n > 0, String(expr));
+  return n;
+}
+const settle = fly.match(/const duration\s*=\s*expanding\s*\?\s*(\d+)\s*:\s*(\d+)/);
+const props = {
+  rateWindowMS: literal(rate, /RATE_WINDOW_MS\s*=\s*([\d_]+)/),
+  rateGapMS: literal(rate, /RATE_GAP_MS\s*=\s*([\d_]+)/),
+  rateClockSkewMS: literal(rate, /RATE_CLOCK_SKEW_MS\s*=\s*([\d_]+)/),
+  chartWidth: literal(overview, /const WIDTH\s*=\s*(\d+)/),
+  chartHeight: literal(overview, /const HEIGHT\s*=\s*(\d+)/),
+  chartPadding: literal(overview, /const PAD\s*=\s*(\d+)/),
+  railHoldMS: literal(read('desktop/scrollbar.ts'), /classList\.remove\('visible'\),\s*(\d+)/),
+  gatherMS: literal(gather, /const duration\s*=\s*(\d+)/),
+  flightMS: literal(fly, /const travel\s*=\s*(\d+)/),
+  expandSettleMS: Number(settle[1]),
+  compactSettleMS: Number(settle[2]),
+  revealDelayMS: literal(fly, /delay:\s*Math\.round\((\d+)\s*\*/),
+  revealMS: literal(fly, /(\d+)\s*-\s*delay,\s*reveal/),
+  openingMS: literal(fly, /play\(shell,\s*opening,\s*(\d+),/)
+};
+props.contactMS = props.flightMS - literal(fly, /const contact\s*=\s*travel\s*-\s*(\d+)/);
+props.openingStartMS = props.flightMS - literal(fly, /const reveal\s*=\s*travel\s*-\s*(\d+)/);
+assert(props.contactMS > 0 && props.openingStartMS > 0 && props.revealMS > props.revealDelayMS);
+for (const [key, value] of Object.entries(props)) data.push('const ' + key + '=' + value);
+function emit(target, bytes) {
+  if (process.argv.includes('--check'))
+    assert(
+      readFileSync(target).equals(Buffer.from(bytes)),
+      target + ' 与原版资源不一致，请运行 node native/mygo/product/native-vectors.mjs'
+    );
+  else writeFileSync(target, bytes);
+}
+emit('native_vectors.go', execFileSync('gofmt', { input: data.join('\n') }));
+emit('assets/native-logo.png', readFileSync(path('assets/youyu-icon.png')));
 const land = [
   ...read('components/worldLand.ts')
     .split('LAND_PATH =')[1]
@@ -65,7 +129,7 @@ const land = [
   .join('');
 assert(land.length > 14000 && /^[Mlhvz0-9 -]+$/.test(land));
 // Normalize sixteenths before rasterization to avoid a 10240×4480 mask.
-writeFileSync(
+emit(
   'assets/native-land.txt',
   land.replace(/-?\d+/g, (n) => String(Number(n) / 16))
 );

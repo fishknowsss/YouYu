@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -275,5 +276,28 @@ func TestNativeMovingButtonHit(t *testing.T) {
 	second := []modeButtonFrame{{2, physicalRect{-500, -120, -346, -64}}}
 	if !hitMovingButton(second, ^uint32(0)-9, 6, point(-401, -79)) {
 		t.Fatal("negative display coordinates or tick rollover")
+	}
+}
+
+func TestNativeButtonArrival(t *testing.T) {
+	var a buttonArrival
+	m := &frameMotion{}
+	box := movingButtonBounds(physicalRect{134, 81, 890, 631}, 1)
+	start := petPoint{117, 83}
+	target := petPoint{189, 107}
+	now := time.Now()
+	if a.approach(m, start, box, now) || !a.approach(m, target, box, now) || !a.approach(m, target, box, now.Add(45*time.Millisecond)) || a.approach(m, petPoint{195, 107}, box, now.Add(61*time.Millisecond)) {
+		t.Fatal("pointer delivery interval extended or cut short")
+	}
+	if a.approach(m, target, physicalRect{221, 111, 331, 165}, now) || a.approach(m, target, box, now) || a.approach(&frameMotion{}, start, box, now) {
+		t.Fatal("window travel or a new spring was mistaken for pointer input")
+	}
+	from := mygo.Rectangle{X: 134, Y: 81, Width: 754, Height: 550}
+	to := mygo.Rectangle{X: 196, Y: 103, Width: 630, Height: 506}
+	for range 5 {
+		from = presentNativeFrame(from, to, true)
+		if from.X >= int(target.X)-8 || from.Y >= int(target.Y)-8 {
+			t.Fatal("pointer fell onto the sizing frame", from)
+		}
 	}
 }

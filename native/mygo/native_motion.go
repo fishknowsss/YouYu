@@ -49,6 +49,9 @@ var logos = sync.OnceValue(func() marks {
 	return marks{ui.NewBitmap(a), ui.NewBitmap(b), ui.NewBitmap(c), ui.NewBitmap(scale(46))}
 })
 
+const revealStartMS = gatherMS + openingStartMS
+const modeMotionMS = revealStartMS + openingMS
+
 func (h *home) initMotion() {
 	h.moving = ui.NewSignal[float32](-1)
 	h.loop = ui.OnFrame(func(f ui.Frame) bool {
@@ -65,8 +68,8 @@ func (h *home) initMotion() {
 		if h.returning {
 			delta = -delta
 		}
-		t = max(0, min(772, t+delta))
-		if pro := (t >= 168) == h.entering; pro != h.pro.Peek() {
+		t = max(0, min(modeMotionMS, t+delta))
+		if pro := (t >= gatherMS) == h.entering; pro != h.pro.Peek() {
 			if h.returning {
 				h.page.Set(h.fromPage)
 			} else {
@@ -77,7 +80,7 @@ func (h *home) initMotion() {
 				h.spring(pro, true)
 			}
 		}
-		if t == 772 || t == 0 && h.returning {
+		if t == modeMotionMS || t == 0 && h.returning {
 			h.moving.Set(-1)
 			return false
 		}
@@ -112,7 +115,7 @@ func (h *home) toggle() {
 	}
 	if h.spring == nil {
 		t := h.moving.Peek()
-		until := float32(168) - t
+		until := float32(gatherMS) - t
 		if h.returning {
 			until = -until
 		}
@@ -130,14 +133,14 @@ func (h *home) fading(y float32) func() float32 {
 		if t < 0 {
 			return 1
 		}
-		if t >= 168 && t < 348 {
+		if t >= gatherMS && t < revealStartMS {
 			return 0
 		}
-		if t < 168 {
-			return 1 - .82*ui.EaseOut(t/168)
+		if t < gatherMS {
+			return 1 - .82*ui.EaseOut(t/gatherMS)
 		}
-		delay := 142 * norm(y/600)
-		return .09 + .91*ui.CubicBezier(.38, 0, .34, 1)(norm((t-348-delay)/(423-delay)))
+		delay := revealDelayMS * norm(y/600)
+		return .09 + .91*ui.CubicBezier(.38, 0, .34, 1)(norm((t-revealStartMS-delay)/(revealMS-delay)))
 	}
 }
 
@@ -145,7 +148,7 @@ type pose struct{ x, y, w, h, angle float32 }
 
 func (h *home) mark(pro bool) pose {
 	if pro {
-		return pose{174.5, titleBarHeight() / 2, 23, 23, 0}
+		return pose{174.5, titleBarHeight / 2, 23, 23, 0}
 	}
 	if hasNativeSource(h.data.Peek()) || h.data.Peek().Status == "failed" || h.data.Peek().Status == "running" {
 		return pose{190, 170, 146, 146, 0}
@@ -271,20 +274,21 @@ func (q pose) drop(p *ui.Painter, t, alpha float32) {
 	})
 }
 func flight(a, b pose, t float32, expanding bool) pose {
-	speed, tilt, turn, size, loss := 6.3, float32(-22), float32(-55), float32(1), float32(.43)
-	if !expanding {
-		speed, tilt, turn, size, loss = 4.2, 102, 39, .57, .06
+	frames := compactFlight[:]
+	if expanding {
+		frames = expandingFlight[:]
 	}
-	frame := func(v float32) pose {
-		z := speed * float64(v)
-		u := float32((1 - (1+z)*math.Exp(-z)) / (1 - (1+speed)*math.Exp(-speed)))
-		k := 1 + (size-1)*(1-ease(v/.37)) - loss*ease((v-.54)/.46)
-		stretch := float32(math.Sin(math.Pi * math.Pow(float64(v), .78)))
-		return pose{lerp(a.x, b.x, u), lerp(a.y, b.y, u) - 128*u*(1-u), k * (1 - .13*stretch), k * (1 + .1*stretch), tilt + turn*u}
+	at := norm(t) * float32(len(frames)-1)
+	i := min(int(at), len(frames)-2)
+	anchor := func(frame pose) pose {
+		u := frame.x
+		frame.x = lerp(a.x, b.x, u)
+		frame.y += lerp(a.y, b.y, u)
+		return frame
 	}
-	i := min(27, int(28*t))
-	return mixPose(frame(float32(i)/28), frame(float32(i+1)/28), 28*t-float32(i))
+	return mixPose(anchor(frames[i]), anchor(frames[i+1]), at-float32(i))
 }
+
 func (h *home) paint(p *ui.Painter, r ui.Rect) {
 	if r.W <= 0 {
 		return
@@ -321,16 +325,16 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 	launch.y -= 12
 	launch.w = 146 * .245
 	launch.angle = -22
-	duration, lean := float32(185), float32(-6)
+	duration, lean := float32(expandSettleMS), float32(-6)
 	if !e {
 		launch.y = a.y + 8
 		launch.w = 146 * .158
 		launch.angle = 10
-		duration, lean = 242, 6
+		duration, lean = compactSettleMS, 6
 	}
 	launch.h = launch.w * 1.1
-	if t < 168 {
-		u := t / 168
+	if t < gatherMS {
+		u := t / gatherMS
 		cover(p, r, a, 1-ui.CubicBezier(.46, 0, .56, 1)(u))
 		dip := pose{a.x + 3*a.w/146, a.y + 8*a.w/146, a.w * 1.065, a.w * .84, -4}
 		elbow := pose{a.x, a.y, a.w * .65, a.w * .82, -11}
@@ -344,7 +348,7 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 			q = mixPose(elbow, launch, ui.CubicBezier(.24, .45, .42, 1)((u-.62)/.38))
 		}
 		q.logo(p, logo(!e), 1-ease((t-61)/85))
-		q.logo(p, brands.ink, ease(min((t-48)/44.4, (168-t)/31.2)))
+		q.logo(p, brands.ink, ease(min((t-48)/44.4, (gatherMS-t)/31.2)))
 		k := ease((t - 94) / 74)
 		tmp := flight(launch, b, 0, e)
 		tmp.w *= k
@@ -353,14 +357,14 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 		tmp.drop(p, 0, 1)
 		return
 	}
-	t -= 168
-	cover(p, r, b, ui.CubicBezier(.23, .12, .48, .98)(norm((t-180)/424)))
-	u := norm(t / 282)
-	flight(launch, b, u, e).drop(p, u, 1-ease((t-238)/94))
-	if t < 238 {
+	t -= gatherMS
+	cover(p, r, b, ui.CubicBezier(.23, .12, .48, .98)(norm((t-openingStartMS)/openingMS)))
+	u := norm(t / flightMS)
+	flight(launch, b, u, e).drop(p, u, 1-ease((t-contactMS)/94))
+	if t < contactMS {
 		return
 	}
-	t -= 238
+	t -= contactMS
 	k := ui.CubicBezier(.33, 0, .23, 1)(norm(t / duration))
 	q := b
 	q.w = min(q.w, 36.5)

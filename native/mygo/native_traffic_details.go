@@ -74,6 +74,7 @@ func (p *usagePage) breakdown() {
 				ui.Box().Style(at(43, 33, 188, 3), s.Width(func() float32 { return max(1, float32(total)*188/float32(amount.Get())) }), s.Radius(2), s.Background(downloadColor))
 			})
 		}).RowHeight(45).Style(at(8, 46, 246, workspaceHeight()-277))
+		overlayScroll(list.Element)
 		list.Label("应用流量列表")
 		ui.Watch(p.search.Get, func(_, _ string) { list.ScrollTo(0, s.Start) })
 		ui.DynamicOn(func() bool { return len(filtered.Get()) == 0 }, func(blank bool) {
@@ -127,7 +128,7 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 		})
 		pager("下一页", 652, offset+50 >= data.DestinationCount, func() { page(offset + 50) })
 	}
-	ui.List(func() []biz.UsagePoint { return data.Destinations }, func(v biz.UsagePoint) [2]string { return [2]string{v.Label, v.Node} }, func(d biz.UsagePoint, _ ui.ListRow) {
+	destinations := ui.List(func() []biz.UsagePoint { return data.Destinations }, func(v biz.UsagePoint) [2]string { return [2]string{v.Label, v.Node} }, func(d biz.UsagePoint, _ ui.ListRow) {
 		ui.Row().Style(at(0, 0, 163, 40), s.Align(s.Center)).Children(func() {
 			ui.Text(d.Label).Style(s.Width(s.Fill), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(500), s.TextColor(txt)).TooltipTruncated()
 		})
@@ -136,6 +137,7 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 		usageNumber(d.Upload, 353, 0, 74, 40, 13, txt)
 		netLineAt(0, 39, 427)
 	}).RowHeight(40).Style(at(274, 75, 436, height)).Label("流量去向")
+	overlayScroll(destinations.Element)
 }
 
 func (p *usagePage) history() {

@@ -11,6 +11,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -343,7 +344,8 @@ func applyNativeWindowAppearance(w *mygo.Window, pref string) {
 
 var (
 	getMessageTime       = desktopUser32.NewProc("GetMessageTime")
-	getInputState        = desktopUser32.NewProc("GetInputState")
+	getPointerPosition   = desktopUser32.NewProc("GetCursorPos")
+	getQueueStatus       = desktopUser32.NewProc("GetQueueStatus")
 	isWindowArranged     = desktopUser32.NewProc("IsWindowArranged")
 	mainComctl           = windows.NewLazySystemDLL("comctl32.dll")
 	setWindowSubclass    = mainComctl.NewProc("SetWindowSubclass")
@@ -361,9 +363,10 @@ type modeButtonFrame struct {
 
 // Main window thread only, cleared on WM_NCDESTROY.
 var modeTrail struct {
-	hwnd   uintptr
-	home   *home
-	frames [8]modeButtonFrame
+	hwnd    uintptr
+	home    *home
+	frames  [8]modeButtonFrame
+	arrival buttonArrival
 }
 
 func movingButtonBounds(client physicalRect, scale float64) physicalRect {
@@ -371,7 +374,7 @@ func movingButtonBounds(client physicalRect, scale float64) physicalRect {
 	return physicalRect{
 		client.Left, client.Top,
 		client.Left + int32(math.Round(modeTargetWidth*scale)),
-		client.Top + int32(math.Round(modeTargetHeight*scale)),
+		client.Top + int32(math.Round(float64(titleBarHeight)*scale)),
 	}
 }
 
@@ -404,9 +407,49 @@ func hitMovingButton(frames []modeButtonFrame, when, now uint32, lp uintptr) boo
 	return false
 }
 
-func nativeInputPending() bool {
-	pending, _, _ := getInputState.Call()
-	return pending != 0
+// A fast shrink can move more than half a button while Windows is still
+// dispatching the mouse move ahead of the press. Keep moving during the
+// delivery window, with smaller steps. Never capture input outside the app.
+type buttonArrival struct {
+	last   petPoint
+	motion *frameMotion
+	until  time.Time
+}
+
+func (a *buttonArrival) approach(m *frameMotion, point petPoint, box physicalRect, now time.Time) bool {
+	inside := point.X >= box.Left && point.X < box.Right && point.Y >= box.Top && point.Y < box.Bottom
+	if a.motion != m || !inside {
+		a.until = time.Time{}
+	} else if point != a.last && a.until.IsZero() {
+		// A pointer can move between two points inside a travelling target.
+		// Do not extend the interval on every subsequent mouse move.
+		a.until = now.Add(60 * time.Millisecond)
+	}
+	a.last, a.motion = point, m
+	return now.Before(a.until)
+}
+
+func nativeInputPending(w *mygo.Window, m *frameMotion) bool {
+	m.approaching = false
+	const mouseButton = 0x0004
+	hwnd := w.NativeHandle()
+	if hwnd == 0 || uintptr(windows.GetForegroundWindow()) != hwnd {
+		return false
+	}
+	pending, _, _ := getQueueStatus.Call(mouseButton)
+	if pending>>16&mouseButton != 0 {
+		return true
+	}
+	client, ok := clientPixels(hwnd)
+	if !ok {
+		return false
+	}
+	var point petPoint
+	if read, _, _ := getPointerPosition.Call(uintptr(unsafe.Pointer(&point))); read == 0 {
+		return false
+	}
+	m.approaching = modeTrail.arrival.approach(m, point, movingButtonBounds(client, float64(windowDPI(hwnd))/96), time.Now())
+	return false
 }
 
 func mainWindowSnapped(w *mygo.Window) bool {
@@ -457,6 +500,7 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 	if msg == 0x0082 {
 		if modeTrail.hwnd == hwnd {
 			modeTrail.hwnd, modeTrail.home = 0, nil
+			modeTrail.arrival = buttonArrival{}
 		}
 		removeWindowSubclass.Call(hwnd, data, id)
 	} // WM_NCDESTROY

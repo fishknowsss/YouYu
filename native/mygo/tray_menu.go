@@ -798,14 +798,33 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 	}()
 }
 
+// Windows has no text beside the tray icon. Use the existing usage
+// samples in its tooltip, without starting another rate subscription.
+func trayDetail(v traySnapshotView, stats biz.RuntimeStats) string {
+	if v.Status != "running" {
+		return ""
+	}
+	switch v.MenuBarDisplay {
+	case "speed":
+		return "\n下载 " + fullSpeedLabel(formatCompactSpeed(stats.DownloadPerSecond)) + "　上传 " + fullSpeedLabel(formatCompactSpeed(stats.UploadPerSecond))
+	case "region":
+		if region := resolveExitRegionCode(v); region != "" {
+			return "\n" + region
+		}
+	}
+	return ""
+}
 func (d *Desktop) syncTrayDisplayLocked() {
 	if d.tray == nil {
 		return
 	}
 	v := d.renderedTray
 	next := menuBarContent(runtime.GOOS, v, d.trayRates)
+	windowsTip := runtime.GOOS == "windows" && nativeMainEnabled()
 	if next.down == "" {
-		d.trayRates = biz.RuntimeStats{}
+		if !windowsTip || v.Status != "running" || v.MenuBarDisplay != "speed" {
+			d.trayRates = biz.RuntimeStats{}
+		}
 		d.syncTrayIconLocked(v.Status == "running")
 	} else if d.trayDisplay != next {
 		icon := menuBarSpeedIcon(next.down, next.up)
@@ -821,7 +840,9 @@ func (d *Desktop) syncTrayDisplayLocked() {
 	}
 	d.trayDisplay = next
 	tip := formatTrayTooltip(v)
-	if next.down != "" {
+	if windowsTip {
+		tip = trayTooltipText(tip, trayDetail(v, d.trayRates))
+	} else if next.down != "" {
 		tip += "\n下载 " + fullSpeedLabel(next.down) + "　上传 " + fullSpeedLabel(next.up)
 	}
 	if tip != d.trayTooltip {

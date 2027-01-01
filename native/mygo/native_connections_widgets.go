@@ -53,9 +53,9 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 	if len(count) > 0 {
 		group, item = ui.RoleTabList, ui.RoleTab
 	}
-	ui.Box().Role(group).FocusGroup(ui.Horizontal).Style(at(x, y, w, height), s.Background(fill), s.Radius(8), trackShadow.style(), s.Overflow(s.Clip)).Children(func() {
-		pos := ui.AnimateTo(func() float32 { return 3 + float32(selected())*unit }, ui.Animation{Duration: 210 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)})
-		ui.Box().Style(at(3, 3, unit, height-6), s.Left(pos.Get), s.Background(activePill), s.Radius(5), segmentShadow.style())
+	ui.Box().Role(group).FocusGroup(ui.Horizontal).Style(at(x, y, w, height), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style(), s.Overflow(s.Clip)).Children(func() {
+		pos := ui.AnimateTo(func() float32 { return 2 + float32(selected())*unit }, ui.Animation{Duration: 210 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)})
+		ui.Box().Style(at(2, 2, unit, height-6), s.Left(pos.Get), s.Background(activePill), s.Radius(5), s.BorderWidth(1), s.BorderColor(controlEdge), controlShadow.style())
 		items := make([]ui.Element, len(labels))
 		for i, title := range labels {
 			items[i] = ui.ButtonBase().Label(title).Role(item).Checked(func() bool { return selected() == i }).Disabled(disabled).FocusRing(false).OnClick(func() { pick(i) }).OnKey(func(k ui.KeyEvent) bool {
@@ -75,7 +75,7 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 				items[j].Focus()
 				pick(j)
 				return true
-			}).Style(at(3+float32(i)*unit, 3, unit, height-6), s.BorderWidth(1), s.BorderColor(s.Transparent), s.FocusVisible(s.BorderColor(tint)), s.Radius(6), s.Pressed(s.Scale(.975)))
+			}).Style(at(2+float32(i)*unit, 2, unit, height-6), s.BorderWidth(1), s.BorderColor(s.Transparent), s.FocusVisible(s.BorderColor(tint)), s.Radius(6), s.Pressed(s.Scale(.975)))
 			items[i].Children(func() {
 				color := func() s.Color {
 					if selected() == i {
@@ -84,7 +84,16 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 					return softInk
 				}
 				if len(count) == 0 {
-					ui.Text(title).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color))
+					if w == 228 || w == 124 {
+						ui.Text(title).Style(s.FontSize(13), s.FontWeight(func() s.Weight {
+							if selected() == i {
+								return 650
+							}
+							return 550
+						}), s.TextColor(color))
+					} else {
+						ui.Text(title).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color))
+					}
 					return
 				}
 				ui.Row().Style(s.MaxWidth(unit-6), s.Align(s.Center), s.Gap(6)).Children(func() {

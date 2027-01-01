@@ -181,12 +181,12 @@ func settingsAction(name string, x, y, w float32, active bool, run func()) ui.El
 	return btn
 }
 func settingsFooter(name string, x, w float32, active bool, run func()) ui.Element {
-	btn := button(name, x, 517-titleBarHeight(), w, 34, 8, active, run)
+	btn := button(name, x, 517-titleBarHeight, w, 34, 8, active, run)
 	btn.Children(func() { ui.Text(name).Style(s.FontSize(13), s.FontWeight(500)) })
 	return btn
 }
 func settingsStatus(width float32, body func()) {
-	ui.Row().Style(at(20, workspaceHeight()-52, width, 34), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(edge)).Children(body)
+	ui.Row().Style(at(20, workspaceHeight()-52, width, 34), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style()).Children(body)
 }
 func settingsInput(x, y, w, height float32) s.Attr {
 	return s.Of(at(x, y, w, height), s.Radius(8), s.Background(inset), s.TextColor(txt), s.FontSize(13), s.Padding(0, 10), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
@@ -209,7 +209,7 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 			if highlight() {
 				return onTint
 			}
-			return card
+			return activePill
 		}
 		ink := func() s.Color {
 			if highlight() {
@@ -220,7 +220,23 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 			}
 			return txt
 		}
-		ui.Box().PassThrough(true).Style(at(2, 2, width, height-6), s.X(func() float32 { return float32(selected()) * width }), s.Radius(5), s.Background(bg), pillShadow.style(), slideHighlight(210))
+		rim := func() s.Color {
+			if name == "后台刷新" && selected() != 0 {
+				return dual("#2c449c3d", "#ffffff1f")
+			}
+			if highlight() {
+				return primaryEdge
+			}
+			return controlEdge
+		}
+		shadow := &controlShadow
+		if itemRole == ui.RoleTab {
+			shadow = &pillShadow
+		}
+		if accent {
+			shadow = &segmentShadow
+		}
+		ui.Box().PassThrough(true).Style(at(2, 2, width, height-6), s.X(func() float32 { return float32(selected()) * width }), s.Radius(5), s.Background(bg), s.BorderWidth(1), s.BorderColor(rim), shadow.style(), slideHighlight(210))
 		buttons := make([]ui.Element, len(names))
 		for i, caption := range names {
 			isSelected := func() bool { return selected() == i }
@@ -269,7 +285,7 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 	return group
 }
 func settingsSwitch(name string, get func() bool, set func(bool), x, y float32) ui.Element {
-	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, 42, 24), s.Radius(12), s.BorderWidth(1), s.BorderColor(edge), s.Checked(s.BorderColor(primaryEdge)), s.Background(func() s.Color {
+	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, 42, 24), s.Radius(12), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style(), s.Checked(s.BorderColor(primaryEdge)), s.Background(func() s.Color {
 		if get() {
 			return onTint
 		}
@@ -332,7 +348,7 @@ func settingsRow(y, height float32, name string, detail func() string, controls 
 		}
 		textAt(name, 14, (height-38)/2, 380, 18, 13, 600, txt)
 		if detail != nil {
-			settingsText(detail, 14, (height-38)/2+22, 397, 16, 12, 500, dim)
+			settingsText(detail, 14, (height-38)/2+20, 397, 16, 12, 500, dim)
 		}
 		ui.Box().Style(at(413, (height-32)/2, 248, 32)).Children(controls)
 	})
@@ -373,9 +389,11 @@ func (h *home) settingsGeneral() {
 		{key: "desktopPetEnabled", name: "桌面宠物", hint: "默认在桌面显示桌宠"},
 		{"closeBehavior", "关闭主窗", "点击关闭按钮时的默认行为", []string{closeLabel, "退出应用"}, []any{"tray", "quit"}},
 	}
-	if runtime.GOOS == "darwin" {
-		rows = append(rows, row{"menuBarDisplay", "菜单栏显示", "顶部菜单栏图标旁的附加信息", []string{"仅图标", "实时速率", "地区短标"}, []any{"icon", "speed", "region"}})
+	trayLabel, trayHint := "菜单栏显示", "顶部菜单栏图标旁的附加信息"
+	if runtime.GOOS == "windows" {
+		trayLabel, trayHint = "托盘栏显示", "悬停在托盘图标上时的附加信息"
 	}
+	rows = append(rows, row{"menuBarDisplay", trayLabel, trayHint, []string{"仅图标", "实时速率", "地区短标"}, []any{"icon", "speed", "region"}})
 	rows = append(rows, row{"themePreference", "外观", "界面明暗主题风格", []string{"跟随系统", "浅色", "深色"}, []any{"system", "light", "dark"}}, row{"updateProxyOnly", "更新线路", "仅对官方更新自动选择直连或代理", []string{"自动", "仅代理"}, []any{false, true}})
 	settingsGroup(60, float32(len(rows))*48+2, func() {
 		const height float32 = 48
@@ -420,13 +438,10 @@ func (h *home) easySettings() {
 func (h *home) easyControls() {
 	d := h.data
 	x, y := float32(94), float32(13)
-	if runtime.GOOS == "windows" {
-		x, y = 108, 14
-	}
 	ui.Image(logos().idle).Style(at(x, y, 24, 24))
-	textAt("设置", x+30, 0, 56, titleBarHeight(), 14, 700, txt)
-	line := 58 - titleBarHeight()/2
-	ui.Row().Style(at(23, titleBarHeight(), 338, line), s.Align(s.Center), s.Gap(7)).Children(func() {
+	textAt("设置", x+30, 0, 56, titleBarHeight, 14, 700, txt)
+	line := 58 - titleBarHeight/2
+	ui.Row().Style(at(23, titleBarHeight, 338, line), s.Align(s.Center), s.Gap(7)).Children(func() {
 		ui.DynamicOn(func() string { return nodeName(d.Get()) }, func(node string) {
 			name, flag := petRoute(node)
 			if flag != nil {
@@ -474,7 +489,7 @@ func (h *home) easyControls() {
 			ui.ButtonBase().Label(name).FocusRing(false).OnClick(h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Height(28), s.NoShrink(true), s.Padding(0, 12), s.Radius(8), s.BorderColor(controlEdge), s.BorderWidth(1), s.Background(controlFill), controlShadow.style(), s.Hover(s.Background(controlHover)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() { label(name, 12, 600, softInk) })
 		})
 	})
-	y = titleBarHeight() + line + 13
+	y = titleBarHeight + line + 13
 	for i, r := range []struct{ key, name string }{{"mode", "代理模式"}, {"refresh", "当前订阅"}, {"openAtLogin", "开机自启"}, {"autoConnectOnLaunch", "启动时自动连接"}, {"desktopPetEnabled", "桌面宠物"}, {"themePreference", "外观"}} {
 		if i == 2 {
 			y += 14

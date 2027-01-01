@@ -84,11 +84,14 @@ func (p *nativeNetworkState) probes(filter int) ([]probeRow, probeSummary) {
 	summary.ips = len(ips)
 	return rows, summary
 }
+
+var testRetry = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.2-3.2M11.8 2.3v2.5H9.3"/></svg>`))
+
 func (r probeRow) duration() string {
 	if ms := r.Timings.TotalMs; ms != nil && *ms > 0 {
 		return fmt.Sprint(*ms, " ms")
 	}
-	return "—"
+	return "-"
 }
 func (r probeRow) status() (string, s.Color) {
 	if r.testing {
@@ -103,7 +106,7 @@ func (r probeRow) status() (string, s.Color) {
 	case "blocked", "failed", "timeout":
 		return r.StatusText, netBad
 	}
-	return "—", dim
+	return "-", dim
 }
 func probeNode(d *biz.AppSnapshot) string {
 	if d.Mode == "direct" || d.Strategy == "direct" {
@@ -201,7 +204,7 @@ func (h *home) testPage() {
 		ui.Dynamic(func() {
 			p.sitesChanged.Get()
 			_, sum := p.probes(0)
-			avg := "—"
+			avg := "-"
 			if sum.average > 0 {
 				avg = fmt.Sprint(sum.average, " ms")
 			}
@@ -254,14 +257,14 @@ func (h *home) testPage() {
 			})
 			ui.List(rows.Get, func(r probeRow) string { return r.Key }, func(r probeRow, _ ui.ListRow) {
 				selectRow := func() { active.Set(r.Key) }
-				ui.Box().Style(s.Width(s.Fill), s.Height(height)).Children(func() {
-					ui.ButtonBase().Label("查看 "+r.Name).FocusRing(false).Role(ui.RoleRadio).Checked(func() bool { return selected.Get() == r.Key }).OnClick(selectRow).Style(at(0, 0, 658, height), s.Background(func() s.Color {
-						if selected.Get() == r.Key {
-							return onTint.Alpha(.09)
-						}
-						return s.Transparent
-					}), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
-						color := netBlue
+				ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(func() s.Color {
+					if selected.Get() == r.Key {
+						return onTint.Alpha(.09)
+					}
+					return s.Transparent
+				})).Children(func() {
+					ui.ButtonBase().Label("查看 "+r.Name).FocusRing(false).Role(ui.RoleRadio).Checked(func() bool { return selected.Get() == r.Key }).OnClick(selectRow).Style(at(0, 0, 658, height), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
+						color := dual("#305bb0", "#a7c5ff")
 						cat := "国际"
 						switch r.Category {
 						case "ai":
@@ -269,7 +272,7 @@ func (h *home) testPage() {
 							color = tint
 						case "special":
 							cat = "专项"
-							color = netWarning
+							color = dual("#9a4a13", "#ffc383")
 						case "domestic":
 							cat = "国内"
 							color = netGood
@@ -285,10 +288,10 @@ func (h *home) testPage() {
 						ui.Row().Style(at(144, 0, 48, height-2), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(cat, 12, 600, color) })
 						status, col := r.status()
 						ui.Row().Style(at(200, 0, 50, height-2), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() { ui.Text(status).Style(s.FontSize(12), s.FontWeight(500), s.MaxLines(1), s.TextColor(col)) })
-						netCell(netDisplay(r.IP), 258, 0, 120, height-2, 540, dim)
-						netCell(netDisplay(r.Region), 384, 0, 62, height-2, 520, dim)
-						netCell(r.duration(), 452, 0, 60, height-2, 540, dim)
-						netRoute(netDisplay(strings.Join(r.Chains, " / ")), 518, 0, 134, height-2, 520, dim)
+						netCell(cmp.Or(r.IP, "-"), 258, 0, 120, height-2, 500, dim)
+						netCell(cmp.Or(r.Region, "-"), 384, 0, 62, height-2, 520, dim)
+						rightText(r.duration(), 452, 0, 50, height-2, 12, 500, dim)
+						netRoute(cmp.Or(strings.Join(r.Chains, " / "), "-"), 518, 0, 134, height-2, 520, dim)
 					})
 					ui.DynamicOn(func() bool { p.sitesChanged.Get(); return p.runs[""] != nil }, func(batch bool) {
 						disabled := func() bool { return r.stopping || batch || header.Get()[0] != "running" }
@@ -306,7 +309,7 @@ func (h *home) testPage() {
 								}
 							})
 						} else {
-							netIconButton(4, tip, tip, 672, (height-22)/2, 22, tint, func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled)
+							ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled).FocusRing(false).Style(at(671, (height-25)/2, 24, 24), s.Radius(6), s.TextColor(dual("#847d90", "#958fa7")), s.Disabled(s.Opacity(.36)), s.Hover(s.TextColor(tint)), s.Pressed(s.Scale(.91)), s.FocusVisible(s.Background(focusFill))).Children(func() { ui.Icon(testRetry).Style(s.Size(14), s.FontSize(14)) })
 						}
 					})
 					netLineAt(0, height-1, 717)
@@ -325,7 +328,7 @@ func (h *home) testPage() {
 						if r.Key != selected.Get() {
 							continue
 						}
-						status := "—"
+						status := "-"
 						if r.HTTPCode != nil {
 							status = fmt.Sprint(*r.HTTPCode)
 						}
@@ -336,7 +339,7 @@ func (h *home) testPage() {
 							what = "错误"
 							color = netBad
 						}
-						for i, v := range [][2]string{{"选中", r.Name}, {"地址", cmp.Or(r.FinalURL, r.URL)}, {what, netDisplay(cmp.Or(r.Error, rule))}, {"HTTP", status}} {
+						for i, v := range [][2]string{{"选中", r.Name}, {"地址", cmp.Or(r.FinalURL, r.URL)}, {what, cmp.Or(r.Error, rule, "-")}, {"HTTP", status}} {
 							x, w := []float32{12, 98, 421, 655}[i], []float32{76, 312, 225, 58}[i]
 							ink := txt
 							if i == 2 {

@@ -21,5 +21,5 @@ var registerMainFonts = sync.OnceFunc(func() {
 })
 
 func desktopTypography() s.Attr {
-	return s.Of(s.Font(desktopFamily), s.FontFeatures("tnum,cv05"), s.LineHeight(1.45))
+	return s.Of(s.Font(desktopFamily), s.FontFeatures(desktopFeatures), s.LineHeight(textLeading))
 }

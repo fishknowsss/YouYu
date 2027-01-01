@@ -22,12 +22,13 @@ func (s springAxis) step(target, dt float64) springAxis {
 }
 
 type frameMotion struct {
-	axes   [4]springAxis
-	target mygo.Rectangle
-	frame  mygo.Rectangle
-	last   time.Time
-	mode   string
-	done   chan bool
+	axes        [4]springAxis
+	target      mygo.Rectangle
+	frame       mygo.Rectangle
+	last        time.Time
+	mode        string
+	approaching bool
+	done        chan bool
 }
 
 func frameEdges(b mygo.Rectangle) [4]int {
@@ -59,6 +60,34 @@ func (m *frameMotion) step(now time.Time) (mygo.Rectangle, bool) {
 	}
 	return mygo.Rectangle{X: values[0], Y: values[1], Width: values[2] - values[0], Height: values[3] - values[1]}, false
 }
+
+// A delayed SetWindowPos can otherwise skip over the title-bar button
+// before Windows delivers a press. Bound only the presented frame, so the
+// spring and its velocity continue on the same clock through a reversal.
+func presentNativeFrame(from, to mygo.Rectangle, approaching bool) mygo.Rectangle {
+	a, b := frameEdges(from), frameEdges(to)
+	fraction := 1.0
+	for i, end := range b {
+		limit := modeButtonWidth / 4
+		if i%2 != 0 {
+			limit = modeButtonHeight / 4
+		}
+		if approaching {
+			limit = (limit + 3) / 4
+		}
+		if distance := abs(end - a[i]); distance > limit {
+			fraction = min(fraction, float64(limit)/float64(distance))
+		}
+	}
+	if fraction == 1 {
+		return to
+	}
+	for i := range a {
+		a[i] += int(math.Round(float64(b[i]-a[i]) * fraction))
+	}
+	return mygo.Rectangle{X: a[0], Y: a[1], Width: a[2] - a[0], Height: a[3] - a[1]}
+}
+
 func centeredFrame(current mygo.Rectangle, width, height int, area mygo.Rectangle) mygo.Rectangle {
 	width = min(width, area.Width)
 	height = min(height, area.Height)
@@ -201,9 +230,12 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 		mygo.RunOnMain(func() {
 			// Let a queued press land before the shrinking title bar moves
 			// out from under it. The spring keeps advancing in real time.
-			if shrinking && nativeInputPending() {
+			if shrinking && nativeInputPending(w, d.frame) {
 				pending = true
 				return
+			}
+			if runtime.GOOS == "windows" && !settled && w.Page() == nil {
+				b = presentNativeFrame(d.frame.frame, b, shrinking && d.frame.approaching)
 			}
 			snapped = mainWindowSnapped(w)
 			if !snapped {

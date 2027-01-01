@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withBrowserEvents } from './webview.mjs';
 import { buildPlatform } from './platform-build.mjs';
 import { publicKey } from '../../../scripts/desktop-release.mjs';
 import {
@@ -211,26 +212,29 @@ try {
   );
   const web = buildDesktopWeb(res, verify, release);
   try {
-    command(
-      'go',
-      [
-        'build',
-        ...(verify ? ['-tags', 'youyucheck'] : []),
-        '-trimpath',
-        '-ldflags',
-        flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
-        '-o',
-        join(mac, 'YouYu'),
-        '.'
-      ],
-      {
-        env: {
-          ...process.env,
-          MACOSX_DEPLOYMENT_TARGET: '14.0',
-          CGO_CFLAGS: (process.env.CGO_CFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0',
-          CGO_LDFLAGS: (process.env.CGO_LDFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0'
+    withBrowserEvents((modfile) =>
+      command(
+        'go',
+        [
+          'build',
+          modfile,
+          ...(verify ? ['-tags', 'youyucheck'] : []),
+          '-trimpath',
+          '-ldflags',
+          flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
+          '-o',
+          join(mac, 'YouYu'),
+          '.'
+        ],
+        {
+          env: {
+            ...process.env,
+            MACOSX_DEPLOYMENT_TARGET: '14.0',
+            CGO_CFLAGS: (process.env.CGO_CFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0',
+            CGO_LDFLAGS: (process.env.CGO_LDFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0'
+          }
         }
-      }
+      )
     );
   } finally {
     await web;

@@ -151,8 +151,7 @@ func (h *home) routeMap() {
 					if !h.visible.Peek() {
 						return
 					}
-					f := r.W / 640
-					p.Transform(ui.Matrix{A: f, D: f, X: r.X, Y: r.Y}, func() {
+					p.Transform(routeTransform(r), func() {
 						for i, a := range arcs {
 							col := tint
 							if i > 0 {
@@ -173,42 +172,66 @@ func (h *home) routeMap() {
 					p.RepaintNext()
 				})
 			}
-			textAt("CHN", 149, 78, 44, 20, 12, 600, txt)
+			matrix := routeTransform(ui.Rect{W: 413, H: 179})
+			pin := func(code string, q ui.Point, offset float32) {
+				x, y := q.X*matrix.A+matrix.X, q.Y*matrix.D+matrix.Y
+				ui.Row().Style(at(max(0, min(367, x-23)), max(0, min(160, y+offset)), 46, 18), s.Justify(s.Center), s.Align(s.Center)).Children(func() { label(code, 12, 700, txt) })
+			}
+			pin("CHN", projectMap(115.6, 32.2), 8)
 			for _, a := range arcs {
-				x, y := a.b.X*415/640, a.b.Y*415/640
+				x, y := a.b.X*matrix.A+matrix.X, a.b.Y*matrix.D+matrix.Y
 				off := float32(7)
 				if y < 95 && x > 122 && x < 189 {
 					off = -25
 				}
-				textAt(a.code, max(1, min(378, x-13)), max(1, min(154, y+off)), 36, 18, 12, 600, txt)
+				pin(a.code, a.b, off)
 			}
-			badge := float32(max(60, 12*len([]rune(v.mode))+12))
-			ui.Row().Style(at(405-badge, 149, badge, 21), s.Background(card), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(v.mode, 12, 550, txt) })
+			ui.Row().Style(s.Position(s.Absolute), s.Right(8), s.Bottom(8), s.Height(22), s.Padding(0, 7), s.Background(mapChip), s.BorderWidth(1), s.BorderColor(mapChipLine), s.Radius(6), s.Align(s.Center)).Children(func() { label(v.mode, 12, 500, softInk) })
 			if v.checking {
 				textAt("检测出口中", 13, 147, 105, 24, 12, 500, dim)
 			}
 		})
 	})
 }
+func routeTransform(r ui.Rect) ui.Matrix {
+	f := min(r.W/640, r.H/280)
+	return ui.Matrix{A: f, D: f, X: r.X + (r.W-640*f)/2, Y: r.Y + (r.H-280*f)/2}
+}
+
+// The stage uses an elliptical farthest-corner gradient. Paint it in
+// circular coordinates before applying the SVG's xMidYMid meet transform.
+var oceanGradient = ui.RadialGradient{
+	Center: ui.Point{X: .46, Y: .35}, Oklab: true,
+	Stops: []ui.GradientStop{{At: 0, Color: mapOcean}, {At: 1, Color: dual("#d5dbf2", "#232942")}},
+}
+
 func drawMap(p *ui.Painter, r ui.Rect, arcs []mapArc, running bool) {
 	p.Clip(r, 15, func() {
-		p.Fill(r, dual("#dce7f6", "#253248"), 0)
-		f := r.W / 640
-		p.Transform(ui.Matrix{A: f, D: f, X: r.X, Y: r.Y}, func() {
-			p.FillPath(coast(), dual("#f9fbfa", "#455269"))
-			p.StrokePath(coast(), .8/f, dual("#bfd5e1", "#556881"))
-			grid := s.RGBA(103, 153, 191, .11)
-			for x := float32(0); x < 640; x += 640.0 / 12 {
-				p.Line(x, 0, x, 280, 1, grid)
+		width := r.W * .54 / .65
+		p.Transform(ui.Matrix{A: 1, D: r.H / width, X: r.X, Y: r.Y}, func() { p.FillRadialGradient(ui.Rect{W: r.W, H: width}, oceanGradient, 0) })
+		m := routeTransform(r)
+		f := m.A
+		coastOffset := m
+		coastOffset.Y += 1.65
+		p.Transform(coastOffset, func() {
+			p.FillPath(coast(), mapLand.Alpha(.45))
+			p.StrokePath(coast(), .75/f, mapShore.Alpha(.45))
+		})
+		p.Transform(m, func() {
+			p.FillPath(coast(), mapLand.Alpha(.95))
+			p.StrokePath(coast(), .75/f, mapShore.Alpha(.95))
+			for lon := -30; lon < 360; lon += 30 {
+				x := float32(lon+26) * 640 / 360
+				p.Line(x, -1, x, 281, .8/f, mapGrid)
 			}
-			for lat := -45; lat < 75; lat += 30 {
+			for lat := -75; lat <= 75; lat += 30 {
 				y := projectMap(0, float64(lat)).Y
-				p.Line(0, y, 640, y, 1, grid)
+				p.Line(-5, y, 645, y, .8/f, mapGrid)
 			}
 			dot := func(q ui.Point) {
 				for i, c := range []s.Color{tint, card, tint} {
 					var d ui.Path
-					d.Circle(q.X, q.Y, []float32{8, 6, 4}[i])
+					d.Circle(q.X, q.Y, []float32{6.1, 4.3, 2.6}[i]/f)
 					p.FillPath(&d, c)
 				}
 			}

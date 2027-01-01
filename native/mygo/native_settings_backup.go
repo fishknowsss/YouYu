@@ -145,9 +145,9 @@ func (h *home) runUpdate(ready bool) {
 
 func (h *home) settingsUpdate() {
 	state := ui.NewMemo(h.updateState)
-	settingsStatus(363, func() {
-		textAt("软件更新", 12, 0, 62, 32, 12, 500, dim)
-		ui.Row().Role(ui.RoleStatus).Busy(func() bool { return state.Get().active }).Style(at(79, 0, 276, 32), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip)).Children(func() {
+	settingsStatus(365, func() {
+		textAt("软件更新", 12, 0, 50, 32, 12, 500, dim)
+		ui.Row().Role(ui.RoleStatus).Busy(func() bool { return state.Get().active }).Style(at(65, 0, 290, 32), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip)).Children(func() {
 			ui.Text(func() string { return state.Get().detail }).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600), s.TextColor(func() s.Color {
 				if h.data.Get().Update.Status == "failed" {
 					return settingsDanger

@@ -635,6 +635,7 @@ func (h *home) nodeList(pro bool) {
 					h.nodeCell(row.right, w+8, w, pitch, pro, grid)
 				}
 			}).RowHeight(pitch).Overscan(3).OnActivate(func(row nodeRow) { h.chooseNode(row.left.Name) })
+			overlayScroll(list.Element)
 			list.Label("节点列表").Style(at(11, listTop, width-18, height-listTop-10))
 			locate = func() {
 				for i, item := range filtered.Get() {
@@ -717,18 +718,21 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 		ink := dim
 		if node.Favorite {
 			star = nodeFavorite
-			ink = dual("#ad700f", "#efd36f")
+			ink = dual("#ad700f", "#ebc060")
 		}
 		ui.ButtonBase().Label("收藏 "+node.Name).OnClick(func() { h.call("toggleFavoriteNode", node.Name) }).Style(at(starX, starY, 24, 24), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
 			ui.Icon(star).Style(s.Size(14), s.FontSize(14), s.TextColor(ink), s.Opacity(func() float32 {
-				if grid || node.Favorite || hover.Get() || row.FocusWithin() {
+				if node.Favorite || hover.Get() || row.FocusWithin() {
 					return 1
+				}
+				if grid {
+					return .76
 				}
 				return 0
 			}))
 		})
 		ui.Box().Style(at(metricsX, metricsY, metricsW, 32), s.Background(onTint.Alpha(.05)), s.Radius(8))
-		ui.ButtonBase().Label("测速 "+node.Name).OnClick(func() { h.delayTest(node.Name) }).Disabled(func() bool { return h.data.Get().Status != "running" }).Style(at(metricsX, metricsY, delayWidth, 32), s.Gap(5), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
+		ui.ButtonBase().Label("测速 "+node.Name).OnClick(func() { h.delayTest(node.Name) }).Disabled(func() bool { return h.data.Get().Status != "running" }).Style(at(metricsX, metricsY, delayWidth, 32), s.Gap(5), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
 			if pro {
 				ui.Show(func() bool {
 					n.revision.Get()
@@ -765,14 +769,14 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 				if v.Delay > 0 {
 					return dual("#157453", "#68d5ab")
 				}
-				return dim
+				return softInk
 			}))
 		})
 		if pro {
 			ui.Box().Style(at(metricsX+delayWidth, metricsY+9, 1, 14), s.Background(edge))
-			ui.ButtonBase().Label("带宽 "+node.Name).OnClick(func() { h.nodeBandwidth(node.Name) }).Disabled(func() bool { _, _, disabled := h.bandwidthView(node.Name); return disabled }).Style(at(metricsX+delayWidth, metricsY, metricsW-delayWidth, 32), s.Gap(5), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
+			ui.ButtonBase().Label("带宽 "+node.Name).OnClick(func() { h.nodeBandwidth(node.Name) }).Disabled(func() bool { _, _, disabled := h.bandwidthView(node.Name); return disabled }).Style(at(metricsX+delayWidth, metricsY, metricsW-delayWidth, 32), s.Gap(5), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
 				ui.Show(func() bool { return h.bandwidthLabel(node.Name) == "带宽" }, func() { ui.Icon(dashboardMeter).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk)) })
-				ui.Text(func() string { return h.bandwidthLabel(node.Name) }).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(dim))
+				ui.Text(func() string { return h.bandwidthLabel(node.Name) }).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(softInk))
 			})
 		}
 	})

@@ -473,7 +473,7 @@ func (h *home) connectionsPage() {
 				if closing {
 					title = "断开中"
 				}
-				netButton(title, 625, 5, 80, 32, false, closing, func() {
+				button(title, 625, 5, 80, 32, 8, false, func() {
 					f := m.frame.Peek()
 					if f == nil || len(f.rows) == 0 {
 						return
@@ -483,7 +483,7 @@ func (h *home) connectionsPage() {
 						note += "筛选之外的连接也会断开。"
 					}
 					h.confirm("断开全部连接？", note+"正在进行的下载或通话可能中断，代理会继续运行。", "全部断开", func() { m.disconnect("") })
-				}).Style(s.Background(dual("#faebf1", "#452637")), s.BorderColor(netBad.Alpha(.16))).Disabled(func() bool { f := m.frame.Get(); return closing || f == nil || len(f.rows) == 0 })
+				}).Style(s.Background(dangerFill), s.BorderColor(dangerEdge), s.Hover(s.Background(dangerHover))).Children(func() { label(title, 13, 600, dangerInk) }).Disabled(func() bool { f := m.frame.Get(); return closing || f == nil || len(f.rows) == 0 })
 			})
 			m.table(rows)
 		})
@@ -513,8 +513,8 @@ func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 		switch state {
 		case 1:
 			ui.ButtonBase().Label("前往首页").FocusRing(false).OnClick(func() { m.h.openPage(0) }).Style(at(208, (workspaceHeight()+41)/2-25, 301, 50), s.Direction(s.Vertical), s.Gap(7), s.Radius(8), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() {
-				label("代理未启动", 13, 600, dim)
-				label("前往首页启动代理后，可实时查看与管理活动连接", 12, 500, dim)
+				label("代理未启动", 14, 600, dim)
+				label("前往首页启动代理后，可实时查看与管理活动连接", 13, 500, dim)
 			})
 		case 2:
 			netEmpty(0, 50, 719, 454, "没有匹配的连接", "", "清除筛选", func() { m.filter.Set(0); m.search.Set("") })

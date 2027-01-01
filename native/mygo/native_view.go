@@ -13,6 +13,8 @@ import (
 )
 
 var easyGear = ui.MustParseSVG([]byte(gearSVG))
+var capsuleShadow = controlShadow.raisedBy(s.BoxShadow{Y: 3, Blur: 7, Color: s.RGBA(20, 16, 30, .06)})
+var capsuleHoverShadow = controlHoverShadow.raisedBy(s.BoxShadow{Y: 5, Blur: 10, Color: s.RGBA(20, 16, 30, .07)})
 var easyDown = ui.MustParseSVG([]byte(downSVG))
 
 func (h *home) view() {
@@ -174,7 +176,7 @@ func (h *home) view() {
 }
 
 func (h *home) easy() {
-	ui.Box().DragWindow().Style(at(0, 0, 380, 52))
+	ui.Box().DragWindow().Style(at(0, 0, 380, titleBarHeight))
 	ui.Box().Style(at(0, 0, 380, 420), ui.LiveOpacity(h.fading(205))).Children(func() {
 		ui.DynamicOn(h.page.Get, func(page int) {
 			switch page {
@@ -208,35 +210,54 @@ func (h *home) easy() {
 					h.easyPower()
 					h.easyUpdate()
 					width := ui.NewMemo(func() float32 {
-						if h.easyDelay() != "" {
-							return 300
+						d := h.data.Get()
+						name, flag := petRoute(nodeName(d))
+						measure := func(text string, size, weight int) float32 {
+							return ui.ShapeText(text, s.Of(desktopTypography(), s.FontSize(size), s.FontWeight(weight), s.SingleLine(true)), 0).Width
 						}
-						return 238
+						w := float32(15+13+14+8) + measure(name, 13, 600)
+						if flag != nil {
+							w += 22
+						}
+						if delay := h.easyDelay(); delay != "" {
+							w += 8 + measure(delay, 12, 600)
+						}
+						if mode := easyMode(d); mode != "" {
+							w += 8 + measure(mode, 12, 500)
+						}
+						return min(324, float32(math.Ceil(float64(w))))
 					})
-					button("选择节点", 71, 298, 238, 36, 18, false, func() { h.openPage(1) }).
+					capsuleHover := ui.NewSignal(false)
+					button("选择节点", 71, 298, 238, 36, 18, false, func() { h.openPage(1) }).OnHover(capsuleHover.Set).
 						Disabled(func() bool { return h.phase() == "starting" || h.phase() == "stopping" }).
-						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 9), s.Gap(7), s.BorderColor(dual("#cbc4db", "#524a63")), surfaceShadow.style()).Children(func() {
+						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 10, 0, 14), s.Gap(8), s.Justify(s.Start), s.TextColor(txt), s.BorderColor(dual("#c8c3d1", "#51495f")), capsuleShadow.when(capsuleHover.Get, &capsuleHoverShadow), s.Hover(s.Background(controlFill), s.BorderColor(dim))).Children(func() {
 						ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
 							name, flag := petRoute(name)
-							if flag != nil {
-								smallNodeFlag(flag)
-							}
-							ui.Text(name).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600))
+							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+								if flag != nil {
+									smallNodeFlag(flag)
+								}
+								ui.Text(name).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600), s.TextColor(txt))
+							})
 						})
 						ui.DynamicOn(h.easyDelay, func(delay string) {
 							if delay != "" {
 								label(delay, 12, 600, netGood)
 							}
 						})
-						ui.Text(func() string { return easyMode(h.data.Get()) }).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(dim), s.NoShrink(true))
-						ui.Icon(easyDown).Style(s.Size(14), s.FontSize(14), s.NoShrink(true), s.TextColor(dim))
+						ui.DynamicOn(func() string { return easyMode(h.data.Get()) }, func(mode string) {
+							if mode != "" {
+								label(mode, 12, 500, dim)
+							}
+						})
+						ui.Icon(easyDown).Style(s.Size(14), s.FontSize(14), s.NoShrink(true), s.TextColor(txt))
 					})
 					ui.DynamicOn(func() bool { return h.data.Get().Status == "failed" }, func(failed bool) {
 						if failed {
 							action("重试恢复", 125, 350, 130, 32, 9, true, h.power)
 						}
 					})
-					ui.ButtonBase().Label("设置").Style(at(330, 370, 36, 36), s.Radius(10), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(easyGear).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
+					ui.ButtonBase().Label("设置").Style(at(330, 370, 36, 36), s.Radius(12), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(easyGear).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
 				})
 			}
 		})
@@ -302,21 +323,16 @@ func nodeName(d *biz.AppSnapshot) string {
 	return "自动节点"
 }
 
-const modeTargetWidth, modeTargetHeight = modeButtonWidth + 2*modeButtonInset, 52
+// Both layouts use the 2.5.8 Mac content origin. The Windows caption
+// buttons still have their own native hit area at the opposite edge.
+const (
+	titleBarHeight  float32 = 54
+	modeTargetWidth         = modeButtonWidth + 2*modeButtonInset
+)
 
-func titleBarHeight() float32 {
+func modeLeft(width float32) float32 {
 	if runtime.GOOS == "windows" {
-		return 52
-	}
-	return 54
-}
-func modeLeft(width float32, pro bool) float32 {
-	if runtime.GOOS == "windows" {
-		if !pro {
-			return 0
-		}
-		// WebView2 reserves 138 DIPs for the system buttons and a 12 DIP gap.
-		return max(0, width-138-12-modeButtonWidth-modeButtonInset)
+		return 0
 	}
 	return width - modeTargetWidth
 }
@@ -330,13 +346,13 @@ func (h *home) modeButton(c *ui.Context) {
 		}
 		return "专业视图"
 	}
-	side := func() float32 { return modeLeft(c.Size().Get().Width, h.pro.Get()) }
-	top := (titleBarHeight() - modeButtonHeight) / 2
+	side := func() float32 { return modeLeft(c.Size().Get().Width) }
+	top := (titleBarHeight - modeButtonHeight) / 2
 	interrupted := false
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
 	var target ui.Element
-	ui.ButtonBase().Ref(&target).Label(title).FocusRing(false).Style(s.Position(s.Absolute), s.Left(side), s.Top(0), s.Width(modeTargetWidth), s.Height(titleBarHeight())).
+	ui.ButtonBase().Ref(&target).Label(title).FocusRing(false).Style(s.Position(s.Absolute), s.Left(side), s.Top(0), s.Width(modeTargetWidth), s.Height(titleBarHeight)).
 		HitTest(func(x, y float32, r ui.Rect) bool {
 			return h.moving.Peek() >= 0 || (x >= r.X+modeButtonInset && x < r.X+modeButtonInset+modeButtonWidth && y >= r.Y+top && y < r.Y+top+modeButtonHeight)
 		}).OnHover(hovered.Set).OnPress(pressed.Set).OnPointer(func(e ui.PointerEvent) {
@@ -372,7 +388,7 @@ func (h *home) modeButton(c *ui.Context) {
 				return controlHoverEdge
 			}
 			return controlEdge
-		}), s.Radius(14), controlShadow.style()).Children(func() {
+		}), s.Radius(14), controlShadow.when(hovered.Get, &controlHoverShadow)).Children(func() {
 			ui.Box().PassThrough(true).Style(at(0, 0, modeButtonWidth-2, modeButtonHeight-2), s.Radius(13), s.Background(focusFill), s.Opacity(func() float32 {
 				if pressed.Get() || h.moving.Get() >= 0 {
 					return .28
@@ -382,7 +398,7 @@ func (h *home) modeButton(c *ui.Context) {
 				}
 				return 0
 			}))
-			ui.Text(title).PassThrough(true).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color {
+			ui.Text(title).PassThrough(true).Style(s.FontSize(modeButtonSize), s.FontWeight(modeButtonWeight), s.TextColor(func() s.Color {
 				if hovered.Get() {
 					return txt
 				}

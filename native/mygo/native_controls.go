@@ -17,6 +17,9 @@ var on = s.Hex("#ffffff")
 type desktopShadows [4][]s.BoxShadow
 
 func (sh *desktopShadows) style() s.Attr {
+	return sh.when(nil, nil)
+}
+func (sh *desktopShadows) when(hovered func() bool, hover *desktopShadows) s.Attr {
 	c := ui.Current()
 	return s.Shadow(func() []s.BoxShadow {
 		n := 0
@@ -25,6 +28,9 @@ func (sh *desktopShadows) style() s.Attr {
 		}
 		if c.Theme().Dark {
 			n++
+		}
+		if hovered != nil && hovered() {
+			return hover[n]
 		}
 		return sh[n]
 	})
@@ -52,7 +58,7 @@ func button(name string, x, y, w, h, r float32, active bool, fn func()) ui.Eleme
 		elevation = &primaryShadow
 	}
 	return ui.ButtonBase().FocusRing(false).Label(name).OnClick(fn).Style(
-		at(x, y, w, h), s.BorderWidth(1), s.Background(bg), s.Radius(r), s.BorderColor(bd), s.TextColor(ink), elevation.style(),
+		at(x, y, w, h), s.BorderWidth(1), s.Background(bg), s.Radius(r), s.BorderColor(bd), s.TextColor(ink), elevation.style(), s.Disabled(s.Opacity(disabledOpacity)),
 		s.Hover(s.Background(hover), s.BorderColor(controlHoverEdge)),
 		s.FocusVisible(s.BorderColor(focusInk)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 150 * time.Millisecond}}))
 }
@@ -133,4 +139,34 @@ func rightText(value string, x, y, w, height, size float32, weight int, color s.
 	ui.Row().Style(at(x, y, w, height), s.Justify(s.End), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
 		label(value, size, weight, color)
 	})
+}
+
+// Keep the native thumb and its pointer capture. Flash it only while the
+// viewport is moving, with the same fade and hold as desktop/scrollbar.ts.
+func overlayScroll(el ui.Element) {
+	c := ui.Current()
+	state := ui.NewScrollState()
+	el.TrackScroll(state).ScrollbarInsets(s.Pad(9, 0))
+	alpha := ui.NewAnimated(0, ui.Animation{Duration: railFadeInMS * time.Millisecond})
+	ui.Watch(state.Y, func(float32, float32) {
+		el.KeepScrollbars(true)
+		alpha.Set(railShown)
+		ui.OnCleanup(c.After(railHoldMS*time.Millisecond, func() {
+			alpha.Animate(0, ui.Animation{Duration: railFadeOutMS * time.Millisecond})
+		}))
+	})
+	ui.Effect(func() {
+		a := alpha.Get()
+		if a == 0 && alpha.Settled() {
+			el.KeepScrollbars(false)
+		}
+		el.ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: railWidth, ThumbWidth: railThumbWidth, MinLength: 26, Flush: true, Thumb: scrollInk.Alpha(a), Hover: scrollInk.Alpha(railHovered), Active: scrollInk.Alpha(railPressed)})
+	})
+}
+
+func (sh desktopShadows) raisedBy(extra s.BoxShadow) desktopShadows {
+	for i, layers := range sh {
+		sh[i] = append(layers[:len(layers):len(layers)], extra)
+	}
+	return sh
 }

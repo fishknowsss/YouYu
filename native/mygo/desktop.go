@@ -619,6 +619,12 @@ func (d *Desktop) run() {
 		if d.frame != nil {
 			// Match ProMotion 120Hz display refresh during active mode-switch spring.
 			interval = 8 * time.Millisecond
+			// SetWindowPos can synchronously draw on Windows. Charge that
+			// work to the expanding frame. During contraction leave the
+			// input queue a full turn before moving the left corner again.
+			if runtime.GOOS == "windows" && d.frame.mode == "advanced" && d.main != nil && windowHome(d.main) != nil {
+				interval = max(time.Millisecond, interval-time.Since(d.frame.last))
+			}
 		} else if !paused && (d.drag != nil || d.drop != nil) {
 			interval = 16 * time.Millisecond
 		}
@@ -659,6 +665,10 @@ func (d *Desktop) run() {
 			d.trayRates = rate
 			d.syncTrayDisplayLocked()
 		case stats := <-samples:
+			if runtime.GOOS == "windows" && !d.screenLocked && d.renderedTray.Status == "running" && d.renderedTray.MenuBarDisplay == "speed" && nativeMainEnabled() {
+				d.trayRates = stats
+				d.syncTrayDisplayLocked()
+			}
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				usage, scoped, id := engine.UsageBySubscription()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)

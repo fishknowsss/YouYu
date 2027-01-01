@@ -63,11 +63,7 @@ func TestNativeHome(t *testing.T) {
 			click := func(x, y float32) { tt.ClickAt(ui.Point{X: x, Y: y}) }
 			toggle := func(pro bool) {
 				if runtime.GOOS == "windows" {
-					if pro {
-						click(711, 26)
-					} else {
-						click(55, 26)
-					}
+					click(55, 27)
 				} else if pro {
 					click(845, 26)
 				} else {
@@ -265,9 +261,6 @@ func TestNativeRepeatedReversals(t *testing.T) {
 			x := width - 55
 			if runtime.GOOS == "windows" {
 				x = 55
-				if h.pro.Peek() {
-					x = width - 189
-				}
 			}
 			tt.ClickCount(ui.Point{X: x, Y: 26}, 2)
 			tt.Advance(1400 * time.Millisecond)
@@ -349,5 +342,147 @@ func TestNativeDashboardUsageAndBandwidth(t *testing.T) {
 	}
 	if started != 1 || cancelled != 1 || n.h.page.Peek() != 0 {
 		t.Fatal(started, cancelled, n.h.page.Peek())
+	}
+}
+
+func TestNativeCapsuleAndMovingTarget(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			snap := networkFixture()
+			snap.Features.SystemProxyEnabled = true
+			snap.CurrentNode = "Local 0087 新加坡"
+			snap.Nodes = []biz.ProxyNode{{Name: snap.CurrentNode, Active: true, Delay: 180}}
+			h := newNativeHome(&snap, false)
+			defer h.cancel()
+			h.spring = func(bool, bool) {}
+			tt := ui.NewTester(h.view, 380, 420)
+			defer tt.Close()
+			tt.SetScale(scale)
+			tt.Frame()
+			var prev float32
+			for _, name := range []string{snap.CurrentNode, "香港", "Local 0087 新加坡 经日本中转的一个很长的自定义节点名称"} {
+				next := snap
+				next.CurrentNode = name
+				next.Nodes = []biz.ProxyNode{{Name: name, Active: true, Delay: 180}}
+				h.data.Set(&next)
+				tt.Frame()
+				box, ok := tt.Find("选择节点")
+				text, a := tt.Find(name)
+				delay, b := tt.Find("180 ms")
+				mode, c := tt.Find("规则")
+				if !ok || !a || !b || !c || box.X < 28 || box.X+box.W > 352 || text.X+text.W > delay.X || delay.X+delay.W > mode.X || mode.X+mode.W > box.X+box.W-20 {
+					t.Fatalf("clipped compact controls %q, bounds %v text %v delay %v mode %v", name, box, text, delay, mode)
+				}
+				if prev != 0 && prev == box.W {
+					t.Fatal("node name did not resize the control")
+				}
+				prev = box.W
+			}
+			x := float32(325)
+			if runtime.GOOS == "windows" {
+				x = 55
+			}
+			tt.ClickAt(ui.Point{X: x, Y: 27})
+			tt.Advance(230 * time.Millisecond)
+			tt.Resize(666, 520)
+			if runtime.GOOS != "windows" {
+				x = 611
+			}
+			tt.Press(ui.Point{X: x, Y: 27}, 0)
+			tt.Resize(750, 548)
+			tt.Release(ui.Point{X: x - 50, Y: 5})
+			tt.Advance(time.Second)
+			tt.Resize(380, 420)
+			if h.aim || h.pro.Peek() || h.moving.Peek() >= 0 {
+				t.Fatal("second press failed to reverse expanding window")
+			}
+		})
+	}
+}
+
+func TestNativePlanSummary(t *testing.T) {
+	d := &biz.AppSnapshot{ActiveSubscriptionID: "id", Subscriptions: []biz.SubscriptionProfile{{ID: "id", Name: "本机", Kind: "manual", NodeCount: 5}}}
+	status, source, meta, _ := planFallback(d)
+	if status != "手动节点" || source != "本机" || meta != "共 5 个节点" {
+		t.Fatal(status, source, meta)
+	}
+	d.Nodes = []biz.ProxyNode{{Name: "自动节点"}, {Name: "东京"}}
+	d.FavoriteNodes = []string{"东京"}
+	d.Subscriptions[0].Kind = "url"
+	status, _, meta, _ = planFallback(d)
+	if status != "无流量配额" || meta != "共 1 个节点，收藏 1" {
+		t.Fatal(status, meta)
+	}
+}
+
+func TestNativeThroughputScale(t *testing.T) {
+	const kb = 1024
+	const mb = kb * 1024
+	for _, c := range []struct {
+		peak     int64
+		expected float64
+	}{{0, 100 * kb}, {1, 2}, {1000, 1000}, {1001, 1024}, {1023, 1024}, {420 * kb, 500 * kb}, {6501171, 8 * mb}, {11953766, 12 * mb}, {1023 * kb, mb}} {
+		if v := throughputCeiling(c.peak); v != c.expected {
+			t.Fatal(c.peak, v)
+		}
+	}
+	snap := networkFixture()
+	h := newNativeHome(&snap, true)
+	defer h.cancel()
+	h.dispatch = func(method string, args []any, done func(any, error)) {
+		if method == "getThroughput" {
+			now := time.Now().UnixMilli()
+			done([]biz.RateSample{{At: now - 6000, Up: 50}, {At: now - 1000, Down: 420 * kb}, {At: now, Up: kb, Down: 32 * kb}}, nil)
+		} else {
+			done(biz.TestSession{}, nil)
+		}
+	}
+	n := ui.NewTester(h.view, 900, 600)
+	defer n.Close()
+	n.Frame()
+	n.Advance(48 * time.Millisecond)
+	n.Image()
+	if !n.HasExactText("32.0KB/s") || !n.HasExactText("1.0KB/s") || !n.HasExactText("500") {
+		t.Fatal(n.Texts())
+	}
+}
+
+func TestNativeNodeSearchComposition(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			snap := networkFixture()
+			snap.Nodes = []biz.ProxyNode{{Name: "香港"}, {Name: "新加坡"}}
+			n := networkTest(t, &snap, func(method string, args []any, done func(any, error)) { done(biz.TestSession{}, nil) })
+			n.SetScale(scale)
+			n.Frame()
+			n.click("节点")
+			field, ok := n.Find("搜索节点")
+			if !ok {
+				t.Fatal("missing search field")
+			}
+			n.ClickAt(ui.Point{X: field.X + field.W/2, Y: field.Y + field.H/2})
+			n.Type("Local ")
+			n.Compose("xin", 3)
+			n.Key(0, ui.KeyEnter)
+			if n.h.filter.Peek() != "Local " || n.h.page.Peek() != 1 {
+				t.Fatal("preedit changed the active filter or page", n.h.filter.Peek())
+			}
+			if box, ok := n.TextCaret(); !ok || box.X < field.X || box.X >= field.X+field.W || box.Y < field.Y || box.Y >= field.Y+field.H {
+				t.Fatal("candidate caret outside the search box", box)
+			}
+			n.Type("新加坡")
+			n.Frame()
+			if n.h.filter.Peek() != "Local 新加坡" {
+				t.Fatal("commit", n.h.filter.Peek())
+			}
+			n.Key(ui.Cmd, ui.KeyA)
+			n.Type("香港")
+			n.Compose("g", 1)
+			n.Compose("", 0)
+			n.Frame()
+			if n.h.filter.Peek() != "香港" || !n.HasExactText("香港") {
+				t.Fatal("replacement or cancellation", n.h.filter.Peek())
+			}
+		})
 	}
 }

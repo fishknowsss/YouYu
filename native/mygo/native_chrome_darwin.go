@@ -198,7 +198,7 @@ func setMainContentBounds(w *mygo.Window, b mygo.Rectangle)            { w.SetCo
 func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
 func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }
 
-func nativeInputPending() bool {
+func nativeInputPending(*mygo.Window, *frameMotion) bool {
 	// Peek without taking the event from the owning window. Never hold
 	// the spring for a sustained press, a drag or another application.
 	sel := objc.RegisterName

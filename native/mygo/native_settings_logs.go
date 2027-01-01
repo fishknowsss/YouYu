@@ -100,15 +100,15 @@ func (h *home) diagnosticsPopover(anchor ui.Element) {
 			path.LineTo(r.X+13, r.Y+7)
 			p.StrokePath(&path, 1.4, txt)
 		})
-		textAt("诊断", 32, 0, 34, 36, 12, 650, txt)
+		textAt("诊断", 34, 0, 32, 36, panelTitleSize, panelTitleWeight, txt)
 		ui.DynamicOn(issue, func(warning bool) {
 			color := dim
 			if warning {
 				color = settingsDanger
 			}
 			settingsText(brief.Get, 66, 0, 102, 36, 12, 500, color).Tooltip(brief.Get)
-			ui.Row().Style(at(168, 0, 86, 36), s.Align(s.Center), s.Justify(s.End)).Children(func() {
-				ui.Text(count).Style(s.TextColor(color), s.FontSize(12), s.MaxLines(1), s.Ellipsis("…"))
+			ui.Row().Style(at(168, 0, 93, 36), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Text(count).Style(s.TextColor(color), s.FontSize(12), s.FontWeight(500), s.MaxLines(1), s.Ellipsis("…"))
 			})
 		})
 		ui.Box().Style(at(261, 12, 12, 12), s.Rotate(func() float32 {
