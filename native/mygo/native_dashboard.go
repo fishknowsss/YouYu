@@ -168,7 +168,7 @@ func (h *home) dashboard() {
 	}
 	h.routeMap()
 	h.throughput()
-	ui.Dynamic(func() { h.traffic(h.data.Get()) })
+	h.traffic()
 	surface(163, 546, 719, 38, 16).Style(ui.LiveOpacity(h.fading(546))).Children(func() {
 		ui.ButtonBase().Label("活动连接").OnClick(func() { h.openPage(4) }).Style(at(0, 0, 414, 36), s.Radius(12), s.Hover(s.Background(fill))).Children(func() {
 			ui.Icon(nodeSwap).Style(at(14, 11, 14, 14), s.FontSize(14), s.TextColor(dim))
@@ -195,7 +195,9 @@ func (h *home) addRates(samples []biz.RateSample) {
 	samples = slices.Clone(samples)
 	samples = slices.DeleteFunc(samples, func(v biz.RateSample) bool { return v.At <= now-rateWindowMS || v.At > now+rateClockSkewMS })
 	slices.SortFunc(samples, func(a, b biz.RateSample) int { return cmp.Compare(a.At, b.At) })
-	h.rates.Set(samples)
+	if len(samples) > 0 || len(h.rates.Peek()) > 0 {
+		h.rates.Set(samples)
+	}
 }
 
 var dashboardMeter = ui.MustParseSVG([]byte(meterSVG))
@@ -246,10 +248,19 @@ func (h *home) throughput() {
 			}
 		})
 	})
+	type meterState struct {
+		name, tip                  string
+		disabled, loading, running bool
+	}
+	meter := ui.NewMemo(func() meterState {
+		title, tip, disabled := h.bandwidthView("")
+		return meterState{title, tip, disabled, p.bandwidth != nil, h.data.Get().Status == "running"}
+	})
 	ui.Dynamic(func() {
+		view := meter.Get()
 		now := time.Now().UnixMilli()
 		samples := h.rates.Get()
-		if h.data.Get().Status != "running" {
+		if !view.running {
 			samples = nil
 		}
 		if n := len(samples); n > 0 {
@@ -270,9 +281,8 @@ func (h *home) throughput() {
 		surface(588, 133, 294, 181, 16).Style(ui.LiveOpacity(h.fading(133))).Children(func() {
 			textAt("实时吞吐", 12, 12, 70, 24, panelTitleSize, panelTitleWeight, txt)
 			textAt("峰值 "+dashboardBytes(peak)+"/s", 66, 12, 180, 24, 12, 500, dim)
-			title, tip, disabled := h.bandwidthView("")
-			button(title, 250, 9, 30, 30, 8, false, func() { h.nodeBandwidth("") }).OnHover(activate).OnFocus(activate).Disabled(disabled).Tooltip(tip).Children(func() {
-				if h.netUI.bandwidth != nil {
+			button(view.name, 250, 9, 30, 30, 8, false, func() { h.nodeBandwidth("") }).OnHover(activate).OnFocus(activate).Disabled(view.disabled).Tooltip(view.tip).Children(func() {
+				if view.loading {
 					ui.Spinner().Style(s.Size(16), s.TextColor(tint))
 				} else {
 					ui.Icon(dashboardMeter).Style(s.Size(16), s.FontSize(16), s.TextColor(dim))
@@ -542,28 +552,54 @@ func planFallback(d *biz.AppSnapshot) (status, source, meta, hint string) {
 	return
 }
 
-func (h *home) traffic(d *biz.AppSnapshot) {
-	y := float32(324)
-	if h.page.Peek() != 0 {
-		y = 69
+// A usage patch shares the immutable profile and node slices. Keep the
+// plan live when only counters changed, including the 4096-node case.
+func samePlan(a, b *biz.AppSnapshot) bool {
+	return a.ActiveSubscriptionID == b.ActiveSubscriptionID && a.SubscriptionURL == b.SubscriptionURL &&
+		a.SubscriptionPace == b.SubscriptionPace && a.SubscriptionUserinfo == b.SubscriptionUserinfo &&
+		len(a.FavoriteNodes) == len(b.FavoriteNodes) && slices.Equal(a.Subscriptions, b.Subscriptions) &&
+		len(a.Nodes) == len(b.Nodes) && (len(a.Nodes) == 0 || &a.Nodes[0] == &b.Nodes[0])
+}
+
+type trafficSummary struct {
+	totals      biz.ProxyTotals
+	nodes       [2]biz.TrafficNodeUsageSummary
+	present     [2]bool
+	scoped, all bool
+}
+
+func (h *home) usageSummary() trafficSummary {
+	d := h.data.Get()
+	result := trafficSummary{scoped: d.SubscriptionTraffic != nil, all: h.all.Get()}
+	current := &d.Traffic
+	if result.scoped && !result.all {
+		current = d.SubscriptionTraffic
 	}
+	if current.Proxy != nil {
+		result.totals = *current.Proxy
+	} else {
+		result.totals = biz.ProxyTotals{
+			TodayDownload: current.TodayDownload, TodayUpload: current.TodayUpload,
+			TotalDownload: current.TotalDownload, TotalUpload: current.TotalUpload,
+			AverageDays: current.AverageDays, AverageDownload: current.AverageDownload, AverageUpload: current.AverageUpload,
+		}
+	}
+	for i, v := range []*biz.TrafficNodeUsageSummary{current.NodeUsage.MostUsed, current.NodeUsage.LongestUsed} {
+		if v != nil {
+			result.present[i] = true
+			result.nodes[i] = *v
+		}
+	}
+	return result
+}
+func (h *home) traffic() {
+	const y = float32(324)
 	surface(163, y, 719, 212, 16).Style(ui.LiveOpacity(h.fading(y))).Children(func() {
 		textAt("流量统计", 14, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
 		textAt("节点使用", 438, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
-		ui.Dynamic(func() {
-			scoped := &d.Traffic
-			if !h.all.Get() && d.SubscriptionTraffic != nil {
-				scoped = d.SubscriptionTraffic
-			}
-			t := scoped.Proxy
-			if t == nil {
-				t = &biz.ProxyTotals{
-					TodayDownload: scoped.TodayDownload, TodayUpload: scoped.TodayUpload,
-					TotalDownload: scoped.TotalDownload, TotalUpload: scoped.TotalUpload,
-					AverageDays: scoped.AverageDays, AverageDownload: scoped.AverageDownload, AverageUpload: scoped.AverageUpload,
-				}
-			}
-			if d.SubscriptionTraffic != nil {
+		ui.DynamicOn(h.usageSummary, func(summary trafficSummary) {
+			t := summary.totals
+			if summary.scoped {
 				ui.Box().Style(at(292, 8, 108, 26), s.Radius(8), s.Background(fill), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style())
 				ui.Box().PassThrough(true).Style(at(295, 11, 51, 20), s.X(func() float32 {
 					if h.all.Get() {
@@ -617,10 +653,10 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 			}
 			ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(at(350, 110, 54, 26), s.Radius(7), s.Hover(s.Background(fill))).Children(func() { label("明细", 12, 500, tint); petIcon("next", tint) })
 			ui.Box().Style(at(419, 12, 1, 118), s.Background(edge))
-			for i, node := range []*biz.TrafficNodeUsageSummary{scoped.NodeUsage.MostUsed, scoped.NodeUsage.LongestUsed} {
+			for i, node := range summary.nodes {
 				y := float32(54 + i*44)
 				name, count := "暂无", "—"
-				if node != nil {
+				if summary.present[i] {
 					name = node.Name
 					count = dashboardBytes(node.Upload + node.Download)
 					if i == 1 {
@@ -639,42 +675,46 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 			}
 		})
 		ui.Box().Style(at(0, 142, 718, 1), s.Background(edge))
-		var plan, source, amount, hint string
-		if info := d.SubscriptionUserinfo; info != nil {
-			plan = subscriptionMeta(biz.SubscriptionProfile{}, info)
-			if info.Total != nil && *info.Total > 0 {
-				used := int64(0)
-				if info.Upload != nil {
-					used += *info.Upload
-				}
-				if info.Download != nil {
-					used += *info.Download
-				}
-				left := max(0, *info.Total-used)
-				amount = "剩余 " + bytesLabel(left)
-				hint = fmt.Sprintf("已用 %.1f%%", 100*float64(used)/float64(*info.Total))
-				if pace := d.SubscriptionPace; pace != nil && pace.DailyBytes > 0 {
-					hint += fmt.Sprintf("    近期日均 %s    预计可用 %.1f 天", bytesLabel(int64(pace.DailyBytes)), float64(left)/pace.DailyBytes)
-				}
-				ui.Box().Style(at(14, 178, 690, 3), s.Radius(1.5), s.Background(fill))
-				ui.Box().Style(at(14, 178, 690*norm(float32(used)/float32(*info.Total)), 3), s.Radius(1.5), s.Background(tint))
-			}
-		} else {
-			plan, source, amount, hint = planFallback(d)
-		}
-		ui.ButtonBase().Label("订阅套餐").OnClick(func() { h.settingsTab("subscription"); h.openPro(6) }).Style(at(2, 144, 710, 64), s.Radius(10), s.Hover(s.Background(fill)))
-		textAt("订阅套餐", 14, 152, 58, 24, panelTitleSize, panelTitleWeight, txt)
-		if d.SubscriptionUserinfo == nil {
-			ui.Row().Style(at(72, 154, 394, 20), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Row().Style(s.Height(20), s.PaddingX(7), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(edge), s.Background(raised), s.Radius(10)).Children(func() { label(plan, 12, 500, dim) })
-				if source != "" {
-					ui.Text(source).Style(s.MinWidth(0), s.FontSize(12), s.FontWeight(500), s.TextColor(softInk), s.MaxLines(1), s.Ellipsis("…"))
-				}
-			})
-		} else {
-			textAt(plan, 79, 152, 400, 24, 12, 500, dim)
-		}
-		rightText(amount, 493, 152, 210, 24, 12, 500, dim)
-		textAt(hint, 14, 181, 628, 22, 12, 500, dim)
+		plan := ui.NewMemoFunc(h.data.Get, samePlan)
+		ui.Dynamic(func() { h.plan(plan.Get()) })
 	})
+}
+func (h *home) plan(d *biz.AppSnapshot) {
+	var plan, source, amount, hint string
+	if info := d.SubscriptionUserinfo; info != nil {
+		plan = subscriptionMeta(biz.SubscriptionProfile{}, info)
+		if info.Total != nil && *info.Total > 0 {
+			used := int64(0)
+			if info.Upload != nil {
+				used += *info.Upload
+			}
+			if info.Download != nil {
+				used += *info.Download
+			}
+			left := max(0, *info.Total-used)
+			amount = "剩余 " + bytesLabel(left)
+			hint = fmt.Sprintf("已用 %.1f%%", 100*float64(used)/float64(*info.Total))
+			if pace := d.SubscriptionPace; pace != nil && pace.DailyBytes > 0 {
+				hint += fmt.Sprintf("    近期日均 %s    预计可用 %.1f 天", bytesLabel(int64(pace.DailyBytes)), float64(left)/pace.DailyBytes)
+			}
+			ui.Box().Style(at(14, 178, 690, 3), s.Radius(1.5), s.Background(fill))
+			ui.Box().Style(at(14, 178, 690*norm(float32(used)/float32(*info.Total)), 3), s.Radius(1.5), s.Background(tint))
+		}
+	} else {
+		plan, source, amount, hint = planFallback(d)
+	}
+	ui.ButtonBase().Label("订阅套餐").OnClick(func() { h.settingsTab("subscription"); h.openPro(6) }).Style(at(2, 144, 710, 64), s.Radius(10), s.Hover(s.Background(fill)))
+	textAt("订阅套餐", 14, 152, 58, 24, panelTitleSize, panelTitleWeight, txt)
+	if d.SubscriptionUserinfo == nil {
+		ui.Row().Style(at(72, 154, 394, 20), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Height(20), s.PaddingX(7), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(edge), s.Background(raised), s.Radius(10)).Children(func() { label(plan, 12, 500, dim) })
+			if source != "" {
+				ui.Text(source).Style(s.MinWidth(0), s.FontSize(12), s.FontWeight(500), s.TextColor(softInk), s.MaxLines(1), s.Ellipsis("…"))
+			}
+		})
+	} else {
+		textAt(plan, 79, 152, 400, 24, 12, 500, dim)
+	}
+	rightText(amount, 493, 152, 210, 24, 12, 500, dim)
+	textAt(hint, 14, 181, 628, 22, 12, 500, dim)
 }

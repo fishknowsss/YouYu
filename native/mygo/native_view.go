@@ -106,10 +106,14 @@ func (h *home) view() {
 				}
 				var layer ui.Element
 				ui.Box().Ref(&layer).Style(s.Position(s.Absolute), s.Size(s.Fill)).PassThrough(true).Draw(h.paint)
+				appearance := ui.NewMemo(func() [2]bool {
+					d := h.data.Get()
+					return [2]bool{d.Status == "running", hasNativeSource(d) || d.Status == "failed"}
+				})
 				ui.Effect(func() {
 					h.moving.Get()
 					h.page.Get()
-					h.data.Get()
+					appearance.Get()
 					h.press.Get()
 					h.colorMix.Get()
 					layer.Repaint()

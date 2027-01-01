@@ -28,6 +28,9 @@ type frameMotion struct {
 	last        time.Time
 	mode        string
 	approaching bool
+	pointer     mygo.Point
+	pointerSet  bool
+	arrival     time.Time
 	done        chan bool
 }
 
@@ -234,7 +237,7 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 				pending = true
 				return
 			}
-			if runtime.GOOS == "windows" && !settled && w.Page() == nil {
+			if !settled && w.Page() == nil && (runtime.GOOS == "windows" || shrinking && d.frame.approaching) {
 				b = presentNativeFrame(d.frame.frame, b, shrinking && d.frame.approaching)
 			}
 			snapped = mainWindowSnapped(w)

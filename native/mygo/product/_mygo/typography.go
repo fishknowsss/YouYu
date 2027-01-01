@@ -13,11 +13,20 @@ func DesktopText(st Style) bool {
 	return strings.HasPrefix(st.Family, "Inter, ") && st.Features == "tnum,cv05"
 }
 
-// WebKit rounds the baseline to the nearest device pixel. Core Text's
-// rasterizer rounds up, DirectWrite already rounds to nearest.
-func DesktopPen(y, scale float32) float32 {
+// WebKit rounds to the nearest device pixel. Core Text rounds up.
+// At 1x the 12 and 16 DIP Chinese body faces in DirectWrite land on
+// the next row. Keep the axis labels, Latin runs and other scales untouched.
+func DesktopPen(l *Layout, y, scale float32) float32 {
 	if runtime.GOOS == "darwin" && scale > 0 {
 		return y - .499/scale
+	}
+	st := l.Params.Style
+	if runtime.GOOS == "windows" && scale == 1 && st.LineHeight > 1.25 && st.Weight >= 500 && (st.FontSize() == 12 || st.FontSize() == 16) {
+		for _, r := range l.Runes {
+			if unicode.Is(unicode.Han, r) {
+				return y - .75
+			}
+		}
 	}
 	return y
 }
@@ -33,6 +42,10 @@ func desktopRuns(chars []rune, st Style, spans []Span) []Span {
 	if runtime.GOOS == "windows" {
 		cjk.Family = "YouYuSansSC, Microsoft YaHei UI"
 		cjk.Size = st.FontSize() * .959
+	} else if runtime.GOOS == "darwin" && st.Weight == 500 && (st.FontSize() == 13 || st.FontSize() == 16) {
+		// Adjust the medium body and navigation faces. Compact captions
+		// use the original cascade, including the pet gallery and status line.
+		cjk.Weight = 515
 	}
 	var current Span
 	from := 0

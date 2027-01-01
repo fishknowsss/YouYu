@@ -76,7 +76,7 @@ export function stageBrowserEvents(directory, env = process.env) {
     'ui/paint.go',
     '82c8da4edc74dc21b040a2870750ebf990ae75f9428e8a51e55f3dec33b506d7',
     lcd,
-    'lcd := p.lcd()\n\tif text.DesktopText(l.Params.Style) {\n\t\tlcd = false\n\t\tif !p.xf.Set { y = text.DesktopPen(y, s) }\n\t}\n\tif len(l.Lines) > 0 {'
+    'lcd := p.lcd()\n\tif text.DesktopText(l.Params.Style) {\n\t\tlcd = false\n\t\tif !p.xf.Set { y = text.DesktopPen(l, y, s) }\n\t}\n\tif len(l.Lines) > 0 {'
   );
   copyFileSync(join(cwd, 'go.mod'), modfile);
   copyFileSync(join(cwd, 'go.sum'), join(stage, 'build.sum'));

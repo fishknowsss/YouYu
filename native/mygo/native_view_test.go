@@ -345,6 +345,41 @@ func TestNativeDashboardUsageAndBandwidth(t *testing.T) {
 	}
 }
 
+func TestNativeDashboardSnapshotChanges(t *testing.T) {
+	d := networkFixture()
+	d.Subscriptions = []biz.SubscriptionProfile{{ID: d.ActiveSubscriptionID, Name: "本机测试", Kind: "manual"}}
+	d.Nodes = []biz.ProxyNode{{Name: "东京"}, {Name: "自动节点"}}
+	n := networkTest(t, &d, func(method string, _ []any, _ func(any, error)) { t.Fatal(method) })
+	if !n.HasExactText("共 1 个节点") || !n.HasExactText("本机测试") {
+		t.Fatal(n.Texts())
+	}
+	patch := usagePatch{ActiveSubscriptionID: d.ActiveSubscriptionID, SubscriptionTraffic: &biz.PersistentTrafficStats{TodayDownload: 7 << 20}}
+	n.act(func() { n.h.setUsage(patch) })
+	if !n.HasExactText("7.0MB") || !n.HasExactText("共 1 个节点") {
+		t.Fatal(n.Texts())
+	}
+	next := *n.h.data.Peek()
+	next.FavoriteNodes = []string{"东京"}
+	n.act(func() { n.h.data.Set(&next) })
+	if !n.HasExactText("共 1 个节点，收藏 1") {
+		t.Fatal(n.Texts())
+	}
+	replaced := next
+	replaced.Nodes = []biz.ProxyNode{{Name: "东京"}, {Name: "大阪"}}
+	n.act(func() { n.h.data.Set(&replaced) })
+	if !n.HasExactText("共 2 个节点，收藏 1") {
+		t.Fatal(n.Texts())
+	}
+	other := replaced
+	other.ActiveSubscriptionID = "other"
+	other.Subscriptions = []biz.SubscriptionProfile{{ID: "other", Name: "备用订阅"}}
+	other.SubscriptionTraffic = nil
+	n.act(func() { n.h.data.Set(&other); n.h.setUsage(patch) })
+	if n.HasExactText("7.0MB") || n.HasExactText("本机测试") || !n.HasExactText("备用订阅") {
+		t.Fatal(n.Texts())
+	}
+}
+
 func TestNativeCapsuleAndMovingTarget(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
 		t.Run(fmt.Sprint(scale), func(t *testing.T) {
