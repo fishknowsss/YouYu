@@ -3,7 +3,7 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework ColorSync
+#cgo LDFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework ColorSync -framework IOSurface
 #include <stdint.h>
 void YYPetMenuCorners(uintptr_t handle);
 void YYPetDisplayID(uint32_t display, char *out, int size);
@@ -13,7 +13,7 @@ void YYPetShow(uintptr_t handle, int visible);
 void YYPetMove(uintptr_t handle, int x, int y, int width, int height);
 void YYPetIgnore(uintptr_t handle, int ignore);
 int YYPetReduceMotion(void);
-int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height);
+int YYPetPresent(uintptr_t handle, const void *bgra, int width, int height);
 */
 import "C"
 import (
@@ -25,7 +25,7 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/pet"
 )
 
-const surfaceOrder = pet.RGBA
+const surfaceOrder = pet.BGRA
 
 func displayDeviceID(display mygo.Display) string {
 	var id [37]C.char

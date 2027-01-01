@@ -4,6 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ColorSync/ColorSync.h>
+#import <IOSurface/IOSurface.h>
 
 extern void YYPetInput(uintptr_t handle, char *op);
 
@@ -39,6 +40,7 @@ static void emitPetAt(NSWindow *panel, NSEvent *event, char *op) {
 
 @interface YYPetView : NSView
 @property(nonatomic, strong) NSTimer *pointerTimer;
+@property(nonatomic, strong) IOSurface *spare;
 @property(nonatomic) NSPoint lastPoint;
 @property(nonatomic) BOOL near;
 - (void)samplePointer;
@@ -195,24 +197,39 @@ int YYPetReduceMotion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
-int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height) {
-    @autoreleasepool {
-        NSData *data = [[NSData alloc] initWithBytes:rgba length:(NSUInteger)width * height * 4];
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        if (!provider) return 0;
+static IOSurface *petBuffer(YYPetView *view, int width, int height) {
+    IOSurface *buffer = view.spare;
+    if (buffer.width != width || buffer.height != height || buffer.inUse) {
+        buffer = [[IOSurface alloc] initWithProperties:@{
+            IOSurfacePropertyKeyWidth: @(width), IOSurfacePropertyKeyHeight: @(height),
+            IOSurfacePropertyKeyBytesPerElement: @4, IOSurfacePropertyKeyPixelFormat: @((OSType)'BGRA')
+        }];
+        if (!buffer) return nil;
         CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
-            provider, NULL, false, kCGRenderingIntentDefault);
+        [buffer setAttachment:CFBridgingRelease(CGColorSpaceCopyPropertyList(colors))
+                       forKey:(__bridge NSString *)kIOSurfaceColorSpace];
         CGColorSpaceRelease(colors);
-        CGDataProviderRelease(provider);
-        if (!image) return 0;
+    }
+    return buffer;
+}
+
+int YYPetPresent(uintptr_t handle, const void *bgra, int width, int height) {
+    @autoreleasepool {
         YYPetView *view = (YYPetView *)petPanel(handle).contentView;
+        IOSurface *buffer = petBuffer(view, width, height);
+        if (!buffer || [buffer lockWithOptions:0 seed:NULL] != KERN_SUCCESS) return 0;
+        size_t stride = buffer.bytesPerRow, row = width * 4;
+        uint8_t *dst = buffer.baseAddress;
+        for (int y = 0; y < height; y++) {
+            memcpy(dst + y * stride, (const uint8_t *)bgra + y * row, row);
+        }
+        if ([buffer unlockWithOptions:0 seed:NULL] != KERN_SUCCESS) return 0;
+
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        view.layer.contents = (__bridge id)image;
+        view.spare = view.layer.contents;
+        view.layer.contents = buffer;
         [CATransaction commit];
-        CGImageRelease(image);
         return view.layer.contents != nil;
     }
 }
