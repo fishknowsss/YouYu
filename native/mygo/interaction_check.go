@@ -597,6 +597,22 @@ func verifyNodeProgress(check func(string, string) error, until func(string) err
 	if err := until(`return !!document.querySelector(".node-list") && document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速 4096";`); err != nil {
 		return err
 	}
+	// Reopening the virtual list centers the automatic exit, which may be
+	// Local 2048 after the filtered probe. Observe the first two batches.
+	position, err := nativeEval(desktop.main, `
+const list=document.querySelector(".node-list");
+const active=list.querySelector(".node.active")?.ariaPosInSet;
+const start=list.scrollTop;
+list.scrollTop=0;
+return {active,start};`)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Batch viewport before scrolling to first node: %v\n", position)
+	if err := until(fixtureRows + `return !!row("002") && document.querySelector(".node-list").scrollTop===0 &&
+Array.from({length:12},(_,i)=>i+1).every(i=>document.querySelector('.node[aria-posinset="'+i+'"]'));`); err != nil {
+		return fmt.Errorf("first two node batches did not mount: %w", err)
+	}
 	start := delayRequests.Load()
 	// Six workers, two targets each. The core uses unified-delay and
 	// repeats each HTTP request to measure a reused connection.
