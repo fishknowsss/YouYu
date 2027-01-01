@@ -13,7 +13,7 @@ void YYPetShow(uintptr_t handle, int visible);
 void YYPetMove(uintptr_t handle, int x, int y, int width, int height);
 void YYPetIgnore(uintptr_t handle, int ignore);
 int YYPetReduceMotion(void);
-int YYPetPresent(uintptr_t handle, const void *bgra, int width, int height);
+int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height, int animated);
 */
 import "C"
 import (
@@ -25,7 +25,7 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/pet"
 )
 
-const surfaceOrder = pet.BGRA
+const surfaceOrder = pet.RGBA
 
 func displayDeviceID(display mygo.Display) string {
 	var id [37]C.char
@@ -79,8 +79,8 @@ func pointerScreen(p mygo.Point, screens []mygo.Display, _ mygo.Display) mygo.Di
 	return mygo.Screen.DisplayNearestPoint(p)
 }
 
-func (s *petSurface) present(frame *image.RGBA) error {
-	if C.YYPetPresent(C.uintptr_t(s.handle), unsafe.Pointer(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy())) == 0 {
+func (s *petSurface) present(frame *image.RGBA, animated bool) error {
+	if C.YYPetPresent(C.uintptr_t(s.handle), unsafe.Pointer(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy()), panelFlag(animated)) == 0 {
 		return errors.New("无法更新桌宠画面")
 	}
 	return nil

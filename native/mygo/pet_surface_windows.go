@@ -190,7 +190,7 @@ func (s *petSurface) allocate(size petPoint) error {
 	return nil
 }
 
-func (s *petSurface) present(frame *image.RGBA) error {
+func (s *petSurface) present(frame *image.RGBA, _ bool) error {
 	size := petPoint{int32(frame.Rect.Dx()), int32(frame.Rect.Dy())}
 	if s.bmp == 0 || size != s.size {
 		if err := s.allocate(size); err != nil {

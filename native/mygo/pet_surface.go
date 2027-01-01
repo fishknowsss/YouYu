@@ -257,7 +257,7 @@ func (d *Desktop) drawPet(now time.Time) bool {
 	frame, delay := w.art.Paint(w.name, now.Sub(w.since), w.dpi, w.reduced, w.focus)
 	var err error
 	mygo.RunOnMain(func() {
-		err = w.surface.present(frame)
+		err = w.surface.present(frame, delay > 0)
 	})
 	if err != nil {
 		log.Printf("绘制桌宠失败: %v", err)

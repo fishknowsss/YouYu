@@ -213,22 +213,49 @@ static IOSurface *petBuffer(YYPetView *view, int width, int height) {
     return buffer;
 }
 
-int YYPetPresent(uintptr_t handle, const void *bgra, int width, int height) {
+static id petStill(const void *rgba, int width, int height) {
+    NSData *data = [[NSData alloc] initWithBytes:rgba length:(NSUInteger)width * height * 4];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) return nil;
+    CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+        provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return CFBridgingRelease(image);
+}
+
+static IOSurface *petAnimationFrame(YYPetView *view, const uint8_t *rgba, int width, int height) {
+    IOSurface *buffer = petBuffer(view, width, height);
+    if (!buffer || [buffer lockWithOptions:0 seed:NULL] != KERN_SUCCESS) return nil;
+    size_t stride = buffer.bytesPerRow;
+    uint8_t *base = buffer.baseAddress;
+    for (int y = 0; y < height; y++) {
+        uint8_t *dst = base + y * stride;
+        const uint8_t *src = rgba + y * width * 4;
+        for (int i = 0; i < width * 4; i += 4) {
+            dst[i] = src[i + 2];
+            dst[i + 1] = src[i + 1];
+            dst[i + 2] = src[i];
+            dst[i + 3] = src[i + 3];
+        }
+    }
+    return [buffer unlockWithOptions:0 seed:NULL] == KERN_SUCCESS ? buffer : nil;
+}
+
+int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height, int animated) {
     @autoreleasepool {
         YYPetView *view = (YYPetView *)petPanel(handle).contentView;
-        IOSurface *buffer = petBuffer(view, width, height);
-        if (!buffer || [buffer lockWithOptions:0 seed:NULL] != KERN_SUCCESS) return 0;
-        size_t stride = buffer.bytesPerRow, row = width * 4;
-        uint8_t *dst = buffer.baseAddress;
-        for (int y = 0; y < height; y++) {
-            memcpy(dst + y * stride, (const uint8_t *)bgra + y * row, row);
-        }
-        if ([buffer unlockWithOptions:0 seed:NULL] != KERN_SUCCESS) return 0;
-
+        // The first frame and still poses need no streaming buffers.
+        id previous = view.layer.contents;
+        IOSurface *next = animated && previous ? petAnimationFrame(view, rgba, width, height) : nil;
+        id contents = next ?: petStill(rgba, width, height);
+        if (!contents) return 0;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        view.spare = view.layer.contents;
-        view.layer.contents = buffer;
+        view.spare = next && [previous isKindOfClass:IOSurface.class] ? previous : nil;
+        view.layer.contents = contents;
         [CATransaction commit];
         return view.layer.contents != nil;
     }
