@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { installNativeBridge } from './bridge';
 
 export function mountDesktopRenderer(render: (Window: ComponentType) => ReactNode) {
+  const bridge = installNativeBridge();
   const root = createRoot(document.getElementById('root') as HTMLElement);
   const show = (content: ReactNode) => flushSync(() => root.render(content));
   const params = new URLSearchParams(location.search);
@@ -21,7 +22,7 @@ export function mountDesktopRenderer(render: (Window: ComponentType) => ReactNod
     );
   }
 
-  void installNativeBridge()
+  void bridge
     .then((Window) => show(render(Window)))
     .catch((error: unknown) => {
       reportRendererError(error);

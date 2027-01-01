@@ -414,6 +414,13 @@ func initDesktop(d *Desktop) error {
 	if verifyWindow || acceptingInstallation || !d.openedAtLogin {
 		d.createMainWindowLocked(primary)
 		d.mainShowPending = !verifyWindow && !d.openedAtLogin
+		// Let WebKit fetch and parse the page while the tray and pet are
+		// being created. The role handshake still waits for d.run.
+		if runtime.GOOS == "darwin" {
+			if err := d.loadMain(); err != nil {
+				return err
+			}
+		}
 	}
 	configureMacMenu()
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
@@ -517,10 +524,12 @@ func (d *Desktop) load() error {
 		firstDesktop.Do(func() { go finishDesktopMount(true) })
 	}
 	if d.main != nil {
-		if err := d.loadMain(); err != nil {
-			return err
+		if runtime.GOOS != "darwin" {
+			if err := d.loadMain(); err != nil {
+				return err
+			}
 		}
-		if !verifyWindow {
+		if !verifyWindow && !d.mainReady {
 			d.watchRenderer(false)
 		}
 	}

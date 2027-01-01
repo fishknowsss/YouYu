@@ -9,7 +9,9 @@ vi.mock('../../src/renderer/desktop/appearance', () => ({ followSystemTheme: () 
 vi.mock('../../src/renderer/desktop/mainWindow', () => ({
   App: () => null,
   installDesktopShell: () => {},
-  liveBusiness: () => ({})
+  liveBusiness: (call: (name: string, args: unknown[]) => Promise<unknown>) => ({
+    getSnapshot: () => call('getSnapshot', [])
+  })
 }));
 
 afterEach(() => {
@@ -182,4 +184,19 @@ it('bridges youyu:shortcut events and hideMainWindow to the native runtime', asy
 
   await hideMainWindow();
   expect(call).toHaveBeenCalledWith('Desktop.Invoke', 'hideMain', {});
+});
+
+it('overlaps the first Mac snapshot with mounting and retries a failed read without reusing it', async () => {
+  const call = vi
+    .fn()
+    .mockResolvedValueOnce({ role: 'main', mode: 'easy', professionalScale: 1 })
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce({ status: 'running' });
+  vi.stubGlobal('mygo', { platform: 'darwin', call, on: () => () => {} });
+  document.body.innerHTML = '<div id="root"></div>';
+  await installNativeBridge();
+  expect(call).toHaveBeenCalledTimes(2);
+  await expect(window.youyu!.getSnapshot()).rejects.toThrow('unavailable');
+  await expect(window.youyu!.getSnapshot()).resolves.toMatchObject({ status: 'running' });
+  expect(call).toHaveBeenCalledTimes(3);
 });
