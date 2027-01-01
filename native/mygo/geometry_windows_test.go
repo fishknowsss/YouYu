@@ -19,9 +19,23 @@ func TestSignedWindowBounds(t *testing.T) {
 func checkSignedWindowBounds() {
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Hidden: true, Width: 380, Height: 420, UseContentSize: true,
-		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 52, Content: ui.View(func(*ui.Context) {}),
+		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 52, Content: ui.View(func() {}),
 	})
 	defer w.Destroy()
+	defer clearMainChromeState(w)
+	setMainMinimumContentSize(w, 380, 420)
+	for _, width := range []int{0, 380} {
+		setMainMinimumContentSize(w, width, 420)
+		syncMainWindowDPI(w, 0, 0)
+		if b := mainContentBounds(w); b.Width != 380 || b.Height != 420 {
+			panic(fmt.Sprintf("minimum counted non-client borders twice: %+v", b))
+		}
+	}
+	setMainMinimumContentSize(w, 420, 460)
+	if b := mainContentBounds(w); b.Width != 420 || b.Height != 460 {
+		panic(fmt.Sprintf("minimum did not grow the client area: %+v", b))
+	}
+	setMainMinimumContentSize(w, 380, 420)
 	for _, v := range []int{-487, -163, 0, 129} {
 		b := mygo.Rectangle{X: v, Y: v, Width: 380, Height: 420}
 		dpi := windowDPI(w.NativeHandle())

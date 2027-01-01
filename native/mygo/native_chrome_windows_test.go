@@ -116,25 +116,6 @@ func TestNormalizeWindowDPI(t *testing.T) {
 	}
 }
 
-func TestCalcMinFrameSize(t *testing.T) {
-	frame := mygo.Rectangle{X: 100, Y: 100, Width: 916, Height: 609}
-	content := mygo.Rectangle{X: 108, Y: 101, Width: 900, Height: 600}
-	w, h := calcMinFrameSize(380, 420, frame, content)
-	if w != 396 || h != 429 {
-		t.Fatalf("got (%d, %d), want (396, 429)", w, h)
-	}
-
-	// Negative frame/content delta must never shrink below requested minimum content size.
-	w, h = calcMinFrameSize(380, 420, mygo.Rectangle{Width: 300, Height: 300}, content)
-	if w != 380 || h != 420 {
-		t.Fatalf("negative border delta shrunk minimum: got (%d, %d), want (380, 420)", w, h)
-	}
-
-	if w, h := calcMinFrameSize(0, 420, frame, content); w != 0 || h != 0 {
-		t.Fatalf("invalid minimum should return 0, got (%d, %d)", w, h)
-	}
-}
-
 func TestCalcDPICorrectedContentBounds(t *testing.T) {
 	work := mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 680}
 

@@ -253,13 +253,6 @@ func initNativeAppearance(pref string) {
 	mygo.Theme.SetSource(themeSourceForPreference(pref))
 }
 
-func calcMinFrameSize(minContentW, minContentH int, frame, content mygo.Rectangle) (int, int) {
-	if minContentW <= 0 || minContentH <= 0 {
-		return 0, 0
-	}
-	return minContentW + max(0, frame.Width-content.Width), minContentH + max(0, frame.Height-content.Height)
-}
-
 // Adjust only dimensions on a DPI transition so cross-monitor dragging never
 // yanks the window out from under the cursor while straddling a screen edge.
 func calcDPICorrectedContentBounds(content mygo.Rectangle, minContentW, minContentH int, workArea mygo.Rectangle) mygo.Rectangle {
@@ -491,15 +484,9 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		}
 		mainChromeMu.Unlock()
 
-		applyMin := func() {
-			if minW > 0 && minH > 0 {
-				minFrameW, minFrameH := calcMinFrameSize(minW, minH, w.Bounds(), w.ContentBounds())
-				if minFrameW > 0 && minFrameH > 0 {
-					w.SetMinimumSize(minFrameW, minFrameH)
-				}
-			}
+		if minW > 0 && minH > 0 {
+			w.SetMinimumSize(minW, minH)
 		}
-		applyMin()
 
 		if prevDPI == 0 || prevDPI == dpi {
 			return
@@ -513,7 +500,6 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		corrected := calcDPICorrectedContentBounds(content, minW, minH, screen.WorkArea)
 		if corrected != content {
 			setMainContentBounds(w, corrected)
-			applyMin()
 		}
 	})
 }
@@ -531,12 +517,8 @@ func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 		if w.IsDestroyed() {
 			return
 		}
-		// MyGo passes this size directly to Win32's minimum tracking frame.
-		// Include the invisible resize borders around the WebView client.
-		minFrameW, minFrameH := calcMinFrameSize(width, height, w.Bounds(), w.ContentBounds())
-		if minFrameW > 0 && minFrameH > 0 {
-			w.SetMinimumSize(minFrameW, minFrameH)
-		}
+		// With UseContentSize MyGo adds the live non-client borders at the window's DPI.
+		w.SetMinimumSize(width, height)
 		dpi := windowDPI(w.NativeHandle())
 		mainChromeMu.Lock()
 		if s := mainChromeStates[w]; s != nil && s.lastDPI == 0 {
