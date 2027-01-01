@@ -26,7 +26,7 @@ type nativePreferences struct {
 }
 
 var settingTabs = []string{"general", "subscription", "network", "advanced"}
-var settingsDanger = dual("#a62f56", "#ff9cb4")
+var settingsDanger = netBad
 
 func (h *home) preferences() *nativePreferences {
 	p := &h.prefs
@@ -180,11 +180,16 @@ func settingsAction(name string, x, y, w float32, active bool, run func()) ui.El
 	btn.Children(func() { ui.Text(name).Style(s.FontSize(12), s.FontWeight(600)) })
 	return btn
 }
+func settingsFooter(name string, x, w float32, active bool, run func()) ui.Element {
+	btn := button(name, x, 517-titleBarHeight(), w, 34, 8, active, run)
+	btn.Children(func() { ui.Text(name).Style(s.FontSize(13), s.FontWeight(500)) })
+	return btn
+}
 func settingsStatus(width float32, body func()) {
-	ui.Row().Style(at(20, 463, width, 34), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(edge)).Children(body)
+	ui.Row().Style(at(20, workspaceHeight()-52, width, 34), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(edge)).Children(body)
 }
 func settingsInput(x, y, w, height float32) s.Attr {
-	return s.Of(at(x, y, w, height), s.Radius(8), s.Background(inset), s.TextColor(txt), s.FontSize(13), s.Padding(0, 10), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(tint)))
+	return s.Of(at(x, y, w, height), s.Radius(8), s.Background(inset), s.TextColor(txt), s.FontSize(13), s.Padding(0, 10), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
 }
 
 func settingsSegments(name string, names []string, selected func() int, choose func(int), x, y, w, height float32, accent bool) ui.Element {
@@ -192,13 +197,17 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 	if name == "设置分类" {
 		groupRole, itemRole = ui.RoleTabList, ui.RoleTab
 	}
-	group := ui.Row().Style(at(x, y, w, height), s.Radius(10), s.Padding(2), s.Background(fill), s.BorderWidth(1), s.BorderColor(edge)).Role(groupRole).Label(name).FocusGroup(ui.Horizontal)
+	compact := name == "布局" || name == "排序"
+	group := ui.Row().Style(at(x, y, w, height), s.Radius(8), s.Padding(2), s.Background(fill), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style()).Role(groupRole).Label(name).FocusGroup(ui.Horizontal)
 	group.Children(func() {
-		width := (w - 4) / float32(len(names))
+		width := (w - 6) / float32(len(names))
 		highlight := func() bool { return accent || name == "后台刷新" && selected() != 0 }
 		bg := func() s.Color {
+			if name == "后台刷新" && selected() != 0 {
+				return dual("#4662c4", "#4f6cd0")
+			}
 			if highlight() {
-				return tint
+				return onTint
 			}
 			return card
 		}
@@ -206,16 +215,16 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 			if highlight() {
 				return on
 			}
-			if name == "设置分类" {
+			if name == "设置分类" || compact {
 				return tint
 			}
 			return txt
 		}
-		ui.Box().PassThrough(true).Style(at(2, 2, width, height-4), s.X(func() float32 { return float32(selected()) * width }), s.Radius(8), s.BorderWidth(1), s.BorderColor(edge), s.Background(bg), s.Shadow(shadow), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}}))
+		ui.Box().PassThrough(true).Style(at(2, 2, width, height-6), s.X(func() float32 { return float32(selected()) * width }), s.Radius(5), s.Background(bg), pillShadow.style(), slideHighlight(210))
 		buttons := make([]ui.Element, len(names))
 		for i, caption := range names {
 			isSelected := func() bool { return selected() == i }
-			btn := ui.ButtonBase().FocusRing(false).Label(caption).Role(itemRole).Checked(isSelected).Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Radius(8), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), s.Hover(s.Background(tint.Alpha(.065))))
+			btn := ui.ButtonBase().FocusRing(false).Label(caption).Role(itemRole).Checked(isSelected).Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Radius(5), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), s.Hover(s.Background(tint.Alpha(.065))))
 			buttons[i] = btn
 			move := func(index int) {
 				buttons[index].Focus()
@@ -237,23 +246,34 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 			btn.OnShortcut(0, ui.KeyHome, func() { move(0) })
 			btn.OnShortcut(0, ui.KeyEnd, func() { move(len(names) - 1) })
 			btn.Children(func() {
-				ui.Text(caption).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color {
+				color := func() s.Color {
 					if isSelected() {
 						return ink()
 					}
-					return dim
-				}))
+					return softInk
+				}
+				if name == "布局" {
+					ui.Icon(nodeLayouts[i]).Style(s.Size(14), s.FontSize(14), s.TextColor(color))
+				} else if name == "后台刷新" || name == "规则来源" {
+					ui.Text(caption).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(color))
+				} else if w == 180 {
+					ui.Text(caption).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(color))
+				} else if compact {
+					ui.Text(caption).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color))
+				} else {
+					ui.Text(caption).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(color))
+				}
 			})
 		}
 	})
 	return group
 }
 func settingsSwitch(name string, get func() bool, set func(bool), x, y float32) ui.Element {
-	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, 42, 24), s.Radius(12), s.BorderWidth(1), s.BorderColor(edge), s.Checked(s.BorderColor(tint)), s.Background(func() s.Color {
+	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, 42, 24), s.Radius(12), s.BorderWidth(1), s.BorderColor(edge), s.Checked(s.BorderColor(primaryEdge)), s.Background(func() s.Color {
 		if get() {
-			return tint
+			return onTint
 		}
-		return dual("#e9e7ef", "#615c6e")
+		return fill
 	}), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 130 * time.Millisecond}}))
 	btn.Children(func() {
 		ui.Box().PassThrough(true).Style(at(2, 2, 18, 18), s.X(func() float32 {
@@ -291,7 +311,11 @@ func (h *home) settingsToggle(key, name string, x, y float32, disable ...func() 
 	})))
 }
 func (h *home) settingsChoices(key, name string, names []string, values []any, x, y, w float32, disable ...func() bool) {
-	el := settingsSegments(name, names, func() int { return max(0, slices.Index(values, h.setting(key))) }, func(i int) { h.savePreference(key, values[i]) }, x, y, w, 32, key == "themePreference" || key == "mode" || key == "ruleProfile").Disabled(func() bool { return h.settingLocked() || len(disable) > 0 && disable[0]() })
+	height := float32(32)
+	if key == "ruleProfile" || key == "subscriptionRefreshIntervalHours" {
+		height = 34
+	}
+	el := settingsSegments(name, names, func() int { return max(0, slices.Index(values, h.setting(key))) }, func(i int) { h.savePreference(key, values[i]) }, x, y, w, height, key == "themePreference" || key == "mode" || key == "ruleProfile").Disabled(func() bool { return h.settingLocked() || len(disable) > 0 && disable[0]() })
 	if key == "ruleProfile" || key == "subscriptionRefreshIntervalHours" {
 		h.pendingControl(el, key, name, at(x+w-12, y-15, 10, 10))
 	} else {
@@ -299,25 +323,25 @@ func (h *home) settingsChoices(key, name string, names []string, values []any, x
 	}
 }
 func settingsGroup(y, height float32, body func()) {
-	ui.Column().Style(at(20, y, 677, height), s.Background(dual("#f3f2f7", "#221f2a")), s.BorderWidth(1), s.BorderColor(edge), s.Radius(12), s.Overflow(s.Clip)).Children(body)
+	ui.Column().Style(at(20, y, 677, height), s.Background(raised), s.BorderWidth(1), s.BorderColor(edge), s.Radius(12), s.Overflow(s.Clip)).Children(body)
 }
 func settingsRow(y, height float32, name string, detail func() string, controls func()) {
-	ui.Box().Style(at(0, y, 679, height)).Children(func() {
+	ui.Box().Style(at(0, y, 675, height)).Children(func() {
 		if y > 0 {
 			ui.Box().Style(at(0, 0, 677, 1), s.Background(edge))
 		}
-		textAt(name, 14, (height-34)/2, 380, 18, 13, 600, txt)
+		textAt(name, 14, (height-38)/2, 380, 18, 13, 600, txt)
 		if detail != nil {
-			settingsText(detail, 14, (height-34)/2+18, 397, 16, 12, 500, dim)
+			settingsText(detail, 14, (height-38)/2+22, 397, 16, 12, 500, dim)
 		}
-		ui.Box().Style(at(414, (height-32)/2, 248, 32)).Children(controls)
+		ui.Box().Style(at(413, (height-32)/2, 248, 32)).Children(controls)
 	})
 }
 func settingHint(value string) func() string { return func() string { return value } }
 func (h *home) settingsPage() {
 	p := h.preferences()
-	surface(0, 0, 719, 515, 16).Children(func() {
-		settingsSegments("设置分类", []string{"常规", "订阅", "网络", "高级"}, p.tab.Get, p.tab.Set, 20, 15, 350, 34, false)
+	surface(0, 0, 719, workspaceHeight(), 16).Children(func() {
+		settingsSegments("设置分类", []string{"常规", "订阅", "网络", "高级"}, p.tab.Get, p.tab.Set, 20, 16, 350, 34, false)
 		ui.DynamicOn(p.tab.Get, func(tab int) {
 			switch tab {
 			case 0:
@@ -353,7 +377,7 @@ func (h *home) settingsGeneral() {
 		rows = append(rows, row{"menuBarDisplay", "菜单栏显示", "顶部菜单栏图标旁的附加信息", []string{"仅图标", "实时速率", "地区短标"}, []any{"icon", "speed", "region"}})
 	}
 	rows = append(rows, row{"themePreference", "外观", "界面明暗主题风格", []string{"跟随系统", "浅色", "深色"}, []any{"system", "light", "dark"}}, row{"updateProxyOnly", "更新线路", "仅对官方更新自动选择直连或代理", []string{"自动", "仅代理"}, []any{false, true}})
-	settingsGroup(59, float32(len(rows))*48+2, func() {
+	settingsGroup(60, float32(len(rows))*48+2, func() {
 		const height float32 = 48
 		for i, r := range rows {
 			settingsRow(float32(i)*height, height, r.name, func() string {
@@ -371,8 +395,8 @@ func (h *home) settingsGeneral() {
 		}
 	})
 	h.settingsUpdate()
-	settingsAction("配置备份", 513, 464, 74, false, h.settingsBackup).Disabled(func() bool { return h.busy.Get() != "" })
-	settingsAction("恢复推荐默认", 595, 464, 102, false, func() {
+	settingsFooter("配置备份", 515, 72, false, h.settingsBackup).Disabled(func() bool { return h.busy.Get() != "" })
+	settingsFooter("恢复推荐默认", 595, 102, false, func() {
 		h.confirm("恢复推荐默认设置？", "将恢复常规、外观、网络和桌宠设置。保留订阅、收藏、自定义规则、已选节点、策略和流量历史。", "恢复默认", func() {
 			if h.updating() {
 				return
@@ -395,14 +419,20 @@ func (h *home) easySettings() {
 }
 func (h *home) easyControls() {
 	d := h.data
-	textAt("设置", 24, 54, 43, 23, 16, 600, txt)
-	ui.Row().Style(at(24, 78, 332, 34), s.Align(s.Center), s.Gap(8)).Children(func() {
+	x, y := float32(94), float32(13)
+	if runtime.GOOS == "windows" {
+		x, y = 108, 14
+	}
+	ui.Image(logos().idle).Style(at(x, y, 24, 24))
+	textAt("设置", x+30, 0, 56, titleBarHeight(), 14, 700, txt)
+	line := 58 - titleBarHeight()/2
+	ui.Row().Style(at(23, titleBarHeight(), 338, line), s.Align(s.Center), s.Gap(7)).Children(func() {
 		ui.DynamicOn(func() string { return nodeName(d.Get()) }, func(node string) {
 			name, flag := petRoute(node)
 			if flag != nil {
-				petMenuFlag(flag)
+				smallNodeFlag(flag)
 			}
-			ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.TextColor(txt), s.FontSize(13)).TooltipTruncated()
+			ui.Text(name).Style(s.MinWidth(0), s.FontWeight(600), s.MaxLines(1), s.Ellipsis("…"), s.TextColor(txt), s.FontSize(13)).TooltipTruncated()
 		})
 		ui.Text(func() string {
 			d := h.data.Get()
@@ -423,7 +453,8 @@ func (h *home) easyControls() {
 				return "已连接"
 			}
 			return "未连接"
-		}).Style(s.TextColor(dim), s.FontSize(12), s.NoShrink(true))
+		}).Style(s.TextColor(dim), s.FontSize(12), s.FontWeight(500), s.NoShrink(true))
+		ui.Box().Style(s.Grow(1))
 		ui.DynamicOn(func() string {
 			switch h.powerAction() {
 			case "start":
@@ -440,40 +471,42 @@ func (h *home) easyControls() {
 			}
 			return "处理中"
 		}, func(name string) {
-			ui.Button(name).FocusRing(false).OnClick(h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Height(28), s.NoShrink(true), s.FontSize(12), s.FocusVisible(s.BorderColor(tint)))
+			ui.ButtonBase().Label(name).FocusRing(false).OnClick(h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Height(28), s.NoShrink(true), s.Padding(0, 12), s.Radius(8), s.BorderColor(controlEdge), s.BorderWidth(1), s.Background(controlFill), controlShadow.style(), s.Hover(s.Background(controlHover)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() { label(name, 12, 600, softInk) })
 		})
 	})
-	y := float32(121)
+	y = titleBarHeight() + line + 13
 	for i, r := range []struct{ key, name string }{{"mode", "代理模式"}, {"refresh", "当前订阅"}, {"openAtLogin", "开机自启"}, {"autoConnectOnLaunch", "启动时自动连接"}, {"desktopPetEnabled", "桌面宠物"}, {"themePreference", "外观"}} {
 		if i == 2 {
-			y += 9
+			y += 14
 		}
 		switch i {
 		case 0:
-			surface(20, y, 340, 80, 13)
+			surface(16, y-1, 348, 86, 13)
 		case 2:
-			surface(20, y, 340, 160, 13)
+			surface(16, y-1, 348, 170, 13)
 		default:
-			ui.Box().Style(at(33, y, 314, 1), s.Background(edge))
+			ui.Box().Style(at(29, y, 322, 1), s.Background(edge))
 		}
-		textAt(r.name, 33, y, 117, 40, 13, 500, txt)
+		textAt(r.name, 29, y, 117, 42, 13, 500, txt)
 		switch r.key {
 		case "mode":
-			h.settingsChoices(r.key, r.name, []string{"规则", "全局", "直连"}, []any{"rule", "global", "direct"}, 166, y+4, 180)
+			h.settingsChoices(r.key, r.name, []string{"规则", "全局", "直连"}, []any{"rule", "global", "direct"}, 171, y+5, 180)
 		case "themePreference":
-			h.settingsChoices(r.key, r.name, []string{"跟随系统", "浅色", "深色"}, []any{"system", "light", "dark"}, 166, y+4, 180)
+			h.settingsChoices(r.key, r.name, []string{"跟随系统", "浅色", "深色"}, []any{"system", "light", "dark"}, 171, y+5, 180)
 		case "refresh":
+			top := y + 7
 			ui.DynamicOn(func() bool { return h.busy.Get() == "updateSubscription" }, func(refreshing bool) {
 				name, run := "更新订阅", h.updateSubscription
 				if refreshing {
 					name, run = "取消更新", h.cancelOperation
 				}
-				settingsAction(name, 251, 165, 95, false, run).Disabled(func() bool { return !refreshing && h.busy.Get() != "" })
+				button(name, 279, top, 72, 28, 8, false, run).Disabled(func() bool { return !refreshing && h.busy.Get() != "" }).Children(func() { label(name, 12, 600, softInk) })
 			})
 		default:
-			h.settingsToggle(r.key, r.name, 305, y+8)
+			h.settingsToggle(r.key, r.name, 309, y+9)
 		}
-		y += 40
+		y += 42
 	}
-	ui.ButtonBase().FocusRing(false).Label("完整设置").OnClick(func() { h.settingsTab("general"); h.openPro(6) }).Style(at(20, 378, 90, 32), s.Radius(9), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(txt), s.BorderWidth(1))).Children(func() { label("完整设置", 12, 600, txt); petIcon("next", dim) })
+	action("完成", 299, 369, 65, 32, 8, true, func() { h.openPage(0) })
+	ui.ButtonBase().FocusRing(false).Label("完整设置").OnClick(func() { h.settingsTab("general"); h.openPro(6) }).Style(at(16, 404-line, 78, line), s.Radius(9), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(txt), s.BorderWidth(1))).Children(func() { label("完整设置", 12, 600, txt); petIcon("next", dim) })
 }

@@ -9,19 +9,26 @@ import (
 
 func dual(l, d string) s.Color { return s.LightDark(s.Hex(l), s.Hex(d)) }
 
-var (
-	paper  = dual("#f4f3f7", "#1e1a25")
-	nav    = dual("#f1eff6", "#221f29")
-	card   = dual("#ffffff", "#302c38")
-	txt    = dual("#20192f", "#f3effa")
-	dim    = dual("#5c536f", "#c9c0da")
-	edge   = dual("#e1ddec", "#494250")
-	tint   = dual("#6d43af", "#bd98ff")
-	on     = dual("#ffffff", "#211629")
-	fill   = dual("#efedf4", "#3a3543")
-	inset  = dual("#faf9fc", "#201d29")
-	shadow = s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(30, 15, 54, .055)}
-)
+//go:generate node product/native-theme.mjs
+
+var on = s.Hex("#ffffff")
+
+// The same elevation changes with both display density and appearance.
+type desktopShadows [4][]s.BoxShadow
+
+func (sh *desktopShadows) style() s.Attr {
+	c := ui.Current()
+	return s.Shadow(func() []s.BoxShadow {
+		n := 0
+		if c.Scale().Get() >= 1.5 {
+			n += 2
+		}
+		if c.Theme().Dark {
+			n++
+		}
+		return sh[n]
+	})
+}
 
 func at(x, y, w, h float32) s.Attr {
 	return s.Of(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(w), s.Height(h))
@@ -35,14 +42,19 @@ func label(str string, size float32, weight int, col s.Color) {
 	ui.Text(str).Style(s.FontSize(size), s.FontWeight(weight), s.TextColor(col), s.NoShrink(true))
 }
 func surface(x, y, w, h, r float32) ui.Element {
-	return ui.Box().Style(at(x, y, w, h), s.Background(card), s.Radius(r), s.BorderWidth(1), s.BorderColor(edge), s.Shadow(shadow), s.Overflow(s.Clip))
+	return ui.Box().Style(at(x, y, w, h), s.Background(card), s.Radius(r), s.BorderWidth(1), s.BorderColor(edge), surfaceShadow.style(), s.Overflow(s.Clip))
 }
 func button(name string, x, y, w, h, r float32, active bool, fn func()) ui.Element {
-	bg, bd, ink := card, edge, txt
+	bg, bd, ink, hover := controlFill, controlEdge, softInk, controlHover
+	elevation := &controlShadow
 	if active {
-		bg, bd, ink = tint, tint, on
+		bg, bd, ink, hover = onTint, primaryEdge, on, primaryHover
+		elevation = &primaryShadow
 	}
-	return ui.ButtonBase().FocusRing(false).Label(name).OnClick(fn).Style(at(x, y, w, h), s.BorderWidth(1), s.Background(bg), s.Radius(r), s.BorderColor(bd), s.TextColor(ink), s.Shadow(shadow), s.FocusVisible(s.BorderColor(dim)), s.Hover(s.BorderColor(tint)), s.Pressed(s.Scale(.975)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 100 * time.Millisecond}}))
+	return ui.ButtonBase().FocusRing(false).Label(name).OnClick(fn).Style(
+		at(x, y, w, h), s.BorderWidth(1), s.Background(bg), s.Radius(r), s.BorderColor(bd), s.TextColor(ink), elevation.style(),
+		s.Hover(s.Background(hover), s.BorderColor(controlHoverEdge)),
+		s.FocusVisible(s.BorderColor(focusInk)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 150 * time.Millisecond}}))
 }
 func action(name string, x, y, w, h, r float32, active bool, fn func()) {
 	button(name, x, y, w, h, r, active, fn).Children(func() { ui.Text(name).Style(s.FontWeight(600), s.FontSize(12)) })
@@ -100,7 +112,7 @@ func (h *home) dialogLayers() {
 			}
 		})
 		ui.DialogFor(item, func(d *nativeDialog, panel ui.Element) {
-			panel.Label(d.title).Style(s.Width(d.width+24), s.Height(d.height+60), s.Padding(0), s.Background(card), s.Radius(16), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+			panel.Label(d.title).Style(desktopTypography(), s.Width(d.width+24), s.Height(d.height+60), s.Padding(0), s.Background(card), s.Radius(16), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
 				textAt(d.title, 16, 6, d.width-42, 34, 15, 650, txt)
 				action("关闭", d.width-40, 9, 52, 26, 7, false, h.dismiss)
 				ui.Box().Style(at(11, 45, d.width, d.height)).Children(d.body)

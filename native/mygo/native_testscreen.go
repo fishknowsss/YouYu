@@ -149,12 +149,12 @@ func (h *home) testPage() {
 		line := header.Get()
 		_, sum := p.probes(0)
 		running := line[0] == "running"
-		textAt("测试", 1, 0, 47, 29, 16, 680, txt)
+
 		if running {
-			netCell("当前线路", 49, 0, 59, 29, 530, dim)
-			netRoute(line[1], 111, 0, 187, 29, 620, txt)
+			netCell("当前线路", 0, 0, 59, 28, 530, dim)
+			netRoute(line[1], 62, 0, 240, 28, 620, txt)
 		} else {
-			netCell("开启代理后可测各站点连通状态", 52, 0, 325, 29, 500, dim)
+			netCell("开启代理后可测各站点连通状态", 0, 0, 325, 28, 600, softInk)
 		}
 		batch := p.runs[""]
 		caption := "测全部"
@@ -169,12 +169,12 @@ func (h *home) testPage() {
 		if copied.Get() {
 			title = "已复制"
 		}
-		netButton(title, 546, 0, 85, 29, false, sum.tested == 0, func() {
+		netButton(title, 557, 0, 80, 28, false, sum.tested == 0, func() {
 			h.copyText(p.summaryText(h.data.Peek()))
 			copied.Set(true)
 			ui.Current().After(1800*time.Millisecond, func() { copied.Set(false) })
 		})
-		netButton(caption, 638, 0, 81, 29, true, !running || batch == nil && len(p.runs) > 0 || batch != nil && batch.stopping, func() { copied.Set(false); h.siteTest("") }).Tooltip(fmt.Sprintf("测试全部 %d 个站点", len(probeCatalog())))
+		netButton(caption, 645, 0, 74, 28, true, !running || batch == nil && len(p.runs) > 0 || batch != nil && batch.stopping, func() { copied.Set(false); h.siteTest("") }).Tooltip(fmt.Sprintf("测试全部 %d 个站点", len(probeCatalog())))
 	})
 	type bandStatus struct {
 		title, tip string
@@ -185,16 +185,19 @@ func (h *home) testPage() {
 		return bandStatus{title, tip, disabled}
 	}, func(state bandStatus) {
 		title, tip, disabled := state.title, state.tip, state.disabled
-		b := button(title, 424, 0, 115, 29, 8, false, func() { h.nodeBandwidth("") }).Disabled(disabled).Tooltip(tip)
+		b := button(title, 433, 0, 116, 28, 8, false, func() { h.nodeBandwidth("") }).Disabled(disabled).Tooltip(tip)
 		b.Style(s.Gap(5)).Children(func() {
 			if p.bandwidth != nil {
 				ui.Spinner().Style(s.Size(13), s.TextColor(tint))
+			} else {
+				ui.Icon(dashboardMeter).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk))
 			}
 			ui.Text(func() string { return h.bandwidthLabel("") }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(txt))
 		})
 	})
-	surface(0, 36, 719, 479, 15).Children(func() {
-		ui.Box().Style(at(10, 8, 438, 30), s.Background(inset), s.Radius(8))
+	bodyHeight := workspaceHeight() - 140
+	ui.Box().Style(at(0, 34, 719, workspaceHeight()-34)).Children(func() {
+		ui.Box().Style(at(0, 0, 497, 28), s.Background(raised), s.Radius(8))
 		ui.Dynamic(func() {
 			p.sitesChanged.Get()
 			_, sum := p.probes(0)
@@ -204,31 +207,36 @@ func (h *home) testPage() {
 			}
 			values := []string{fmt.Sprint(sum.available), fmt.Sprint(sum.blocked), fmt.Sprint(sum.timeout), fmt.Sprint(sum.failed), fmt.Sprint(sum.ips), avg}
 			for i, title := range []string{"可用", "受限", "超时", "失败", "出口", "平均"} {
-				x := float32(20 + i*65)
+				x := float32(i) * 74.75
 				col := txt
 				if i == 0 {
 					col = netGood
 				} else if i < 4 {
 					col = netBad
 				}
-				netCell(title, x, 8, 28, 30, 520, dim)
-				netCell(values[i], x+31, 8, 68, 30, 670, col)
+				netCell(title, x+10, 0, 28, 28, 500, dim)
+				right := x + 65
+				if i == 5 {
+					right = 485
+				}
+				ui.Row().Style(at(x+36, 0, right-x-36, 28), s.Justify(s.End), s.Align(s.Center)).Children(func() { label(values[i], 12, 600, col) })
 				if i < 5 {
-					ui.Box().Style(at(x+54, 16, 1, 14), s.Background(edge))
+					ui.Box().Style(at(x+74, 7, 1, 14), s.Background(edge))
 				}
 			}
 		})
-		netTabs(456, 8, 251, 30, []string{"全部", "AI", "专项", "国际", "异常"}, filter.Get, filter.Set, false)
-		ui.Box().Style(at(1, 45, 715, 26), s.Background(inset))
+		netTabs(503, 0, 216, 28, []string{"全部", "AI", "专项", "国际", "异常"}, filter.Get, filter.Set, false)
+		surface(0, 34, 719, bodyHeight+26, 16).Children(func() {
+			ui.Box().Style(at(0, 0, 717, 24), s.Background(raised))
+		})
 		for i, name := range []string{"网站", "类型", "状态", "出口 IP", "归属地", "耗时", "策略链"} {
-			netCell(name, []float32{14, 141, 198, 267, 401, 467, 535}[i], 45, 86, 26, 610, dim)
+			netCell(name, []float32{11, 159, 216, 260, 386, 483, 520}[i], 35, 86, 24, 600, dim)
 		}
-		netLineAt(1, 44, 715)
-		netLineAt(1, 71, 715)
+		netLineAt(1, 58, 717)
 		ui.DynamicOn(filter.Get, func(f int) {
 			height := float32(32)
 			if f == 0 {
-				height = 354 / float32(len(probeCatalog()))
+				height = bodyHeight / float32(len(probeCatalog()))
 			}
 			rows := ui.NewMemoFunc(func() []probeRow { p.sitesChanged.Get(); r, _ := p.probes(f); return r }, nil)
 			selected := ui.NewMemo(func() string {
@@ -247,12 +255,12 @@ func (h *home) testPage() {
 			ui.List(rows.Get, func(r probeRow) string { return r.Key }, func(r probeRow, _ ui.ListRow) {
 				selectRow := func() { active.Set(r.Key) }
 				ui.Box().Style(s.Width(s.Fill), s.Height(height)).Children(func() {
-					ui.ButtonBase().Label("查看 "+r.Name).FocusRing(false).Role(ui.RoleRadio).Checked(func() bool { return selected.Get() == r.Key }).OnClick(selectRow).Style(at(6, 0, 665, height), s.Background(func() s.Color {
+					ui.ButtonBase().Label("查看 "+r.Name).FocusRing(false).Role(ui.RoleRadio).Checked(func() bool { return selected.Get() == r.Key }).OnClick(selectRow).Style(at(0, 0, 658, height), s.Background(func() s.Color {
 						if selected.Get() == r.Key {
-							return netSoft
+							return onTint.Alpha(.09)
 						}
 						return s.Transparent
-					}), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(5), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
+					}), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
 						color := netBlue
 						cat := "国际"
 						switch r.Category {
@@ -266,14 +274,21 @@ func (h *home) testPage() {
 							cat = "国内"
 							color = netGood
 						}
-						netCell(r.Name, 7, 0, 117, height-2, 640, txt)
-						netCell(cat, 134, 0, 47, height-2, 600, color)
+						ui.Row().Style(at(9, 0, 129, height-2), s.Align(s.Center)).Children(func() {
+							ui.Text(r.Name).Style(s.FontSize(13), s.FontWeight(600), s.MaxLines(1), s.Ellipsis("…"), s.TextColor(func() s.Color {
+								if selected.Get() == r.Key {
+									return tint
+								}
+								return txt
+							}))
+						})
+						ui.Row().Style(at(144, 0, 48, height-2), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(cat, 12, 600, color) })
 						status, col := r.status()
-						netCell(status, 191, 0, 64, height-2, 620, col)
-						netCell(netDisplay(r.IP), 260, 0, 127, height-2, 540, dim)
-						netCell(netDisplay(r.Region), 394, 0, 60, height-2, 520, dim)
-						netCell(r.duration(), 460, 0, 61, height-2, 540, dim)
-						netRoute(netDisplay(strings.Join(r.Chains, " / ")), 528, 0, 133, height-2, 520, dim)
+						ui.Row().Style(at(200, 0, 50, height-2), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() { ui.Text(status).Style(s.FontSize(12), s.FontWeight(500), s.MaxLines(1), s.TextColor(col)) })
+						netCell(netDisplay(r.IP), 258, 0, 120, height-2, 540, dim)
+						netCell(netDisplay(r.Region), 384, 0, 62, height-2, 520, dim)
+						netCell(r.duration(), 452, 0, 60, height-2, 540, dim)
+						netRoute(netDisplay(strings.Join(r.Chains, " / ")), 518, 0, 134, height-2, 520, dim)
 					})
 					ui.DynamicOn(func() bool { p.sitesChanged.Get(); return p.runs[""] != nil }, func(batch bool) {
 						disabled := func() bool { return r.stopping || batch || header.Get()[0] != "running" }
@@ -284,28 +299,28 @@ func (h *home) testPage() {
 							} else {
 								tip = "取消测试 " + r.Name
 							}
-							ui.ButtonBase().Label(tip).Tooltip(tip).Disabled(disabled).OnClick(func() { h.siteTest(r.Key) }).FocusRing(false).Style(at(676, (height-22)/2, 29, 22), s.Radius(6), s.FocusVisible(s.Background(netSoft))).Children(func() {
+							ui.ButtonBase().Label(tip).Tooltip(tip).Disabled(disabled).OnClick(func() { h.siteTest(r.Key) }).FocusRing(false).Style(at(669, (height-22)/2, 29, 22), s.Radius(6), s.FocusVisible(s.Background(netSoft))).Children(func() {
 								ui.Spinner().Style(s.Size(14), s.TextColor(tint))
 								if !batch {
 									ui.Box().Style(at(12, 8, 5, 5), s.Background(tint), s.Radius(1))
 								}
 							})
 						} else {
-							netIconButton(4, tip, tip, 679, (height-22)/2, 22, tint, func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled)
+							netIconButton(4, tip, tip, 672, (height-22)/2, 22, tint, func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled)
 						}
 					})
-					netLineAt(13, height-1, 690)
+					netLineAt(0, height-1, 717)
 				})
-			}).RowHeight(height).Label("网站分流测试").Style(at(0, 72, 716, 355))
+			}).RowHeight(height).Label("网站分流测试").Style(at(1, 59, 717, bodyHeight))
 			ui.Dynamic(func() {
 				if len(rows.Get()) == 0 {
 					title := "该分类下暂无站点"
 					if f == 4 {
 						title = "当前没有受限或失败站点"
 					}
-					netEmpty(0, 72, 715, 354, title, "", "", nil)
+					netEmpty(1, 59, 717, bodyHeight, title, "", "", nil)
 				}
-				ui.Box().Style(at(10, 431, 697, 40), s.Radius(8), s.Background(inset), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+				ui.Box().Style(at(0, bodyHeight+66, 719, 40), s.Radius(8), s.Background(card), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
 					for _, r := range rows.Get() {
 						if r.Key != selected.Get() {
 							continue
@@ -322,7 +337,7 @@ func (h *home) testPage() {
 							color = netBad
 						}
 						for i, v := range [][2]string{{"选中", r.Name}, {"地址", cmp.Or(r.FinalURL, r.URL)}, {what, netDisplay(cmp.Or(r.Error, rule))}, {"HTTP", status}} {
-							x, w := []float32{10, 119, 395, 626}[i], []float32{98, 265, 222, 58}[i]
+							x, w := []float32{12, 98, 421, 655}[i], []float32{76, 312, 225, 58}[i]
 							ink := txt
 							if i == 2 {
 								ink = color

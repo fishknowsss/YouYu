@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/image/draw"
 	"image"
 	"image/color"
 	"image/png"
@@ -17,29 +18,35 @@ import (
 //go:embed assets/native-logo.png
 var brand []byte
 
-type marks struct{ idle, active, ink *ui.Bitmap }
+type marks struct{ idle, active, ink, small *ui.Bitmap }
 
 var logos = sync.OnceValue(func() marks {
 	img, err := png.Decode(bytes.NewReader(brand))
 	if err != nil {
 		panic(err)
 	}
-	r := img.Bounds()
-	// Downsample once at 2x. The original is 1024px, much larger than the mark.
-	side := min(292, r.Dx())
+	// Filter in premultiplied alpha so the transparent outline cannot
+	// bleed into the ink. The title mark uses its own 2x sample.
+	scale := func(side int) *image.NRGBA {
+		dst := image.NewNRGBA(image.Rect(0, 0, side, side))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
+		return dst
+	}
+	const side = 292
+	b := scale(side)
 	a := image.NewNRGBA(image.Rect(0, 0, side, side))
-	b := image.NewNRGBA(a.Bounds())
+
 	c := image.NewNRGBA(a.Bounds())
 	for y := range side {
 		for x := range side {
-			pixel := color.NRGBAModel.Convert(img.At((x*r.Dx()+r.Dx()/2)/side, (y*r.Dy()+r.Dy()/2)/side)).(color.NRGBA)
+			pixel := b.NRGBAAt(x, y)
 			v := uint8(min(255., (.2126*float64(pixel.R)+.7152*float64(pixel.G)+.0722*float64(pixel.B))*1.02))
 			a.SetNRGBA(x, y, color.NRGBA{v, v, v, uint8(.62 * float64(pixel.A))})
-			b.SetNRGBA(x, y, pixel)
+
 			c.SetNRGBA(x, y, color.NRGBA{217, 173, 248, pixel.A})
 		}
 	}
-	return marks{ui.NewBitmap(a), ui.NewBitmap(b), ui.NewBitmap(c)}
+	return marks{ui.NewBitmap(a), ui.NewBitmap(b), ui.NewBitmap(c), ui.NewBitmap(scale(46))}
 })
 
 func (h *home) initMotion() {
@@ -138,7 +145,7 @@ type pose struct{ x, y, w, h, angle float32 }
 
 func (h *home) mark(pro bool) pose {
 	if pro {
-		return pose{174.5, 27, 22, 22, 0}
+		return pose{174.5, titleBarHeight() / 2, 23, 23, 0}
 	}
 	if hasNativeSource(h.data.Peek()) || h.data.Peek().Status == "failed" || h.data.Peek().Status == "running" {
 		return pose{190, 170, 146, 146, 0}
@@ -304,7 +311,7 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 			q.logo(p, brands.idle, 1-a)
 			q.logo(p, brands.active, a)
 		} else {
-			q.logo(p, brands.active, 1)
+			q.logo(p, brands.small, 1)
 		}
 		return
 	}

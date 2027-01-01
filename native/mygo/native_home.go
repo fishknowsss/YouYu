@@ -53,6 +53,7 @@ var homes sync.Map
 
 func nativeMainEnabled() bool { return !verifyWindow && os.Getenv("YOUYU_NATIVE_UI") == "1" }
 func newNativeHome(d *biz.AppSnapshot, pro bool) *home {
+	registerMainFonts()
 	ctx, cancel := context.WithCancel(context.Background())
 	return &home{initial: d, aim: pro, ctx: ctx, cancel: cancel}
 }

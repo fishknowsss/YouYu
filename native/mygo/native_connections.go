@@ -440,11 +440,13 @@ func (h *home) connectionsPage() {
 			m.poll()
 		}
 	})
-	surface(0, 0, 719, 515, 16).Children(func() {
+	surface(0, 0, 719, workspaceHeight(), 16).Children(func() {
+		ui.Box().Style(at(0, 0, 717, 43), s.Background(raised))
+		netLineAt(0, 42, 717)
 		rows := ui.NewMemoFunc(func() []liveLink { return filterLinks(m.frame.Get(), m.filter.Get(), m.search.Get(), m.order.Get()) }, nil)
 		m.rules = ui.NewMemoFunc(func() []biz.UserRule { return h.data.Get().UserRules }, slices.Equal[[]biz.UserRule])
 		rules := ui.NewMemoFunc(func() []biz.UserRule { return filterRules(m.rules.Get(), m.ruleSearch.Get()) }, slices.Equal[[]biz.UserRule])
-		netTabs(12, 12, 249, 34, []string{"活动连接", "自定义规则"}, m.tab.Get, m.tab.Set, false, func(i int) string {
+		netTabs(12, 5, 244, 32, []string{"活动连接", "自定义规则"}, m.tab.Get, m.tab.Set, false, func(i int) string {
 			var matched, total int
 			var filtered bool
 			if i == 0 {
@@ -464,14 +466,14 @@ func (h *home) connectionsPage() {
 				m.customRules(rules)
 				return
 			}
-			netSearch(m.search, "筛选连接", "域名、规则、节点或进程", 277, 13, 202)
-			netTabs(485, 12, 132, 34, []string{"全部", "代理", "直连"}, m.filter.Get, m.filter.Set, false)
+			netSearch(m.search, "筛选连接", "域名、规则、节点或进程", 301, 5, 180)
+			netTabs(487, 5, 132, 32, []string{"全部", "代理", "直连"}, m.filter.Get, m.filter.Set, false)
 			ui.DynamicOn(m.closing.Get, func(closing bool) {
 				title := "全部断开"
 				if closing {
 					title = "断开中"
 				}
-				netButton(title, 623, 13, 82, 32, false, closing, func() {
+				netButton(title, 625, 5, 80, 32, false, closing, func() {
 					f := m.frame.Peek()
 					if f == nil || len(f.rows) == 0 {
 						return
@@ -481,7 +483,7 @@ func (h *home) connectionsPage() {
 						note += "筛选之外的连接也会断开。"
 					}
 					h.confirm("断开全部连接？", note+"正在进行的下载或通话可能中断，代理会继续运行。", "全部断开", func() { m.disconnect("") })
-				}).Disabled(func() bool { f := m.frame.Get(); return closing || f == nil || len(f.rows) == 0 })
+				}).Style(s.Background(dual("#faebf1", "#452637")), s.BorderColor(netBad.Alpha(.16))).Disabled(func() bool { f := m.frame.Get(); return closing || f == nil || len(f.rows) == 0 })
 			})
 			m.table(rows)
 		})
@@ -510,7 +512,10 @@ func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 	}, func(state int) {
 		switch state {
 		case 1:
-			netEmpty(0, 50, 719, 454, "代理未启动", "前往首页启动代理后，可实时查看与管理活动连接", "前往首页", func() { m.h.openPage(0) })
+			ui.ButtonBase().Label("前往首页").FocusRing(false).OnClick(func() { m.h.openPage(0) }).Style(at(208, (workspaceHeight()+41)/2-25, 301, 50), s.Direction(s.Vertical), s.Gap(7), s.Radius(8), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() {
+				label("代理未启动", 13, 600, dim)
+				label("前往首页启动代理后，可实时查看与管理活动连接", 12, 500, dim)
+			})
 		case 2:
 			netEmpty(0, 50, 719, 454, "没有匹配的连接", "", "清除筛选", func() { m.filter.Set(0); m.search.Set("") })
 		case 3:

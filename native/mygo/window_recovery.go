@@ -101,6 +101,9 @@ func (d *Desktop) rendererReady(mounted bool) {
 		}
 	}
 	if mounted {
+		if !verifyWindow && d.main != nil && d.main.Page() != nil && dataDir != "" {
+			d.importNodeViewOnce.Do(func() { go d.importNodeView(d.main, dataDir) })
+		}
 		if pending := d.pendingSnapshot; pending != nil {
 			d.pendingSnapshot = nil
 			d.notifySnapshot(*pending)

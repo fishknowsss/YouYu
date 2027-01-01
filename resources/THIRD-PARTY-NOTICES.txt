@@ -186,10 +186,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Bundled fonts (SIL Open Font License 1.1)
 
-1. Inter Variable 4.1 (InterVariable.woff2, macOS, Windows, and web demo)
+1. Inter Variable 4.1 (InterVariable.woff2 and its unpacked InterVariable.ttf, macOS, Windows, and web demo)
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
-2. YouYu Sans SC (YouYuSansSC.woff2, Windows desktop offline CJK subset)
+2. YouYu Sans SC (YouYuSansSC.woff2 and its unpacked YouYuSansSC.ttf, Windows desktop offline CJK subset)
 Modified variable weight subset (wght 400-700, common Simplified/Traditional
 Chinese, punctuation, and ASCII) derived from Noto Sans SC / Source Han Sans SC
 Variable v2.004 (https://github.com/google/fonts/tree/main/ofl/notosanssc),

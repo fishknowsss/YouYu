@@ -114,7 +114,12 @@ func hasNativeSource(d *biz.AppSnapshot) bool {
 	}
 	return false
 }
-func (h *home) updateSubscription() {
+func (h *home) updateSubscription() { h.refreshSubscription(false) }
+func (h *home) refreshSubscription(connect bool) {
+	var args []any
+	if connect {
+		args = []any{"start"}
+	}
 	if !hasNativeSource(h.data.Peek()) {
 		h.editSubscription("")
 		return
@@ -138,7 +143,7 @@ func (h *home) updateSubscription() {
 			}
 		}
 		h.notify(message)
-	})
+	}, args...)
 }
 func (h *home) settingsSubscriptions() {
 	editor := h.preferences().editor
@@ -150,10 +155,16 @@ func (h *home) settingsSubscriptions() {
 		settingsText(func() string {
 			profiles, _ := subscriptionProfiles(h.data.Get())
 			return fmt.Sprintf("订阅配置（%d）", len(profiles))
-		}, 20, 62, 264, 32, 14, 600, txt)
+		}, 20, 60, 264, 32, 13, 500, dim)
 		for i, name := range []string{"导入 YAML", "粘贴节点", "新增订阅"} {
 			kind := []string{"yaml", "manual", "url"}[i]
-			settingsAction(name, 408+float32(i)*99, 62, 93, i == 2, func() { h.openSubscriptionDraft(biz.SubscriptionProfile{Kind: kind}) }).Disabled(h.settingLocked)
+			button(name, []float32{426, 525, 615}[i], 60, []float32{91, 82, 82}[i], 32, 8, i == 2, func() { h.openSubscriptionDraft(biz.SubscriptionProfile{Kind: kind}) }).Disabled(h.settingLocked).Children(func() {
+				if i == 2 {
+					label(name, 13, 600, on)
+				} else {
+					label(name, 13, 500, softInk)
+				}
+			})
 		}
 		ui.DynamicOnFunc(h.data.Get, func(d *biz.AppSnapshot) {
 			profiles, active := subscriptionProfiles(d)
@@ -171,12 +182,12 @@ func (h *home) settingsSubscriptions() {
 			ui.List(profiles, func(p biz.SubscriptionProfile) string { return p.ID }, func(p biz.SubscriptionProfile, _ ui.ListRow) {
 				current := p.ID == active
 				confirming := func() bool { return pendingDelete.Get() == p.ID }
-				box := surface(0, 1, 674, 66, 11).Style(s.Background(func() s.Color {
+				box := surface(0, 0, 677, 59, 12).Style(s.Background(func() s.Color {
 					if confirming() {
 						return dual("#fff1f3", "#432331")
 					}
 					if current {
-						return dual("#f1edf9", "#30283f")
+						return activeNodeFill
 					}
 					return card
 				}), s.BorderColor(func() s.Color {
@@ -184,7 +195,7 @@ func (h *home) settingsSubscriptions() {
 						return settingsDanger.Alpha(.45)
 					}
 					if current {
-						return tint.Alpha(.45)
+						return activeNodeEdge
 					}
 					return edge
 				}))
@@ -194,14 +205,14 @@ func (h *home) settingsSubscriptions() {
 					}
 				})
 				box.Children(func() {
-					ui.Row().Style(at(13, 7, 418, 21), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Row().Style(at(14, 10, 418, 18), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Text(p.Name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(txt), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…")).TooltipTruncated()
 						tag := func(name string, active bool) {
 							bg, ink := card, dim
 							if active {
-								bg, ink = tint, on
+								bg, ink = onTint, on
 							}
-							ui.Row().Style(s.NoShrink(true), s.Padding(1, 6), s.Background(bg), s.BorderColor(edge), s.BorderWidth(1), s.Radius(6), s.Align(s.Center)).Children(func() { label(name, 12, 500, ink) })
+							ui.Row().Style(s.NoShrink(true), s.Padding(0, 6), s.Height(18), s.Background(bg), s.BorderColor(edge), s.BorderWidth(1), s.Radius(9), s.Align(s.Center)).Children(func() { label(name, 12, 600, ink) })
 						}
 						tag(map[string]string{"url": "订阅", "manual": "节点", "yaml": "YAML"}[p.Kind], false)
 						if p.AllowLocal {
@@ -216,7 +227,7 @@ func (h *home) settingsSubscriptions() {
 						info = d.SubscriptionUserinfo
 					}
 					meta := subscriptionMeta(p, info)
-					settingsText(settingHint(meta), 13, 30, 424, 19, 12, 400, dim).Tooltip(meta)
+					settingsText(settingHint(meta), 14, 31, 424, 16, 12, 500, dim).Tooltip(meta)
 					if info != nil && info.Total != nil && *info.Total > 0 {
 						left := max(0, *info.Total-subscriptionBytesUsed(info))
 						ratio := float32(left) / float32(*info.Total)
@@ -227,7 +238,7 @@ func (h *home) settingsSubscriptions() {
 						case ratio < .5:
 							ink = dual("#996321", "#edbf73")
 						}
-						ui.Box().Style(at(13, 53, 220, 4), s.Background(ink.Alpha(.18)), s.Radius(2)).Children(func() {
+						ui.Box().Style(at(14, 50, 220, 4), s.Background(ink.Alpha(.18)), s.Radius(2)).Children(func() {
 							if left > 0 {
 								ui.Box().Style(at(0, 0, max(2, 220*ratio), 4), s.Background(ink), s.Radius(2))
 							}
@@ -260,28 +271,28 @@ func (h *home) settingsSubscriptions() {
 								h.operation("selectSubscriptionProfile", h.settingsResult("已切换"), p.ID)
 							}).Label("启用 " + p.Name).Disabled(func() bool { return h.busy.Get() != "" || deleting.Get() })
 						}
-						settingsAction("编辑", 532, 16, 60, false, func() { h.editSubscription(p.ID) }).Label("编辑 " + p.Name).Disabled(locked)
+						button("编辑 "+p.Name, 569, 15.5, 43, 26, 6, false, func() { h.editSubscription(p.ID) }).Disabled(locked).Children(func() { label("编辑", 12, 500, softInk) })
 						if p.ID != "legacy-local" {
-							settingsAction("删除", 600, 16, 60, false, func() { pendingDelete.Set(p.ID) }).Label("删除 " + p.Name).Style(s.TextColor(settingsDanger)).Disabled(locked)
+							button("删除 "+p.Name, 618, 15.5, 43, 26, 6, false, func() { pendingDelete.Set(p.ID) }).Disabled(locked).Children(func() { label("删除", 12, 500, settingsDanger) })
 						}
 					})
 				})
-			}).RowHeight(72).Style(at(20, 105, 679, 329))
+			}).RowHeight(67).Style(at(20, 100, 681, workspaceHeight()-180))
 		}, func(left, right *biz.AppSnapshot) bool {
 			return left.ActiveSubscriptionID == right.ActiveSubscriptionID && left.SubscriptionURL == right.SubscriptionURL &&
 				reflect.DeepEqual(left.Subscriptions, right.Subscriptions) && reflect.DeepEqual(left.SubscriptionDiff, right.SubscriptionDiff) &&
 				reflect.DeepEqual(left.SubscriptionUserinfo, right.SubscriptionUserinfo)
 		})
 	})
-	textAt("后台刷新", 20, 439, 360, 20, 12, 600, dim)
-	h.settingsChoices("subscriptionRefreshIntervalHours", "后台刷新", []string{"关闭", "6h", "12h", "24h"}, []any{0, 6, 12, 24}, 20, 464, 419)
+	textAt("后台刷新", 20, workspaceHeight()-70, 360, 14, 12, 600, dim)
+	h.settingsChoices("subscriptionRefreshIntervalHours", "后台刷新", []string{"关闭", "6h", "12h", "24h"}, []any{0, 6, 12, 24}, 20, workspaceHeight()-52, 417)
 	settingsText(func() string {
 		if h.setting("mode") == "rule" {
 			return "规则来源（广告拦截和 AI 分流需智能规则）"
 		}
 		return "规则来源（切到规则模式后生效）"
-	}, 451, 439, 248, 20, 12, 600, dim)
-	h.settingsChoices("ruleProfile", "规则来源", []string{"智能规则", "机场规则"}, []any{"ruleset", "subscription"}, 451, 464, 248)
+	}, 449, workspaceHeight()-70, 248, 14, 12, 600, dim)
+	h.settingsChoices("ruleProfile", "规则来源", []string{"智能规则", "机场规则"}, []any{"ruleset", "subscription"}, 449, workspaceHeight()-52, 248)
 }
 
 func subscriptionBytesUsed(info *biz.SubscriptionUserinfo) int64 {

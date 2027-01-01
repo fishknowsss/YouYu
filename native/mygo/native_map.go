@@ -142,7 +142,7 @@ func (h *home) routeMap() {
 				arcs = append(arcs, routeArc(l, len(arcs)))
 			}
 		}
-		ui.ButtonBase().Label("网络概览").OnClick(h.networkDetails).Style(at(163, 133, 415, 181), s.BorderWidth(1), s.BorderColor(edge), s.Radius(16), s.Overflow(s.Clip), s.Shadow(shadow), ui.LiveOpacity(h.fading(133)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
+		ui.ButtonBase().Label("网络概览").OnClick(h.networkDetails).Style(at(163, 133, 415, 181), s.BorderWidth(1), s.BorderColor(edge), s.Radius(16), s.Overflow(s.Clip), controlShadow.style(), ui.LiveOpacity(h.fading(133)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
 			ui.Box().Style(at(0, 0, 413, 179), s.Radius(15)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 				drawMap(p, r, arcs, v.running)
 			}).Cache()

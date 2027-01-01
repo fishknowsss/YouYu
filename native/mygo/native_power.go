@@ -80,6 +80,9 @@ func easyMode(d *biz.AppSnapshot) string {
 	}
 	return "规则"
 }
+
+var easyOff = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.75v8.5"/><path d="M6.4 6.7a8 8 0 1 0 11.2 0"/></svg>`))
+
 func (h *home) easyPower() {
 	ui.ButtonBase().Label("连接开关").Disabled(func() bool { return h.powerAction() == "" }).OnHover(func(v bool) { h.hovered.Set(v) }).OnPress(func(v bool) {
 		if v {
@@ -87,10 +90,10 @@ func (h *home) easyPower() {
 		} else {
 			h.press.Set(1)
 		}
-	}).OnClick(h.power).Style(at(108, 90, 164, 204), s.Radius(20), s.FocusVisible(s.BorderWidth(1), s.BorderColor(dim))).Children(func() {
+	}).OnClick(h.power).Style(at(128, 101, 124, 138), s.Radius(8), s.FocusVisible(s.BorderWidth(1), s.BorderColor(dim))).Children(func() {
 		ui.DynamicOn(h.phase, func(phase string) {
 			start := ui.Current().Now()
-			ui.Box().Style(at(70, 176, 24, 24)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(at(50, 165, 24, 24)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 				ms := float32(p.Now().Sub(start)) / float32(time.Millisecond)
 				animate := !p.Preferences().ReduceMotion && h.visible.Peek()
 				progress := func(duration float32) float32 {
@@ -114,6 +117,10 @@ func (h *home) easyPower() {
 						}
 					}
 					p.StrokePath(&path, 2, c)
+				}
+				if phase == "stopped" {
+					p.Icon(easyOff, ui.Rect{X: r.X - 1.44, Y: r.Y - 1.44, W: 26.88, H: 26.88}, dual("#5d556b", "#afa8be"))
+					return
 				}
 				switch phase {
 				case "starting":

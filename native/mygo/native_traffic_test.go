@@ -125,7 +125,7 @@ func TestNativeNetworkUsage(t *testing.T) {
 	}
 	n.SetDark(true)
 	n.SetScale(1.25)
-	n.ClickAt(ui.Point{X: 163 + 84 + 614*8.5/24, Y: 69 + 143})
+	n.ClickAt(ui.Point{X: 163 + 235 + 465*8.5/24, Y: 69 + 143})
 	n.Advance(100 * time.Millisecond)
 	if q.Hour == nil || *q.Hour != 8 {
 		t.Fatalf("hour query: %+v %v", q, n.Texts())

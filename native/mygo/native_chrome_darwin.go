@@ -198,7 +198,24 @@ func setMainContentBounds(w *mygo.Window, b mygo.Rectangle)            { w.SetCo
 func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
 func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }
 
-func nativeInputPending() bool            { return false }
+func nativeInputPending() bool {
+	// Peek without taking the event from the owning window. Never hold
+	// the spring for a sustained press, a drag or another application.
+	sel := objc.RegisterName
+	if objc.ID(objc.GetClass("NSEvent")).Send(sel("pressedMouseButtons"))&1 == 0 {
+		return false
+	}
+	app := objc.ID(objc.GetClass("NSApplication")).Send(sel("sharedApplication"))
+	key := app.Send(sel("keyWindow"))
+	if key == 0 {
+		return false
+	}
+	past := objc.ID(objc.GetClass("NSDate")).Send(sel("distantPast"))
+	mode := objc.ID(objc.GetClass("NSString")).Send(selStringWithUTF8, "kCFRunLoopDefaultMode")
+	event := app.Send(sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), uint64(1<<1), past, mode, uintptr(0))
+	return event != 0 && event.Send(sel("window")) == key
+}
+
 func mainWindowSnapped(*mygo.Window) bool { return false }
 
 func presentMainWindow(w *mygo.Window, inactive bool) {

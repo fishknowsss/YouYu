@@ -35,7 +35,7 @@ func (h *home) ruleRouting() bool {
 }
 func (h *home) settingsNetwork() {
 	const rowHeight = 48
-	settingsGroup(59, 8*rowHeight+2, func() {
+	settingsGroup(60, 8*rowHeight+2, func() {
 		toggle := func(i float32, key, name string, detail func() string, disabled ...func() bool) {
 			settingsRow(i*rowHeight, rowHeight, name, detail, func() { h.settingsToggle(key, name, 206, 4, disabled...) })
 		}
@@ -125,7 +125,7 @@ func (h *home) settingsNetwork() {
 
 func (h *home) settingsAdvanced() {
 	busy := func() bool { return h.busy.Get() != "" }
-	settingsGroup(59, 186, func() {
+	settingsGroup(60, 186, func() {
 		aiName := func() string {
 			switch h.setting("aiExit") {
 			case "fixed":
@@ -188,17 +188,17 @@ func (h *home) settingsAdvanced() {
 		})
 		settingsRow(139.5, 46.5, "自动故障切换", settingHint("自动节点复测失败时，换一条可用线路"), func() { h.settingsToggle("autoFailover", "自动故障切换", 206, 4) })
 	})
-	settingsGroup(253, 94, func() {
-		settingsRow(0, 47, "测速目标", settingHint("双源会同时测试 Google 和 Cloudflare"), func() {
+	settingsGroup(254, 94, func() {
+		settingsRow(0, 46, "测速目标", settingHint("双源会同时测试 Google 和 Cloudflare"), func() {
 			h.settingsChoices("delayTestTarget", "测速目标", []string{"双源", "Google", "Cloudflare"}, []any{"auto", "gstatic", "cloudflare"}, 0, 0, 248)
 		})
-		settingsRow(47, 47, "测速超时", settingHint("单次延迟测试的最长等待时间"), func() {
+		settingsRow(46, 46, "测速超时", settingHint("单次延迟测试的最长等待时间"), func() {
 			h.settingsChoices("delayTestTimeoutMs", "测速超时", []string{"1.5 秒", "2 秒", "3 秒", "5 秒"}, []any{1500, 2000, 3000, 5000}, 0, 0, 248)
 		})
 	})
-	settingsGroup(355, 144, func() {
-		settingsRow(0, 48, "流量嗅探", settingHint("从流量中识别域名，以便按域名分流"), func() { h.settingsToggle("snifferEnabled", "流量嗅探", 206, 4) })
-		settingsRow(48, 48, "系统 DNS 回退", settingHint("直连时优先使用系统 DNS，适合校园网和公司内网"), func() { h.settingsToggle("dnsSystemFallback", "系统 DNS 回退", 206, 4) })
+	settingsGroup(356, workspaceHeight()-374, func() {
+		settingsRow(0, 46, "流量嗅探", settingHint("从流量中识别域名，以便按域名分流"), func() { h.settingsToggle("snifferEnabled", "流量嗅探", 206, 4) })
+		settingsRow(46, 46, "系统 DNS 回退", settingHint("直连时优先使用系统 DNS，适合校园网和公司内网"), func() { h.settingsToggle("dnsSystemFallback", "系统 DNS 回退", 206, 4) })
 		h.settingsPort()
 	})
 }
@@ -376,7 +376,7 @@ func (h *home) settingsPort() {
 			h.savePreference("customMixedPort", int(n))
 		}
 	}
-	settingsRow(96, 48, "监听端口", func() string {
+	settingsRow(92, workspaceHeight()-468, "监听端口", func() string {
 		if message.Get() != "" {
 			return message.Get()
 		}
@@ -403,9 +403,14 @@ func (h *home) settingsPort() {
 			if i == 0 && actual() != 0 {
 				h.savePreference("customMixedPort", 0)
 			}
-		}, 0, 0, 119, 32, false).Disabled(func() bool { return h.busy.Get() != "" })
+		}, 0, 0, 128, 32, false).Style(s.Left(func() float32 {
+			if p.custom.Get() {
+				return 0
+			}
+			return 120
+		})).Disabled(func() bool { return h.busy.Get() != "" })
 		ui.Show(p.custom, func() {
-			ui.TextInput(p.port).MaxLength(5).OnChange(func() { message.Set("") }).OnSubmit(apply).Label("自定义端口").Style(settingsInput(125, 0, 66, 32)).Disabled(func() bool { return h.busy.Get() != "" })
+			ui.TextInput(p.port).MaxLength(5).OnChange(func() { message.Set("") }).OnSubmit(apply).Label("自定义端口").Style(settingsInput(133, 0, 58, 32)).Disabled(func() bool { return h.busy.Get() != "" })
 			settingsAction("应用", 196, 0, 52, true, apply).Disabled(func() bool { return h.busy.Get() != "" || p.port.Get() == "" || p.port.Get() == strconv.Itoa(actual()) })
 		})
 		ui.Show(func() bool { return !p.custom.Get() && live() > 0 }, func() {

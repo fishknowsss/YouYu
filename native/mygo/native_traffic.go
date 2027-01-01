@@ -200,7 +200,7 @@ func (p *usagePage) overview() {
 	empty := ui.NewMemo(func() bool { r := p.current.Get(); return r != nil && r.data != nil && len(r.data.Apps) == 0 })
 	surface(0, 0, 719, 210, 16).Style(s.Height(func() float32 {
 		if empty.Get() {
-			return 515
+			return workspaceHeight()
 		}
 		return 210
 	})).Children(func() {
@@ -215,10 +215,10 @@ func (p *usagePage) overview() {
 			ui.ButtonBase().Label("统计内容").Tooltip(note).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("代理流量").OnClick(func() {})
 				m.Item("本机汇总（含直连）").OnClick(p.openArchive)
-			}).Style(at(10, 13, 89, 32), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() { label("代理流量  ﹀", 14, 650, txt) })
+			}).Style(at(12, 14, 85, 32), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() { label("代理流量  ﹀", 14, 650, txt) })
 		})
 		ui.DynamicOn(func() bool { return p.h.data.Get().ActiveSubscriptionID == "" }, func(disabled bool) {
-			netTabs(108, 13, 124, 32, []string{"本订阅", "全部"}, func() int {
+			netTabs(111, 14, 124, 32, []string{"本订阅", "全部"}, func() int {
 				if p.owner.Get() != "" {
 					return 0
 				}
@@ -235,7 +235,7 @@ func (p *usagePage) overview() {
 			}
 			return "今天"
 		}, func(first string) {
-			netTabs(472, 13, 228, 32, []string{first, "7 天", "30 天", "累计"}, func() int {
+			netTabs(471, 14, 228, 32, []string{first, "7 天", "30 天", "累计"}, func() int {
 				q := p.selection.Get()
 				if q.day != "" || q.from != "" {
 					return 0

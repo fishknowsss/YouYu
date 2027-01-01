@@ -62,15 +62,21 @@ func (b usageBar) label(hourly bool) string {
 
 var usageUp = dual("#087b63", "#51d8ac")
 
-func usagePair(b usageBar, x, y float32) {
-	for i, n := range []int64{b.down, b.up} {
-		col := []s.Color{tint, usageUp}[i]
-		x0 := x + float32(i)*111
-		ui.Box().Style(at(x0, y+10, 7, 7), s.Radius(4), s.Background(col))
-		netCell([]string{"下载", "上传"}[i], x0+12, y, 28, 27, 500, dim)
-		netCell(netAmount(n), x0+42, y, 67, 27, 640, txt)
-	}
+func usageNumber(n int64, x, y, w, height, size float32, ink s.Color) {
+	ui.Row().Style(at(x, y, w, height), s.Align(s.Center), s.Justify(s.End), s.Overflow(s.Clip)).Children(func() {
+		label(dashboardBytes(n), size, 600, ink)
+	})
 }
+func usagePair(b usageBar, x, y float32) {
+	ui.Row().Style(at(x, y, 227, 27), s.Align(s.Center), s.Justify(s.End), s.Gap(6)).Children(func() {
+		for i, n := range []int64{b.down, b.up} {
+			ui.Box().Style(s.Size(8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[i]))
+			label([]string{"下载", "上传"}[i], 12, 500, dim)
+			label(dashboardBytes(n), 12, 600, txt)
+		}
+	})
+}
+
 func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 	bars, peak := usageBuckets(data.Timeline)
 	if len(bars) == 0 {
@@ -79,7 +85,7 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 	hourly := q.date(data.Today) != ""
 	summary := usageTotal(data.Apps)
 	caption := usageTick(bars[0].first) + " – " + usageTick(bars[len(bars)-1].last)
-	summaryTop := float32(53)
+	summaryTop := float32(70)
 	if hourly || q.from != "" {
 		summaryTop = 80
 	}
@@ -99,18 +105,32 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 				title = usageTick(b.first) + " – " + usageTick(b.last)
 			}
 		}
-		textAt(title, 17, summaryTop, 124, 27, 13, 580, dim)
-		textAt(netAmount(b.up+b.down), 145, summaryTop, 216, 27, 19, 690, txt)
-		usagePair(b, 477, summaryTop)
+		textAt(title, 18, summaryTop, 157, 18, 12, 500, dim)
+		value := dashboardBytes(b.up + b.down)
+		size := float32(26)
+		if len(value) > 7 {
+			size = 22
+		}
+		textAt(value, 18, summaryTop+20, 159, 36, size, 700, txt)
+		for k, n := range []int64{b.down, b.up} {
+			y := summaryTop + 62 + float32(k)*25
+			ui.Box().Style(at(18, y+9, 8, 8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[k]))
+			textAt([]string{"下载", "上传"}[k], 32, y, 38, 26, 12, 600, dim)
+			usageNumber(n, 70, y, 83, 26, 13, txt)
+		}
 	})
-	top := summaryTop + 37
-	const left, width, bottom = float32(83), float32(614), float32(171)
+	top := summaryTop + 1
+	const left, width, bottom = float32(234), float32(465), float32(168)
 	height := bottom - top
 	dx := width / float32(len(bars))
 	for i, v := range []int64{int64(peak), int64(peak / 2), 0} {
-		netCell(netAmount(v), 17, top+float32(i)*height/2-9, 64, 18, 500, dim)
+		title := netAmount(v)
+		if v == 0 {
+			title = "0"
+		}
+		ui.Row().Style(at(161, top+float32(i)*height/2-9, 63, 18), s.Align(s.Center), s.Justify(s.End)).Children(func() { label(title, 12, 500, dim) })
 	}
-	colors := []s.Color{tint, usageUp}
+	colors := []s.Color{downloadColor, uploadColor}
 	ordinate := func(b usageBar, k int) float32 {
 		n := b.down
 		if k == 1 {
@@ -141,7 +161,7 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 				}
 				prev = y
 			}
-			paint.StrokePath(&path, 2.2, c)
+			paint.StrokePath(&path, 2, c)
 			path.LineTo(r.X+width-dx/2, r.Y+height).LineTo(r.X+dx/2, r.Y+height).Close()
 			paint.FillPath(&path, c.Alpha(.065))
 		}

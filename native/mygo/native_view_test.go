@@ -63,7 +63,11 @@ func TestNativeHome(t *testing.T) {
 			click := func(x, y float32) { tt.ClickAt(ui.Point{X: x, Y: y}) }
 			toggle := func(pro bool) {
 				if runtime.GOOS == "windows" {
-					click(55, 26)
+					if pro {
+						click(711, 26)
+					} else {
+						click(55, 26)
+					}
 				} else if pro {
 					click(845, 26)
 				} else {
@@ -135,6 +139,26 @@ func TestNativeHome(t *testing.T) {
 					t.Fatal("filter")
 				}
 				capture("search")
+				for _, layout := range []string{"网格", "列表"} {
+					if err := tt.Click(layout); err != nil {
+						t.Fatal(err)
+					}
+					tt.Advance(240 * time.Millisecond)
+					test, ok := tt.Find("测速 " + snap.CurrentNode)
+					bandwidth, bok := tt.Find("带宽 " + snap.CurrentNode)
+					name, nok := tt.Find(snap.CurrentNode)
+					if !ok || !bok || !nok || test.X+test.W > bandwidth.X+.1 || test.W < 70 || bandwidth.W < 90 || bandwidth.X+bandwidth.W > 882 {
+						t.Fatalf("%s metrics overlap or outside workspace: %v %v", layout, test, bandwidth)
+					}
+					if layout == "网格" {
+						if name.Y+name.H > test.Y || name.X > 510 {
+							t.Fatalf("grid cell clipped or inline: %v %v", name, test)
+						}
+						capture("grid")
+					} else if name.X+name.W > test.X {
+						t.Fatal("list did not return to single row")
+					}
+				}
 				click(65, 84)
 				tt.Frame()
 			}
@@ -241,6 +265,9 @@ func TestNativeRepeatedReversals(t *testing.T) {
 			x := width - 55
 			if runtime.GOOS == "windows" {
 				x = 55
+				if h.pro.Peek() {
+					x = width - 189
+				}
 			}
 			tt.ClickCount(ui.Point{X: x, Y: 26}, 2)
 			tt.Advance(1400 * time.Millisecond)

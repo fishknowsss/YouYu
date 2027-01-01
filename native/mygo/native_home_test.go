@@ -202,3 +202,88 @@ func TestNativeFilteredProbeSession(t *testing.T) {
 		t.Fatal("late progress resurrected canceled batch")
 	}
 }
+
+func TestNativeOfflineRefreshIntent(t *testing.T) {
+	d := biz.AppSnapshot{Status: "stopped", SubscriptionURL: "http://127.0.0.1/local", Nodes: []biz.ProxyNode{{Name: "Local"}}}
+	h := newNativeHome(&d, true)
+	defer h.cancel()
+	var id, canceled string
+	var complete func(any, error)
+	h.dispatch = func(method string, args []any, done func(any, error)) {
+		switch method {
+		case "updateSubscription":
+			payload, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = biz.ParseWindowRequest(method, payload); err != nil {
+				t.Fatal(err)
+			}
+			if len(args) != 2 || args[1] != "start" {
+				t.Fatalf("missing start intent: %v", args)
+			}
+			id = args[0].(biz.OperationRequest).RequestID
+			complete = done
+		case "cancelOperation":
+			canceled = args[0].(string)
+			complete(d, nil)
+			done(nil, nil)
+		default:
+			t.Fatal("unexpected", method)
+		}
+	}
+	tt := ui.NewTester(h.view, 900, 600)
+	defer tt.Close()
+	tt.Frame()
+	for _, label := range []string{"节点", "启动并更新", "取消更新"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(100 * time.Millisecond)
+	}
+	if id == "" || id != canceled {
+		t.Fatal("unmatched cancel")
+	}
+	tt.Frame()
+	if !tt.HasExactText("启动并更新") || !tt.HasExactText("离线预选，下次连接生效") {
+		t.Fatal("did not return to offline preview")
+	}
+}
+
+func TestNativeNodePreferencesImport(t *testing.T) {
+	dir := t.TempDir()
+	key := biz.RegionGroups()[0].Key
+	importStoredView(dir, `{"grid":true,"delay":true,"groups":{"local":"favorites:all","office":"favorites:`+key+`","missing":"unknown"}}`)
+	p := biz.LoadNodeViewPreferences(dir)
+	if !p.Grid || !p.SortByDelay || len(p.Filters) != 2 || !p.Filters[""].Favorites || p.Filters["office"] != (biz.NodeViewFilter{Favorites: true, Region: key}) {
+		t.Fatalf("bad import: %+v", p)
+	}
+	p.Grid = false
+	if err := p.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	importStoredView(dir, `{"grid":true}`)
+	if next := biz.LoadNodeViewPreferences(dir); next.Grid || !next.SortByDelay {
+		t.Fatal("overwrote native choice")
+	}
+}
+
+func TestNativeNodeOrdering(t *testing.T) {
+	n := nativeNodes{group: ui.NewSignal(""), favorites: ui.NewSignal(false), sorted: ui.NewSignal(false), revision: ui.NewSignal(0)}
+	nodes := []biz.ProxyNode{{Name: "a", Delay: 1, Unstable: true}, {Name: "b", Favorite: true}, {Name: "c", TestState: "failed"}, {Name: "d", Favorite: true, Delay: 34}, {Name: "e", Delay: 34}}
+	check := func(order string) {
+		t.Helper()
+		var got string
+		for _, x := range n.filter(nodes, "") {
+			got += x.Name
+		}
+		if got != order {
+			t.Fatalf("got %s want %s", got, order)
+		}
+	}
+	check("bdace")
+	n.sorted.Set(true)
+	check("deabc")
+	n.favorites.Set(true)
+	check("db")
+}

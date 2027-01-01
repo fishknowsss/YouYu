@@ -12,12 +12,9 @@ import (
 )
 
 var (
-	netGood    = dual("#157152", "#73e2bc")
-	netBad     = dual("#b23042", "#ff9baf")
-	netWarning = dual("#8a5107", "#ffca79")
-	netBlue    = dual("#275da4", "#91c7ff")
-	netSoft    = dual("#eee6fc", "#463459")
-	netLine    = dual("#ebe8f2", "#433d4e")
+	netBlue = dual("#275da4", "#91c7ff")
+	netSoft = dual("#eee6fc", "#463459")
+	netLine = dual("#ebe8f2", "#433d4e")
 )
 
 func netLineAt(x, y, w float32) { ui.Box().Style(at(x, y, w, 1), s.Background(netLine)) }
@@ -42,7 +39,7 @@ func netCell(v string, x, y, w, height float32, weight int, c s.Color) {
 }
 
 func netSearch(signal *ui.Signal[string], name, placeholder string, x, y, w float32) {
-	ui.TextInput(signal).Placeholder(placeholder).Label(name).Style(at(x, y, w, 32), s.FontSize(13), s.Padding(0, 27, 0, 10), s.Radius(8), s.Background(inset), s.BorderWidth(1), s.BorderColor(edge), s.FocusVisible(s.BorderColor(tint)))
+	ui.TextInput(signal).Placeholder(placeholder).Label(name).Style(at(x, y, w, 32), s.FontSize(13), s.Padding(0, 27, 0, 10), s.Radius(8), s.Background(controlFill), s.BorderWidth(1), s.BorderColor(edge), s.FocusVisible(s.BorderColor(tint)))
 	ui.DynamicOn(func() bool { return signal.Get() != "" }, func(show bool) {
 		if show {
 			ui.ButtonBase().Label("清除"+name).OnClick(func() { signal.Set("") }).FocusRing(false).Style(at(x+w-26, y+4, 23, 24), s.Radius(6), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() { label("×", 15, 600, dim) })
@@ -56,9 +53,9 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 	if len(count) > 0 {
 		group, item = ui.RoleTabList, ui.RoleTab
 	}
-	ui.Box().Role(group).FocusGroup(ui.Horizontal).Style(at(x, y, w, height), s.Background(fill), s.Radius(9), s.Overflow(s.Clip)).Children(func() {
-		pos := ui.AnimateTo(func() float32 { return 3 + float32(selected())*unit }, ui.Animation{Duration: 155 * time.Millisecond})
-		ui.Box().Style(at(3, 3, unit, height-6), s.Left(pos.Get), s.Background(card), s.Radius(6), s.Shadow(shadow))
+	ui.Box().Role(group).FocusGroup(ui.Horizontal).Style(at(x, y, w, height), s.Background(fill), s.Radius(8), trackShadow.style(), s.Overflow(s.Clip)).Children(func() {
+		pos := ui.AnimateTo(func() float32 { return 3 + float32(selected())*unit }, ui.Animation{Duration: 210 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)})
+		ui.Box().Style(at(3, 3, unit, height-6), s.Left(pos.Get), s.Background(activePill), s.Radius(5), segmentShadow.style())
 		items := make([]ui.Element, len(labels))
 		for i, title := range labels {
 			items[i] = ui.ButtonBase().Label(title).Role(item).Checked(func() bool { return selected() == i }).Disabled(disabled).FocusRing(false).OnClick(func() { pick(i) }).OnKey(func(k ui.KeyEvent) bool {
@@ -80,17 +77,32 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 				return true
 			}).Style(at(3+float32(i)*unit, 3, unit, height-6), s.BorderWidth(1), s.BorderColor(s.Transparent), s.FocusVisible(s.BorderColor(tint)), s.Radius(6), s.Pressed(s.Scale(.975)))
 			items[i].Children(func() {
-				ui.Text(func() string {
-					if len(count) == 0 {
-						return title
-					}
-					return title + "  " + count[0](i)
-				}).Style(s.FontSize(12), s.FontWeight(600), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(unit-4), s.TextColor(func() s.Color {
+				color := func() s.Color {
 					if selected() == i {
 						return tint
 					}
-					return dim
-				}))
+					return softInk
+				}
+				if len(count) == 0 {
+					ui.Text(title).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color))
+					return
+				}
+				ui.Row().Style(s.MaxWidth(unit-6), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(title).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600), s.TextColor(color))
+					ui.Row().Style(s.MinWidth(26), s.Height(18), s.Padding(0, 4), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color {
+						if selected() == i {
+							return tintButton
+						}
+						return raised
+					}), s.BorderWidth(1), s.BorderColor(func() s.Color {
+						if selected() == i {
+							return tintButtonLine
+						}
+						return edge
+					})).Children(func() {
+						ui.Text(func() string { return count[0](i) }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color), s.SingleLine(true), s.Ellipsis("…"))
+					})
+				})
 			})
 		}
 	})

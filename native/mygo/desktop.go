@@ -82,6 +82,7 @@ type Desktop struct {
 	pendingTray          atomic.Pointer[trayRefresh]
 	trayRefresh          chan struct{}
 	autoConnectOnce      sync.Once
+	importNodeViewOnce   sync.Once
 	screenLocked         bool
 	openedAtLogin        bool
 	changingLogin        atomic.Bool

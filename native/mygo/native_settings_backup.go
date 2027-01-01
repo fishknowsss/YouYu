@@ -171,11 +171,11 @@ func (h *home) settingsUpdate() {
 		})
 	})
 	ui.DynamicOn(func() string { return state.Get().label }, func(name string) {
-		b := settingsAction(name, 393, 464, 112, state.Peek().ready, func() {
+		b := settingsFooter(name, 395, 112, state.Peek().ready, func() {
 			h.runUpdate(state.Peek().ready)
 		}).Disabled(func() bool { return state.Get().active || h.busy.Get() != "" })
 		if !state.Peek().ready {
-			b.Style(s.TextColor(tint), s.Background(dual("#eee7fb", "#433657")), s.BorderColor(dual("#cbb9ee", "#7d658f")))
+			b.Style(s.TextColor(tintButtonText), s.Background(tintButton), s.BorderColor(tintButtonLine))
 		}
 	})
 }

@@ -33,37 +33,41 @@ var navigation = sync.OnceValue(func() []*ui.SVG {
 })
 var names = []string{"首页", "节点", "测试", "流量", "连接", "桌宠", "设置"}
 
+func workspaceHeight() float32 { return 569 - titleBarHeight() }
+
 func (h *home) professional() {
 	ui.Box().Style(at(0, 0, 900, 600), s.Background(nav), ui.LiveOpacity(h.fading(0))).Children(func() {
-		ui.Row().DragWindow().Style(at(0, 0, 900, 54))
-		textAt("YouYu", 193, 0, 100, 54, 14, 700, txt)
-		ui.Box().Style(at(144, 54, 776, 580), s.Background(inset), s.Radius(16), s.BorderWidth(1), s.BorderColor(edge))
-		ui.DynamicOn(h.page.Get, func(page int) {
-			for i, name := range names {
-				active := i == page
-				col := dim
-				bg := s.Transparent
-				bd := s.Transparent
-				if active {
-					col = tint
-					bg = card
-					bd = edge
+		bar := titleBarHeight()
+		ui.Row().DragWindow().Style(at(0, 0, 900, bar))
+		textAt("YouYu", 193, 0, 100, bar, 14, 650, txt)
+		ui.Box().Style(at(144, bar, 776, 580), s.Background(inset), s.Radius(16), s.BorderWidth(1), s.BorderColor(frameLine))
+		const step = navRow + navGap
+		ui.Box().PassThrough(true).Style(at(10, bar+10, 124, navRow), s.Y(func() float32 { return float32(h.page.Get() * step) }), s.Background(activePill), s.BorderWidth(1), s.BorderColor(controlEdge), s.Radius(8), pillShadow.style(), slideHighlight(220))
+		for i, name := range names {
+			ink := func() s.Color {
+				if h.page.Get() == i {
+					return tint
 				}
-				btn := ui.ButtonBase().Label(name).FocusRing(false).OnClick(func() { h.openPage(i) }).Style(at(10, 64+float32(46*i), 124, 40), s.Justify(s.Start), s.Gap(9), s.Padding(0, 11), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd), s.Radius(8), s.Hover(s.Background(card)), s.FocusVisible(s.BorderColor(tint)))
-				if active {
-					btn.Style(s.Shadow(shadow))
-				}
-				btn.Children(func() {
-					ui.Icon(navigation()[i]).Style(s.Size(18), s.FontSize(18), s.TextColor(col))
-					label(name, 15, 600, col)
-				})
+				return softInk
 			}
-			ui.Row().Style(at(28, 544, 88, 28), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c6b6ec", "#665480")), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() { label("v"+productVersion, 12, 500, dim) })
+			ui.ButtonBase().Label(name).FocusRing(false).OnClick(func() { h.openPage(i) }).Style(
+				at(10, bar+10+float32(i*step), 124, navRow), s.Justify(s.Start), s.Gap(9), s.Padding(0, 11), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(8), s.Hover(s.Background(focusFill)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() {
+				ui.Icon(navigation()[i]).Style(s.Size(18), s.FontSize(18), s.TextColor(ink))
+				ui.Text(name).Style(s.FontSize(16), s.FontWeight(func() s.Weight {
+					if h.page.Get() == i {
+						return 600
+					}
+					return 500
+				}), s.TextColor(ink))
+			})
+		}
+		ui.Row().Style(at(28, 544, 88, 28), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c6b6ec", "#665480")), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() { label("v"+productVersion, 12, 500, dim) })
+		ui.DynamicOn(h.page.Get, func(page int) {
 			if page == 0 {
 				h.dashboard()
 				return
 			}
-			ui.Box().Style(at(163, 69, 719, 515), ui.LiveOpacity(h.fading(160))).Children(func() {
+			ui.Box().Style(at(163, bar+15, 719, workspaceHeight()), ui.LiveOpacity(h.fading(160))).Children(func() {
 				switch page {
 				case 1:
 					h.nodeList(true)
@@ -82,14 +86,19 @@ func (h *home) professional() {
 		})
 	})
 }
+func slideHighlight(ms time.Duration) s.Attr {
+	return ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: ms * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)}})
+}
+
 func (h *home) dashboard() {
+	dy := titleBarHeight() - 54
+	surface(163, 69+dy, 719, 54, 16)
 	ui.DynamicOn(func() string {
 		d := h.data.Get()
-		return d.Mode + "|" + d.Status + "|" + h.busy.Get() + "|" + nodeName(d)
+		return d.Status + "|" + h.busy.Get() + "|" + nodeName(d)
 	}, func(_ string) {
 		d := h.data.Peek()
-		surface(163, 69, 719, 54, 16)
-		ui.ButtonBase().Label("选择节点").OnClick(func() { h.page.Set(1) }).Style(at(178, 75, 353, 42), s.Justify(s.Start), s.Gap(8), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
+		ui.ButtonBase().Label("选择节点").OnClick(func() { h.page.Set(1) }).Style(at(178, 75+dy, 353, 42), s.Justify(s.Start), s.Gap(8), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
 			n, flag := petRoute(nodeName(d))
 			if flag != nil {
 				petMenuFlag(flag)
@@ -99,21 +108,6 @@ func (h *home) dashboard() {
 			ui.Text(n).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(16), s.FontWeight(650), s.TextColor(txt))
 			petIcon("next", dim)
 		})
-		ui.Box().Style(at(555, 77, 188, 38), s.Radius(10), s.Background(fill), s.BorderWidth(1), s.BorderColor(edge))
-		for i, title := range []string{"规则", "全局", "直连"} {
-			method := []string{"rule", "global", "direct"}[i]
-			col := txt
-			bg := s.Transparent
-			if method == d.Mode || d.Mode == "" && i == 0 {
-				col = on
-				bg = tint
-			}
-			ui.ButtonBase().Label(title).OnClick(func() {
-				if h.busy.Peek() == "" && h.data.Peek().Mode != method {
-					h.savePreference("mode", method)
-				}
-			}).Style(at(560+float32(i*61), 82, 57, 28), s.Radius(6), s.Background(bg), s.Hover(s.Opacity(.82))).Children(func() { label(title, 12, 600, col) })
-		}
 		name := "启动代理"
 		if d.Status == "running" {
 			name = "停止代理"
@@ -129,7 +123,7 @@ func (h *home) dashboard() {
 				name = "停止中"
 			}
 		}
-		button(name, 753, 77, 114, 38, 8, true, h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Gap(7)).Children(func() {
+		button(name, 753, 77+dy, 114, 38, 8, true, h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Gap(7)).Children(func() {
 			petIcon("power", on)
 			ui.Text(func() string {
 				if name == "停止代理" && h.connected.Get() {
@@ -142,25 +136,56 @@ func (h *home) dashboard() {
 					return "已连接"
 				}
 				return name
-			}).Style(s.FontSize(12), s.FontWeight(650), s.TextColor(on))
+			}).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(on))
 		})
 	})
+	mode := ui.NewMemo(func() int {
+		switch h.data.Get().Mode {
+		case "global":
+			return 1
+		case "direct":
+			return 2
+		}
+		return 0
+	})
+	ui.Box().Style(at(555, 77+dy, 188, 38), s.Radius(10), s.Background(fill), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style())
+	ui.Box().PassThrough(true).Style(at(560, 82+dy, 57, 28), s.X(func() float32 { return float32(mode.Get() * 61) }), s.Radius(6), s.Background(onTint), s.BorderWidth(1), s.BorderColor(primaryEdge), segmentShadow.style(), slideHighlight(210))
+	for i, title := range []string{"规则", "全局", "直连"} {
+		method := []string{"rule", "global", "direct"}[i]
+		ui.ButtonBase().Label(title).FocusRing(false).OnClick(func() {
+			if h.busy.Peek() == "" && h.data.Peek().Mode != method {
+				h.savePreference("mode", method)
+			}
+		}).Style(at(560+float32(i*61), 82+dy, 57, 28), s.Radius(6), s.Hover(s.Background(focusFill)), s.FocusVisible(s.Background(focusFill))).Children(func() {
+			ui.Text(title).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color {
+				if mode.Get() == i {
+					return on
+				}
+				return softInk
+			}))
+		})
+	}
 	h.routeMap()
 	h.throughput()
 	ui.Dynamic(func() { h.traffic(h.data.Get()) })
 	surface(163, 546, 719, 38, 16).Style(ui.LiveOpacity(h.fading(546))).Children(func() {
-		ui.ButtonBase().Label("活动连接").OnClick(func() { h.openPage(4) }).Style(at(0, 0, 425, 36), s.Radius(12), s.Hover(s.Background(fill))).Children(func() {
-			textAt("⇄   活动连接", 14, 0, 90, 36, 12, 650, txt)
+		ui.ButtonBase().Label("活动连接").OnClick(func() { h.openPage(4) }).Style(at(0, 0, 414, 36), s.Radius(12), s.Hover(s.Background(fill))).Children(func() {
+			ui.Icon(nodeSwap).Style(at(14, 11, 14, 14), s.FontSize(14), s.TextColor(dim))
+			textAt("活动连接", 34, 0, 54, 36, 12, 600, txt)
 			ui.DynamicOn(func() string {
 				d := h.data.Get()
 				if d.Status != "running" {
 					return "未连接"
 				}
 				return fmt.Sprintf("%d 个连接", d.Runtime.ActiveConnections)
-			}, func(v string) { textAt(v, 105, 0, 160, 36, 12, 500, dim) })
-			textAt("⌃", 392, 0, 20, 36, 12, 600, dim)
+			}, func(v string) { textAt(v, 90, 0, 160, 36, 12, 500, dim) })
+			ui.Row().Style(at(360, 9, 22, 18), s.Background(raised), s.Radius(9), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(func() string { return fmt.Sprint(h.data.Get().Runtime.ActiveConnections) }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(dim))
+			})
+			textAt("⌃", 391, 0, 20, 36, 12, 600, dim)
 		})
-		anchor := ui.ButtonBase().Label("诊断").Style(at(429, 0, 286, 36), s.Radius(12), s.Hover(s.Background(fill)))
+		ui.Box().Style(at(419, 8, 1, 20), s.Background(edge))
+		anchor := ui.ButtonBase().Label("诊断").Style(at(424, 0, 293, 36), s.Radius(12), s.Hover(s.Background(fill)))
 		h.diagnosticsPopover(anchor)
 	})
 }
@@ -294,7 +319,7 @@ func (h *home) throughput() {
 			ui.Box().Style(at(12, 142, 268, 1), s.Background(edge))
 			for i, t := range []string{"下行", "上行"} {
 				x := float32(12 + i*141)
-				textAt([]string{"↓", "↑"}[i], x, 145, 16, 30, 14, 650, []s.Color{tint, dual("#007b56", "#7bdeac")}[i])
+				textAt([]string{"↓", "↑"}[i], x, 145, 16, 30, 14, 650, []s.Color{downloadInk, uploadInk}[i])
 				textAt(t, x+16, 145, 44, 30, 12, 500, txt)
 				rightText(dashboardBytes([]int64{d.Runtime.DownloadPerSecond, d.Runtime.UploadPerSecond}[i])+"/s", x+42, 145, 84, 30, 14, 650, txt)
 			}
@@ -404,7 +429,7 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 				ui.Row().Style(at(x, 47, 52, 52), s.Align(s.Center), s.Justify(s.Center)).Draw(func(p *ui.Painter, r ui.Rect) {
 					ring := edge
 					if down+up > 0 {
-						ring = dual("#7042dc", "#b099ff")
+						ring = downloadColor
 					}
 					var path ui.Path
 					path.Circle(r.X+26, r.Y+26, 23.5)
@@ -416,7 +441,7 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 							a := float64(j) / 48 * 2 * math.Pi * float64(up) / float64(up+down)
 							arc.LineTo(r.X+26-23.5*float32(math.Sin(a)), r.Y+26-23.5*float32(math.Cos(a)))
 						}
-						p.StrokePath(&arc, 5, s.Hex("#16bf99"))
+						p.StrokePath(&arc, 5, uploadColor)
 					}
 				}).Children(func() { label(title, 12, 550, txt) })
 				textAt(dashboardBytes(up+down), x+62, 43, 114, 20, 14, 650, txt)
@@ -431,7 +456,7 @@ func (h *home) traffic(d *biz.AppSnapshot) {
 				textAt(fmt.Sprintf("过去 %d 天日均", t.AverageDays), 14, 110, 96, 24, 12, 500, dim)
 				for i, value := range []int64{t.AverageDownload, t.AverageUpload} {
 					x := float32(118 + i*118)
-					ui.Box().Style(at(x, 118, 8, 8), s.Radius(3), s.Background([]s.Color{tint, s.Hex("#16bf99")}[i]))
+					ui.Box().Style(at(x, 118, 8, 8), s.Radius(3), s.Background([]s.Color{tint, uploadColor}[i]))
 					textAt([]string{"下载 ", "上传 "}[i]+dashboardBytes(value), x+12, 110, 104, 24, 12, 550, dim)
 				}
 			} else {
