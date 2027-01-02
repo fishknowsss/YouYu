@@ -311,11 +311,21 @@ func checkWindowsLaunchManifest(t *testing.T, exe string) {
 // Exercises the normal GUI executable without the verification tag. Only a
 // disposable APPDATA profile is used. This never requests a real proxy change.
 func TestWindowsProductProcess(t *testing.T) {
-	t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, "", false) })
-	t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, "--mygo-opened-at-login", false) })
-	t.Run("hidden", func(t *testing.T) { testWindowsProductProcess(t, "--hidden", false) })
-	if os.Getenv("YOUYU_SAMPLE_PET") == "1" {
-		t.Run("pet", func(t *testing.T) { testWindowsProductProcess(t, "", true) })
+	for _, mode := range []string{"native", "webview"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("YOUYU_NATIVE_UI", "0")
+			if mode == "native" {
+				if err := os.Unsetenv("YOUYU_NATIVE_UI"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, "", false) })
+			t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, "--mygo-opened-at-login", false) })
+			t.Run("hidden", func(t *testing.T) { testWindowsProductProcess(t, "--hidden", false) })
+			if os.Getenv("YOUYU_SAMPLE_PET") == "1" {
+				t.Run("pet", func(t *testing.T) { testWindowsProductProcess(t, "", true) })
+			}
+		})
 	}
 }
 
@@ -327,6 +337,9 @@ func checkTaskbar(t *testing.T, phase string) {
 	dir := os.Getenv("YOUYU_TASKBAR_DIR")
 	if dir == "" {
 		t.Fatal("missing taskbar observer")
+	}
+	if os.Getenv("YOUYU_NATIVE_UI") == "0" {
+		phase = "webview-" + phase
 	}
 	path := filepath.Join(dir, phase)
 	if err := os.WriteFile(path, nil, 0600); err != nil {
@@ -578,8 +591,12 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 			duration = time.Duration(value) * time.Second
 		}
 		visible := sampleIdle(t, productID, "visible", duration)
-		if visible.web == 0 {
-			t.Fatal("no real WebView2 child")
+		if os.Getenv("YOUYU_NATIVE_UI") == "0" {
+			if visible.web == 0 {
+				t.Fatal("no real WebView2 child")
+			}
+		} else if visible.web != 0 || visible.count != 1 {
+			t.Fatal("native main window spawned unexpected processes", visible.count, visible.web)
 		}
 	}
 	closeWindow := func(w visibleWindow) {
@@ -613,7 +630,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 				t.Fatalf("post-deadline observation at %dms: web=%d", time.Since(start).Milliseconds(), tree.web)
 			}
 			if destroyed && tree.web == 0 {
-				t.Logf("last WebView released in %dms from WM_CLOSE (hidden after %dms)", time.Since(start).Milliseconds(), hiddenAt.Milliseconds())
+				t.Logf("window and browser processes released in %dms from WM_CLOSE (hidden after %dms)", time.Since(start).Milliseconds(), hiddenAt.Milliseconds())
 				return
 			}
 			time.Sleep(min(100*time.Millisecond, time.Until(deadline)))

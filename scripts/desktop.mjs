@@ -264,7 +264,12 @@ switch (action) {
       throw new Error('需要托管 Windows 普通用户');
     const required =
       action === 'published-install'
-        ? ['TestWindowsInstallLifecycle/same', 'TestWindowsInstallLifecycle/upgrade', 'TestWindowsStartupTray']
+        ? [
+            ...['native', 'webview'].flatMap((mode) =>
+              ['same', 'upgrade'].map((step) => `TestWindowsInstallLifecycle/${mode}/${step}`)
+            ),
+            'TestWindowsStartupTray'
+          ]
         : [action === 'published-legacy' ? 'TestLegacyResidue' : 'TestRealUninstall'];
     const filter = '^(' + [...new Set(required.map((s) => s.split('/')[0]))].join('|') + ')$';
     await goTest(['-timeout=4m', '-run', filter, './internal/install'], required);
@@ -280,7 +285,8 @@ switch (action) {
     );
     const filter = '^TestWindows(InstallLifecycle|StartupTray)$';
     const required = [
-      'TestWindowsInstallLifecycle',
+      'TestWindowsInstallLifecycle/native',
+      'TestWindowsInstallLifecycle/webview',
       ...(process.env.GITHUB_ACTIONS === 'true' ? ['TestWindowsStartupTray'] : [])
     ];
     if (process.env.GITHUB_WORKFLOW === 'Validate' && process.env.LANE === 'dist')
@@ -332,7 +338,9 @@ switch (action) {
         process.env.YOUYU_RUN_PRODUCT = '1';
         const modes = ['manual', 'login', 'hidden'];
         if (process.env.GITHUB_WORKFLOW === 'Validate' || process.env.YOUYU_SAMPLE_PET === '1') modes.push('pet');
-        const required = modes.map((mode) => 'TestWindowsProductProcess/' + mode);
+        const required = ['native', 'webview'].flatMap((renderer) =>
+          modes.map((mode) => `TestWindowsProductProcess/${renderer}/${mode}`)
+        );
         if (process.env.GITHUB_WORKFLOW === 'Validate' && process.env.LANE === 'product')
           await testBinary(productBinary, '-test.run=^TestWindowsProductProcess$', required);
         else await goTest(['-run', '^TestWindowsProductProcess$', '.'], required);

@@ -69,33 +69,35 @@ if ([Shell]::FindWindow('Shell_TrayWnd', $null) -eq [IntPtr]::Zero) {
 $env:YOUYU_TASKBAR_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -Type Directory -Path $env:YOUYU_TASKBAR_DIR)
 $job = Start-ProductCheck 'scripts/desktop.mjs product'
-foreach ($phase in 'main','pet','reopened','hidden') {
-    $signal = Join-Path $env:YOUYU_TASKBAR_DIR $phase
-    while (!(Test-Path $signal)) {
-        if ($job.WaitForExit(200)) { throw "Product did not reach $phase (exit $($job.ExitCode))" }
+foreach ($prefix in '', 'webview-') {
+    foreach ($phase in 'main','pet','reopened','hidden') {
+        $signal = Join-Path $env:YOUYU_TASKBAR_DIR "$prefix$phase"
+        while (!(Test-Path $signal)) {
+            if ($job.WaitForExit(200)) { throw "Product did not reach $phase (exit $($job.ExitCode))" }
+        }
+        if ($phase -eq 'main') {
+            $old = Get-TaskbarOwner
+            if (!$old) { throw 'No Explorer taskbar in this session' }
+            [void](Test-TaskButtons $true)
+            Stop-Process -InputObject $old -ErrorAction Stop
+            if (!$old.WaitForExit(5000)) { throw 'Explorer did not exit' }
+            Start-Sleep -Seconds 2
+            if (!(Get-TaskbarOwner)) { Start-Process "$env:SystemRoot\explorer.exe" }
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        $stable = 0
+        do {
+            Start-Sleep -Milliseconds 300
+            $shell = Get-TaskbarOwner
+            try {
+                if ($shell -and $shell.Id -ne $old.Id -and (Test-TaskButtons ($phase -in 'main','reopened'))) {
+                    $stable++
+                } else { $stable = 0 }
+            } catch { $stable = 0; $reason = $_.Exception.Message }
+            if ([DateTime]::UtcNow -gt $deadline) { throw "Wrong task buttons for $phase. $reason" }
+        } until ($stable -ge 3)
+        Write-Host "Explorer $($old.Id) -> $($shell.Id), verified task buttons with $phase visible"
+        [void](New-Item -ItemType File -Path "$signal.ok")
     }
-    if ($phase -eq 'main') {
-        $old = Get-TaskbarOwner
-        if (!$old) { throw 'No Explorer taskbar in this session' }
-        [void](Test-TaskButtons $true)
-        Stop-Process -InputObject $old -ErrorAction Stop
-        if (!$old.WaitForExit(5000)) { throw 'Explorer did not exit' }
-        Start-Sleep -Seconds 2
-        if (!(Get-TaskbarOwner)) { Start-Process "$env:SystemRoot\explorer.exe" }
-    }
-    $deadline = [DateTime]::UtcNow.AddSeconds(20)
-    $stable = 0
-    do {
-        Start-Sleep -Milliseconds 300
-        $shell = Get-TaskbarOwner
-        try {
-            if ($shell -and $shell.Id -ne $old.Id -and (Test-TaskButtons ($phase -in 'main','reopened'))) {
-                $stable++
-            } else { $stable = 0 }
-        } catch { $stable = 0; $reason = $_.Exception.Message }
-        if ([DateTime]::UtcNow -gt $deadline) { throw "Wrong task buttons for $phase. $reason" }
-    } until ($stable -ge 3)
-    Write-Host "Explorer $($old.Id) -> $($shell.Id), verified task buttons with $phase visible"
-    [void](New-Item -ItemType File -Path "$signal.ok")
 }
 Wait-ProductCheck $job

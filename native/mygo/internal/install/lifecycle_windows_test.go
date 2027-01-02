@@ -22,12 +22,22 @@ import (
 // Uses the unmodified GUI executable and an isolated shell link, registry key,
 // user profile, app tree and WebView2 directory. Never install to known folders.
 func TestWindowsInstallLifecycle(t *testing.T) {
-	if os.Getenv("YOUYU_PREVIOUS_VERSION") != "" {
-		t.Run("same", func(t *testing.T) { windowsLifecycle(t, "") })
-		t.Run("upgrade", func(t *testing.T) { windowsLifecycle(t, os.Getenv("YOUYU_PREVIOUS_VERSION")) })
-		return
+	for _, mode := range []string{"native", "webview"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("YOUYU_NATIVE_UI", "0")
+			if mode == "native" {
+				if err := os.Unsetenv("YOUYU_NATIVE_UI"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if os.Getenv("YOUYU_PREVIOUS_VERSION") != "" {
+				t.Run("same", func(t *testing.T) { windowsLifecycle(t, "") })
+				t.Run("upgrade", func(t *testing.T) { windowsLifecycle(t, os.Getenv("YOUYU_PREVIOUS_VERSION")) })
+				return
+			}
+			windowsLifecycle(t, "")
+		})
 	}
-	windowsLifecycle(t, "")
 }
 
 func windowsLifecycle(t *testing.T, previous string) {
@@ -222,7 +232,9 @@ func windowsLifecycle(t *testing.T, previous string) {
 		if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
 			t.Fatal("concurrent setup", err)
 		}
-		if err = exitInstalledWindow(t, installedProcess.cmd, started, mounted, &browser, &quitPosted); err != nil {
+		// Published versions before 2.6.0 always launched a WebView.
+		wantBrowser := os.Getenv("YOUYU_NATIVE_UI") == "0" || bundle.Newer("2.6.0", meta.Version)
+		if err = exitInstalledWindow(t, installedProcess.cmd, started, mounted, wantBrowser, &browser, &quitPosted); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -490,7 +502,7 @@ func quitInstalledApp(ctx context.Context, entry string) error {
 	return cmd.Run()
 }
 
-func exitInstalledWindow(t *testing.T, app *exec.Cmd, started, mounted time.Time, browser *windows.Handle, quitPosted *bool) error {
+func exitInstalledWindow(t *testing.T, app *exec.Cmd, started, mounted time.Time, wantBrowser bool, browser *windows.Handle, quitPosted *bool) error {
 	t.Helper()
 	pid := uint32(app.Process.Pid)
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -504,128 +516,149 @@ func exitInstalledWindow(t *testing.T, app *exec.Cmd, started, mounted time.Time
 		if item.ParentProcessID != pid || !strings.EqualFold(windows.UTF16ToString(item.ExeFile[:]), "msedgewebview2.exe") {
 			continue
 		}
-		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, item.ProcessID)
+		break
+	}
+	if err != nil && !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return err
+	}
+	if (err == nil) != wantBrowser {
+		return fmt.Errorf("installed WebView2 child present=%t, want %t", err == nil, wantBrowser)
+	}
+	var h windows.Handle
+	if wantBrowser {
+		h, err = windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, item.ProcessID)
 		if err != nil {
 			return err
 		}
 		*browser = h // owned by profile cleanup, even on timeout
-		host, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-		if err != nil {
-			return err
+	}
+	host, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return err
+	}
+	var diagnoseLateExit bool
+	defer func() {
+		if !diagnoseLateExit {
+			windows.CloseHandle(host)
 		}
-		var diagnoseLateExit bool
-		defer func() {
-			if !diagnoseLateExit {
-				windows.CloseHandle(host)
-			}
-		}()
+	}()
+	if wantBrowser {
 		if err := probeBusyBrowser(t, host, pid); err != nil {
 			return err
 		}
-		target := closeTarget{pid: pid}
-		for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
-			if err = winapi.EnumWindows(findTestWindow, &target); err != nil {
-				return err
-			}
-			if target.window == 0 {
-				time.Sleep(15 * time.Millisecond)
-			}
-		}
-		if target.window == 0 {
-			return errors.New("window not visible after ready signal")
-		}
-		var activePID uint32
-		thread, err := windows.GetWindowThreadProcessId(target.window, &activePID)
-		if err != nil || thread == 0 || activePID != pid {
-			return errors.New("missing UI thread")
-		}
-		closed := time.Now()
-		deadline := closed.Add(5 * time.Second)
-		post := windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
-		if ok, _, e := post.Call(uintptr(target.window), 0x10, 0, 0); ok == 0 {
-			return e
-		}
-		// Ensure the installed application exits normally before another
-		// version replaces it. The tray-only hibernation test runs separately.
-		until := time.Now().Add(2 * time.Second)
-		isWindow := windows.NewLazySystemDLL("user32.dll").NewProc("IsWindow")
-		for {
-			alive, _, _ := isWindow.Call(uintptr(target.window))
-			if alive == 0 {
-				break
-			}
-			if time.Now().After(until) {
-				return errors.New("main window did not release")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		destroyed := time.Now()
-		// The user-facing setup path acknowledges the request and runs the
-		// normal service and window shutdown hooks. Keep WM_CLOSE's deadline.
-		ctx, cancel := context.WithDeadline(t.Context(), deadline)
-		defer cancel()
-		if err := quitInstalledApp(ctx, app.Path); err != nil {
-			return fmt.Errorf("installed shutdown request after %v: %w", time.Since(closed), err)
-		}
-		*quitPosted = true
-		acknowledged := time.Now()
-		remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
-		status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining)
-		elapsed := time.Since(closed)
-		// Read the existing browser handle only after the timed wait. Do not
-		// poll the process tree or defer WM_CLOSE to collect diagnostics.
-		var creation, browserExit, guiExit, kernel, user windows.Filetime
-		browserErr := windows.GetProcessTimes(h, &creation, &browserExit, &kernel, &user)
-		if browserErr == nil {
-			created := time.Unix(0, creation.Nanoseconds())
-			t.Logf("launch to WebView2 creation=%dms, creation to mount=%dms, close to window destruction=%dms",
-				created.Sub(started).Milliseconds(), mounted.Sub(created).Milliseconds(), destroyed.Sub(closed).Milliseconds())
-		}
-		hostErr := windows.GetProcessTimes(host, &creation, &guiExit, &kernel, &user)
-		if hostErr == nil && guiExit != (windows.Filetime{}) {
-			t.Logf("close to GUI exit=%dms", time.Unix(0, guiExit.Nanoseconds()).Sub(closed).Milliseconds())
-		}
-		if browserErr == nil && browserExit != (windows.Filetime{}) {
-			t.Logf("close to WebView2 exit=%dms", time.Unix(0, browserExit.Nanoseconds()).Sub(closed).Milliseconds())
-		}
-		if e != nil || status != windows.WAIT_OBJECT_0 || elapsed > 5*time.Second {
-			appState, _ := windows.WaitForSingleObject(host, 0)
-			browserState, _ := windows.WaitForSingleObject(h, 0)
-			nodes, snapshotErr := snapshotProcessNodes()
-			t.Logf("shutdown acknowledgement=%s host=%d browser=%d live WebView2 descendants=%v snapshot=%v", acknowledged.Sub(closed), pid, item.ProcessID, collectDescendantPIDs(pid, 0, nodes, isWebViewExeName), snapshotErr)
-			// Record natural exit times after the existing cleanup wait. The
-			// assertion below always fails even when both have since exited.
-			diagnoseLateExit = true
-			t.Cleanup(func() {
-				defer windows.CloseHandle(host)
-				for name, proc := range map[string]windows.Handle{"GUI": host, "WebView2": h} {
-					var exit windows.Filetime
-					if err := windows.GetProcessTimes(proc, &creation, &exit, &kernel, &user); err == nil && exit != (windows.Filetime{}) {
-						t.Logf("shutdown cleanup %s exit after %s", name, time.Unix(0, exit.Nanoseconds()).Sub(closed))
-					} else {
-						t.Logf("shutdown cleanup %s pending after %s err=%v", name, time.Since(closed), err)
-					}
-				}
-			})
-			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d elapsed=%s", status, e, appState, browserState, elapsed)
-		}
-		var code uint32
-		if err := windows.GetExitCodeProcess(h, &code); err != nil {
+	}
+	target := closeTarget{pid: pid}
+	for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
+		if err = winapi.EnumWindows(findTestWindow, &target); err != nil {
 			return err
 		}
-		if code != 0 {
-			return fmt.Errorf("WebView2 exited abnormally with code %d", code)
+		if target.window == 0 {
+			time.Sleep(15 * time.Millisecond)
 		}
-		if browserErr != nil || hostErr != nil || browserExit == (windows.Filetime{}) || guiExit == (windows.Filetime{}) {
-			return fmt.Errorf("missing shutdown timestamps: GUI=%v WebView2=%v", hostErr, browserErr)
+	}
+	if target.window == 0 {
+		return errors.New("window not visible after ready signal")
+	}
+	var activePID uint32
+	thread, err := windows.GetWindowThreadProcessId(target.window, &activePID)
+	if err != nil || thread == 0 || activePID != pid {
+		return errors.New("missing UI thread")
+	}
+	closed := time.Now()
+	deadline := closed.Add(5 * time.Second)
+	post := windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
+	if ok, _, e := post.Call(uintptr(target.window), 0x10, 0, 0); ok == 0 {
+		return e
+	}
+	// Ensure the installed application exits normally before another
+	// version replaces it. The tray-only hibernation test runs separately.
+	until := time.Now().Add(2 * time.Second)
+	isWindow := windows.NewLazySystemDLL("user32.dll").NewProc("IsWindow")
+	for {
+		alive, _, _ := isWindow.Call(uintptr(target.window))
+		if alive == 0 {
+			break
 		}
-		if tail := time.Duration(browserExit.Nanoseconds() - guiExit.Nanoseconds()); tail > 0 {
-			return fmt.Errorf("WebView2 outlived its installed host by %s", tail)
+		if time.Now().After(until) {
+			return errors.New("main window did not release")
 		}
-		t.Logf("first close to GUI and WebView2 exit %d ms", elapsed.Milliseconds())
+		time.Sleep(20 * time.Millisecond)
+	}
+	destroyed := time.Now()
+	// The user-facing setup path acknowledges the request and runs the
+	// normal service and window shutdown hooks. Keep WM_CLOSE's deadline.
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	if err := quitInstalledApp(ctx, app.Path); err != nil {
+		return fmt.Errorf("installed shutdown request after %v: %w", time.Since(closed), err)
+	}
+	*quitPosted = true
+	acknowledged := time.Now()
+	remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
+	if !wantBrowser {
+		status, e := windows.WaitForSingleObject(host, remaining)
+		elapsed := time.Since(closed)
+		if e != nil || status != windows.WAIT_OBJECT_0 || elapsed > 5*time.Second {
+			return fmt.Errorf("installed native shutdown status=%d err=%v elapsed=%s", status, e, elapsed)
+		}
+		t.Logf("native launch to mount=%dms, close to destruction=%dms, close to exit=%dms",
+			mounted.Sub(started).Milliseconds(), destroyed.Sub(closed).Milliseconds(), elapsed.Milliseconds())
 		return nil
 	}
-	return errors.New("missing installed WebView2 process")
+	status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining)
+	elapsed := time.Since(closed)
+	// Read the existing browser handle only after the timed wait. Do not
+	// poll the process tree or defer WM_CLOSE to collect diagnostics.
+	var creation, browserExit, guiExit, kernel, user windows.Filetime
+	browserErr := windows.GetProcessTimes(h, &creation, &browserExit, &kernel, &user)
+	if browserErr == nil {
+		created := time.Unix(0, creation.Nanoseconds())
+		t.Logf("launch to WebView2 creation=%dms, creation to mount=%dms, close to window destruction=%dms",
+			created.Sub(started).Milliseconds(), mounted.Sub(created).Milliseconds(), destroyed.Sub(closed).Milliseconds())
+	}
+	hostErr := windows.GetProcessTimes(host, &creation, &guiExit, &kernel, &user)
+	if hostErr == nil && guiExit != (windows.Filetime{}) {
+		t.Logf("close to GUI exit=%dms", time.Unix(0, guiExit.Nanoseconds()).Sub(closed).Milliseconds())
+	}
+	if browserErr == nil && browserExit != (windows.Filetime{}) {
+		t.Logf("close to WebView2 exit=%dms", time.Unix(0, browserExit.Nanoseconds()).Sub(closed).Milliseconds())
+	}
+	if e != nil || status != windows.WAIT_OBJECT_0 || elapsed > 5*time.Second {
+		appState, _ := windows.WaitForSingleObject(host, 0)
+		browserState, _ := windows.WaitForSingleObject(h, 0)
+		nodes, snapshotErr := snapshotProcessNodes()
+		t.Logf("shutdown acknowledgement=%s host=%d browser=%d live WebView2 descendants=%v snapshot=%v", acknowledged.Sub(closed), pid, item.ProcessID, collectDescendantPIDs(pid, 0, nodes, isWebViewExeName), snapshotErr)
+		// Record natural exit times after the existing cleanup wait. The
+		// assertion below always fails even when both have since exited.
+		diagnoseLateExit = true
+		t.Cleanup(func() {
+			defer windows.CloseHandle(host)
+			for name, proc := range map[string]windows.Handle{"GUI": host, "WebView2": h} {
+				var exit windows.Filetime
+				if err := windows.GetProcessTimes(proc, &creation, &exit, &kernel, &user); err == nil && exit != (windows.Filetime{}) {
+					t.Logf("shutdown cleanup %s exit after %s", name, time.Unix(0, exit.Nanoseconds()).Sub(closed))
+				} else {
+					t.Logf("shutdown cleanup %s pending after %s err=%v", name, time.Since(closed), err)
+				}
+			}
+		})
+		return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d elapsed=%s", status, e, appState, browserState, elapsed)
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("WebView2 exited abnormally with code %d", code)
+	}
+	if browserErr != nil || hostErr != nil || browserExit == (windows.Filetime{}) || guiExit == (windows.Filetime{}) {
+		return fmt.Errorf("missing shutdown timestamps: GUI=%v WebView2=%v", hostErr, browserErr)
+	}
+	if tail := time.Duration(browserExit.Nanoseconds() - guiExit.Nanoseconds()); tail > 0 {
+		return fmt.Errorf("WebView2 outlived its installed host by %s", tail)
+	}
+	t.Logf("first close to GUI and WebView2 exit %d ms", elapsed.Milliseconds())
+	return nil
 }
 
 // Exercise the real process tree with an expired budget but a different
