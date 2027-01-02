@@ -172,10 +172,3 @@ func overlayScroll(el ui.Element) {
 		el.ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: railWidth, ThumbWidth: railThumbWidth, MinLength: 26, Flush: true, Thumb: scrollInk.Alpha(a), Hover: scrollInk.Alpha(railHovered), Active: scrollInk.Alpha(railPressed)})
 	})
 }
-
-func (sh desktopShadows) raisedBy(extra s.BoxShadow) desktopShadows {
-	for i, layers := range sh {
-		sh[i] = append(layers[:len(layers):len(layers)], extra)
-	}
-	return sh
-}

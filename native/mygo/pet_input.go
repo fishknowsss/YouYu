@@ -25,7 +25,7 @@ func (d *Desktop) handlePetInput(event petInput) {
 	if event.op == "pointer" {
 		w.hover = event.cursor
 		if d.drag == nil && !d.screenLocked {
-			d.setIgnoring(!w.art.Hit(w.hover.X, w.hover.Y))
+			d.setIgnoring(!w.pointerHit(time.Now()))
 		}
 		return
 	}
@@ -39,6 +39,9 @@ func (d *Desktop) handlePetInput(event petInput) {
 	now := time.Now()
 	if w.menuVisible.Load() && (event.op == "startDrag" || event.op == "showMain") {
 		mygo.RunOnMain(w.closeMenu)
+	}
+	if event.op != "resume" {
+		w.clickUntil = time.Time{}
 	}
 	d.resumePet(now)
 	switch event.op {
@@ -76,6 +79,12 @@ func (d *Desktop) handlePetInput(event petInput) {
 			d.landPet(now, true)
 		} else {
 			d.petAction("wave", 220*time.Millisecond, now)
+			if interval := petDoubleClickInterval(); interval > 0 {
+				at := mygo.Point{X: drag.cursor.X - drag.bounds.X, Y: drag.cursor.Y - drag.bounds.Y}
+				if w.art.Hit(at.X, at.Y) {
+					w.clickPoint, w.clickUntil = at, drag.since.Add(interval)
+				}
+			}
 			d.recordPet("wave")
 		}
 	case "cancel":

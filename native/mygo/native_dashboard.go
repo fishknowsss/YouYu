@@ -24,10 +24,19 @@ var coast = sync.OnceValue(func() *ui.Path {
 	}
 	return p.FillRule(ui.EvenOdd)
 })
+
+//go:embed assets/navigation-1x.bin
+var navCoverage string
+
 var navigation = sync.OnceValue(func() []*ui.SVG {
-	var result []*ui.SVG
-	for _, d := range navPaths {
-		result = append(result, ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"><path d="`+d+`"/></svg>`)))
+	const area = navIconSize * navIconSize
+	result := make([]*ui.SVG, len(navIcons))
+	for i, svg := range navIcons {
+		icon := ui.MustParseSVG([]byte(svg))
+		if masks, ok := any(icon).(interface{ SetDesktopMask(string) }); ok {
+			masks.SetDesktopMask(navCoverage[i*area : (i+1)*area])
+		}
+		result[i] = icon
 	}
 	return result
 })
@@ -54,8 +63,8 @@ func (h *home) professional() {
 			}
 			ui.ButtonBase().Label(name).FocusRing(false).OnClick(func() { h.openPage(i) }).Style(
 				at(10, bar+10+float32(i*step), 124, navRow), s.Justify(s.Start), s.Gap(9), s.Padding(0, 11), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(8), s.Hover(s.Background(focusFill)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() {
-				ui.Icon(navigation()[i]).Style(s.Size(18), s.FontSize(18), s.TextColor(ink))
-				ui.Text(name).Style(s.FontSize(16), s.FontWeight(func() s.Weight {
+				ui.Icon(navigation()[i]).Style(s.Size(navIconSize), s.FontSize(navIconSize), s.TextColor(ink))
+				ui.Text(name).Style(s.FontSize(16), s.NoWrap(true), s.FontWeight(func() s.Weight {
 					if h.page.Get() == i {
 						return 600
 					}
@@ -97,21 +106,21 @@ func slideHighlight(ms time.Duration) s.Attr {
 }
 
 func (h *home) dashboard() {
-	surface(163, 69, 719, 54, 16)
+	surface(163, 69, 719, 54, 16).Style(panelShadow.style())
 	ui.DynamicOn(func() string {
 		d := h.data.Get()
 		return d.Status + "|" + h.busy.Get() + "|" + nodeName(d)
 	}, func(_ string) {
 		d := h.data.Peek()
-		ui.ButtonBase().Label("选择节点").OnClick(func() { h.page.Set(1) }).Style(at(179, 75, 352, 42), s.Justify(s.Start), s.Gap(8), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
+		ui.ButtonBase().Label("选择节点").OnClick(func() { h.page.Set(1) }).Style(at(179, 75, 352, 42), s.Justify(s.Start), s.Gap(triggerGap), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
 			n, flag := petRoute(nodeName(d))
 			if flag != nil {
 				petMenuFlag(flag)
 			} else {
 				ui.Icon(navigation()[1]).Style(s.Size(20, 16), s.FontSize(12), s.TextColor(dim), s.Background(fill))
 			}
-			ui.Text(n).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(16), s.FontWeight(600), s.TextColor(txt))
-			ui.Icon(proChevron).Style(s.Size(12), s.FontSize(12), s.TextColor(dim), s.Opacity(.76))
+			ui.Text(n).Style(s.MarginLeft(8-triggerGap), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(16), s.FontWeight(600), s.TextColor(txt))
+			ui.Icon(proChevron).Style(s.Size(12), s.X(directWriteAt1x(-1)), s.FontSize(12), s.TextColor(dim), s.Opacity(.76))
 		})
 		h.dashboardPower(d)
 	})
@@ -133,7 +142,7 @@ func (h *home) dashboard() {
 				h.savePreference("mode", method)
 			}
 		}).Style(at(560+float32(i)*(182.0/3), 82, 170.0/3, 28), s.Radius(6), s.Hover(s.Background(focusFill)), s.FocusVisible(s.Background(focusFill))).Children(func() {
-			ui.Text(title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(func() s.Color {
+			ui.Text(title).Style(s.FontSize(13), s.NoWrap(true), s.FontWeight(500), s.TextColor(func() s.Color {
 				if mode.Get() == i {
 					return on
 				}
@@ -166,6 +175,13 @@ var proChevron = ui.MustParseSVG([]byte(proChevronSVG))
 var diagnosis = ui.MustParseSVG([]byte(utilityPulseSVG))
 var utilityChevron = ui.MustParseSVG([]byte(utilityChevronSVG))
 var dashboardMeter = ui.MustParseSVG([]byte(meterSVG))
+
+// WebKit rounds an intrinsic grid or flex item up before placing its
+// neighbour. Keep fractional advances inside the label itself.
+func dashboardLabelWidth(text string, size float32, weight int) (float32, float32) {
+	w := ui.ShapeText(text, s.Of(desktopTypography(), s.FontSize(size), s.FontWeight(weight)), 0).Lines[0].Width
+	return w, float32(math.Ceil(float64(w)*64)) / 64
+}
 
 func (h *home) throughput() {
 	// The dashboard shows only an icon. Restore details on first interaction,
@@ -244,8 +260,16 @@ func (h *home) throughput() {
 		unit, scale := dashboardScale(ceiling)
 		limit := ceiling / scale
 		surface(588, 133, 294, 181, 16).Style(ui.LiveOpacity(h.fading(133))).Children(func() {
-			textAt("实时吞吐", 12, 12, 70, 24, panelTitleSize, panelTitleWeight, txt)
-			textAt("峰值 "+dashboardBytes(peak)+"/s", 67, 12, 172, 24, 12, 500, dim)
+			// The two panels snap to whole device pixels, their contents
+			// use the original 7/12 and 5/12 grid tracks.
+			const inset = 12
+			const start = mapViewportWidth + 2 + runtimeColumnGap
+			const left = inset + start - (588 - 163)
+			const rateColumn = (719 - start - 2 - 2*inset - telemetryRatesGap) / 2
+			const title = "实时吞吐"
+			_, titleWidth := dashboardLabelWidth(title, panelTitleSize, panelTitleWeight)
+			textAt(title, left, 12, 70, 24, panelTitleSize, panelTitleWeight, txt)
+			textAt("峰值 "+dashboardBytes(peak)+"/s", left+titleWidth+telemetryHeaderGap, 12, 172, 24, 12, 500, dim)
 			button(view.name, 250, 9, 30, 30, 8, false, func() { h.nodeBandwidth("") }).OnHover(activate).OnFocus(activate).Disabled(view.disabled).Tooltip(view.tip).Children(func() {
 				if view.loading {
 					ui.Spinner().Style(s.Size(16), s.TextColor(tint))
@@ -254,20 +278,20 @@ func (h *home) throughput() {
 				}
 			})
 			for i, t := range []float64{limit, limit / 2, 0} {
-				rightText(fmt.Sprintf("%g", t), 4.734375, 43.98+float32(i)*31.4, 30, 14, 12, telemetryWeight, dim)
+				rightText(fmt.Sprintf("%g", t), 4.734375, 43.5+float32(i)*31.4, 30, 14, 12, telemetryWeight, dim)
 			}
 			ui.Box().Style(at(38.734375, 50.98, 241.265625, 62.80)).Draw(func(p *ui.Painter, r ui.Rect) {
 				drawThroughput(p, r, samples, now, ceiling)
 			})
 			textAt(unit+"/s", 6.25, 122, 34, 14, 12, telemetryWeight, dim)
 			textAt("60 秒前", 42.734375, 122, 70, 14, 12, telemetryWeight, dim)
-			ui.Row().Style(at(42.734375, 122, 237.265625, 14), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label("30 秒前", 12, telemetryWeight, dim) })
+			ui.Row().Style(at(42.734375, 122, 237.265625, 14), s.NoWrap(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label("30 秒前", 12, telemetryWeight, dim) })
 			rightText("现在", 238, 122, 42, 14, 12, telemetryWeight, dim)
 			ui.Box().Style(at(12, 142, 268, 1), s.Background(edge))
 			for i, t := range []string{"下行", "上行"} {
-				x := float32(12 + i*141)
+				x := left + float32(i)*(rateColumn+telemetryRatesGap)
 				ink := []s.Color{downloadColor, uploadColor}[i]
-				ui.Box().Style(at(x, 153.5, 13, 13)).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().Style(at(float32(math.Round(float64(x))), 153.5, 13, 13)).Draw(func(p *ui.Painter, r ui.Rect) {
 					point := func(a, b float32) (float32, float32) {
 						if i == 1 {
 							b = 12 - b
@@ -280,7 +304,9 @@ func (h *home) throughput() {
 					p.StrokePath(&path, 1.6*13/12, ink)
 				})
 				textAt(t, x+16, 145, 44, 30, 12, 500, softInk)
-				rightText(dashboardBytes([]int64{down, up}[i])+"/s", x+43, 145, 84, 30, 14, 600, txt)
+				rate := dashboardBytes([]int64{down, up}[i]) + "/s"
+				width, slot := dashboardLabelWidth(rate, 14, 600)
+				rightText(rate, x+43, 145, rateColumn-43-(slot-width), 30, 14, 600, txt)
 			}
 		})
 
@@ -558,9 +584,17 @@ func (h *home) usageSummary() trafficSummary {
 	}
 	return result
 }
+
+var usageChevron = ui.MustParseSVG([]byte(usageChevronSVG))
+
 func (h *home) traffic() {
 	const y = float32(324)
-	surface(163, y, 719, 212, 16).Style(ui.LiveOpacity(h.fading(y))).Children(func() {
+	const width = 719
+	// WebKit keeps fractional grid tracks in 1/64px layout units.
+	// Rounding the whole row first shifts the last label by one glyph phase.
+	const units = (width - 2 + runtimeColumnGap) * 64
+	const averageWidth = (units*runtimeTrafficSpan/runtimeColumns)/64.0 - runtimeColumnGap - 2*runtimeTrafficPad
+	surface(163, y, width, 212, 16).Style(ui.LiveOpacity(h.fading(y))).Children(func() {
 		textAt("流量统计", 14, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
 		textAt("节点使用", 438, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
 		ui.DynamicOn(h.usageSummary, func(summary trafficSummary) {
@@ -578,16 +612,20 @@ func (h *home) traffic() {
 					if (i == 1) == h.all.Get() {
 						ink, weight = tint, 600
 					}
-					ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(295+float32(i*51), 11, 51, 20), s.Radius(5)).Children(func() { label(name, 12, weight, ink) })
+					ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(295+float32(i*51), 11, 51, 20), s.NoWrap(true), s.Radius(5)).Children(func() { label(name, 12, weight, ink) })
 				}
 			}
 			for i, title := range []string{"今日", "累计"} {
 				x := float32(16 + 200*i)
+				end := float32(runtimeTrafficPad + averageWidth)
+				if i == 0 {
+					end = runtimeTrafficPad + float32(math.Floor((averageWidth-trafficRowsGap)*32))/64
+				}
 				down, up := t.TodayDownload, t.TodayUpload
 				if i == 1 {
 					down, up = t.TotalDownload, t.TotalUpload
 				}
-				ui.Row().Style(at(x-2, 45, ringBoxSize, ringBoxSize), s.Align(s.Center), s.Justify(s.Center)).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Row().Style(at(x-2, 45, ringBoxSize, ringBoxSize), s.NoWrap(true), s.Align(s.Center), s.Justify(s.Center)).Draw(func(p *ui.Painter, r ui.Rect) {
 					trafficRing(p, r, down, up)
 				}).Children(func() { label(title, 12, 500, txt) })
 				textAt(dashboardBytes(up+down), x-2+ringBoxSize+ringTextGap, 44, 122, 20, 14, 600, txt)
@@ -599,25 +637,32 @@ func (h *home) traffic() {
 							ui.Text(" " + dashboardBytes(v)).Style(s.TextColor(softInk))
 						}).Style(s.FontSize(12), s.FontWeight(500), s.MaxLines(1))
 					})
-					rightText(trafficShare(down, up, j == 1), x+148, y, 36, 17, 12, 500, dim)
-				}
-			}
-			if t.AverageDays > 0 {
-				textAt(fmt.Sprintf("过去 %d 天日均", t.AverageDays), 14, 111, 96, 24, 12, 500, dim)
-				for i, value := range []int64{t.AverageDownload, t.AverageUpload} {
-					x := float32(118 + i*118)
-					ui.Box().Style(at(x, 119, 8, 8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[i]))
-					ui.Row().Style(at(x+12, 111, 104, 24), s.Align(s.Center)).Children(func() {
-						ui.RichText(func() {
-							ui.Text([]string{"下载 ", "上传 "}[i]).Style(s.TextColor(dim))
-							ui.Text(dashboardBytes(value)).Style(s.FontWeight(600), s.TextColor(softInk))
-						}).Style(s.FontSize(12), s.FontWeight(500), s.MaxLines(1))
+					ui.Row().Style(at(end-36, y, 36, 17), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+						ui.Text(trafficShare(down, up, j == 1)).Style(s.Width(s.Fill), s.TextAlign(s.End), s.NoWrap(true), s.FontSize(12), s.FontWeight(500), s.TextColor(dim))
 					})
 				}
-			} else {
-				textAt("有完整一天的记录后显示日均用量", 14, 110, 334, 24, 12, 500, dim)
 			}
-			ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(at(358, 112, 51, 22), s.Gap(1), s.Radius(6), s.Hover(s.Background(fill))).Children(func() { label("明细", 12, 600, tint); petIcon("next", tint) })
+			ui.Row().Style(at(runtimeTrafficPad, 112, averageWidth, averageButtonHeight), s.Align(s.Center), s.Gap(averageGap), s.Justify(s.SpaceBetween), s.LineHeight(16./12.), s.NoWrap(true)).Children(func() {
+				if t.AverageDays > 0 {
+					label(fmt.Sprintf("过去 %d 天日均", t.AverageDays), 12, 500, dim)
+					for i, v := range []int64{t.AverageDownload, t.AverageUpload} {
+						direction, amount := []string{"下载", "上传"}[i], dashboardBytes(v)
+						ui.Row().Style(s.Align(s.Center), s.Gap(averageGap), s.NoWrap(true)).Children(func() {
+							ui.Box().Style(s.Size(8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[i]))
+							ui.RichText(func() {
+								ui.Text(direction + " ").Style(s.TextColor(dim))
+								ui.Text(amount).Style(s.FontWeight(600), s.TextColor(softInk))
+							}).Style(s.FontSize(12), s.LineHeight(16./12.), s.FontWeight(500), s.NoWrap(true), s.NoShrink(true))
+						})
+					}
+				} else {
+					label("有完整一天的记录后显示日均用量", 12, 500, dim)
+				}
+				ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(s.Height(averageButtonHeight), s.Padding(0, averageButtonPad), s.MarginRight(averageButtonMargin), s.NoWrap(true), s.Gap(1), s.Radius(6), s.Hover(s.Background(fill))).Children(func() {
+					label("明细", 12, 600, tint)
+					ui.Icon(usageChevron).Style(s.Size(12), s.FontSize(12), s.TextColor(tint))
+				})
+			})
 			ui.Box().Style(at(419, 12, 1, 118), s.Background(edge))
 			for i, node := range summary.nodes {
 				y := float32(54 + i*44)
@@ -629,7 +674,7 @@ func (h *home) traffic() {
 						count = nodeDuration(node.DurationMs)
 					}
 				}
-				ui.Row().Style(at(438, y, 35, nodeUsageLabelHeight), s.Background(raised), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label([]string{"最常", "最长"}[i], 12, 500, dim) })
+				ui.Row().Style(at(438, y, 35, nodeUsageLabelHeight), s.NoWrap(true), s.Background(raised), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label([]string{"最常", "最长"}[i], 12, 500, dim) })
 				ui.Row().Style(at(481, y, 151, 20), s.Align(s.Center), s.Gap(6)).Children(func() {
 					name, flag := petRoute(name)
 					if flag != nil {

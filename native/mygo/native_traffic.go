@@ -10,6 +10,8 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
+var usageView = ui.MustParseSVG([]byte(usageViewSVG))
+
 type usageSelection struct {
 	period                int
 	from, until, day, app string
@@ -217,7 +219,7 @@ func (p *usagePage) overview() {
 				m.Item("本机汇总（含直连）").OnClick(p.openArchive)
 			}).Style(at(12, 14, 85, 32), s.Gap(4), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() {
 				label("代理流量", 14, 650, txt)
-				ui.Icon(easyDown).Style(s.Size(16), s.FontSize(16), s.TextColor(txt))
+				ui.Icon(usageView).Style(s.Size(15), s.MarginLeft(1), s.MarginTop(1./32.), s.FontSize(15), s.TextColor(txt))
 			})
 		})
 		ui.DynamicOn(func() bool { return p.h.data.Get().ActiveSubscriptionID == "" }, func(disabled bool) {

@@ -28,6 +28,7 @@ type frameMotion struct {
 	last        time.Time
 	mode        string
 	approaching bool
+	catchingUp  bool
 	pointer     mygo.Point
 	pointerSet  bool
 	arrival     time.Time
@@ -97,6 +98,18 @@ func presentNativeFrame(from, to mygo.Rectangle, approaching bool) mygo.Rectangl
 		a[i] += int(math.Round(float64(b[i]-a[i]) * fraction))
 	}
 	return mygo.Rectangle{X: a[0], Y: a[1], Width: a[2] - a[0], Height: a[3] - a[1]}
+}
+
+// The spring keeps its velocity while a pointer approaches. Bound the
+// remaining distance after the pointer leaves, too: otherwise the first
+// unguarded frame can move the button past the next click.
+func (m *frameMotion) followButton(target mygo.Rectangle) mygo.Rectangle {
+	if !m.approaching && !m.catchingUp {
+		return target
+	}
+	b := presentNativeFrame(m.frame, target, m.approaching)
+	m.catchingUp = b != target
+	return b
 }
 
 func centeredFrame(current mygo.Rectangle, width, height int, area mygo.Rectangle) mygo.Rectangle {
@@ -236,17 +249,24 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 	if d.frame.frame != b {
 		// A user can snap the window in the middle of the spring.
 		w := d.main
-		shrinking := !settled && d.frame.mode == "easy" && w.Page() == nil
+		native := !settled && w.Page() == nil
+		watchPress := native && (d.frame.mode == "easy" || runtime.GOOS == "darwin")
 		var snapped, pending bool
 		mygo.RunOnMain(func() {
-			// Let a queued press land before the shrinking title bar moves
+			// Let a queued press land before the moving title bar slips
 			// out from under it. The spring keeps advancing in real time.
-			if shrinking && nativeInputPending(w, d.frame) {
+			if watchPress && nativeInputPending(w, d.frame) {
 				pending = true
 				return
 			}
-			if !settled && w.Page() == nil && (runtime.GOOS == "windows" || shrinking && d.frame.approaching) {
-				b = presentNativeFrame(d.frame.frame, b, shrinking && d.frame.approaching)
+			if native && runtime.GOOS == "windows" {
+				b = presentNativeFrame(d.frame.frame, b, d.frame.approaching)
+			} else if runtime.GOOS == "darwin" && (native || d.frame.catchingUp) {
+				if settled {
+					d.frame.approaching = false
+				}
+				b = d.frame.followButton(b)
+				settled = settled && !d.frame.catchingUp
 			}
 			snapped = mainWindowSnapped(w)
 			if !snapped {

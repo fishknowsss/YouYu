@@ -125,7 +125,7 @@ const (
 	probeChainX    = probeDurationX + 60 + 6
 )
 
-func (r probeRow) statusCell(height float32) {
+func (r probeRow) statusCell(height, offset float32) {
 	status, ink := r.status()
 	bg, weight := s.Transparent, 500
 	switch {
@@ -138,7 +138,7 @@ func (r probeRow) statusCell(height float32) {
 	}
 	ui.Row().Style(at(probeStatusX, (height-18)/2, 54, 18), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		ui.Row().Style(s.MinWidth(50), s.NoShrink(true), s.Height(18), s.Padding(0, 6), s.Radius(9), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(status).Style(s.FontSize(12), s.FontWeight(weight), s.LineHeight(1), s.Y(-.5), s.SingleLine(true), s.TextColor(ink))
+			ui.Text(status).Style(s.FontSize(12), s.FontWeight(weight), s.LineHeight(1), s.MarginBottom(1.75-2*offset), s.SingleLine(true), s.TextColor(ink))
 		})
 	})
 }
@@ -366,6 +366,9 @@ func (h *home) testPage() {
 				return ""
 			})
 			ui.List(rows.Get, func(r probeRow) string { return r.Key }, func(r probeRow, row ui.ListRow) {
+				// Flex row origins accumulate WebKit layout units. Keep the
+				// virtual list stride integral while aligning to the painted dividers.
+				offset := (float32(row.Index()) + .5) * (pitch - height)
 				selectRow := func() { active.Set(r.Key) }
 				ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(func() s.Color {
 					if selected.Get() == r.Key {
@@ -396,7 +399,7 @@ func (h *home) testPage() {
 							}))
 						})
 						ui.Row().Style(at(probeTypeX, 0, 48, height-2), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(cat, 12, 600, color) })
-						r.statusCell(height - 2)
+						r.statusCell(height-2, offset)
 						r.resultCells(height - 2)
 					})
 					ui.DynamicOn(func() bool { p.sitesChanged.Get(); return p.runs[""] != nil }, func(batch bool) {
@@ -408,7 +411,7 @@ func (h *home) testPage() {
 							} else {
 								tip = "取消测试 " + r.Name
 							}
-							ui.ButtonBase().Label(tip).Tooltip(tip).Disabled(disabled).OnClick(func() { h.siteTest(r.Key) }).FocusRing(false).Style(at(671, (height-25)/2, 24, 24), s.Radius(6), s.FocusVisible(s.Background(netSoft))).Children(func() {
+							ui.ButtonBase().Label(tip).Tooltip(tip).Disabled(disabled).OnClick(func() { h.siteTest(r.Key) }).FocusRing(false).Style(at(671, (height-25)/2+offset, 24, 24), s.Radius(6), s.FocusVisible(s.Background(netSoft))).Children(func() {
 								turn := ui.Loop(820*time.Millisecond, ui.Linear)
 								ui.Icon(probeProgress).Style(s.Size(14), s.FontSize(14), s.TextColor(tint), s.Rotate(func() float32 { return turn.Get() * 360 }))
 								if !batch {
@@ -416,7 +419,7 @@ func (h *home) testPage() {
 								}
 							})
 						} else {
-							ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled).FocusRing(false).Style(at(671, (height-25)/2, 24, 24), s.Radius(6), s.TextColor(dual("#847d90", "#958fa7")), s.Disabled(s.Opacity(.36)), s.Hover(s.TextColor(tint)), s.Pressed(s.Scale(.91)), s.FocusVisible(s.Background(focusFill))).Children(func() { ui.Icon(testRetry).Style(s.Size(14), s.FontSize(14)) })
+							ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled).FocusRing(false).Style(at(671, (height-25)/2+offset, 24, 24), s.Radius(6), s.TextColor(dual("#847d90", "#958fa7")), s.Disabled(s.Opacity(.36)), s.Hover(s.TextColor(tint)), s.Pressed(s.Scale(.91)), s.FocusVisible(s.Background(focusFill))).Children(func() { ui.Icon(testRetry).Style(s.Size(14), s.FontSize(14)) })
 						}
 					})
 				}).DrawOver(func(p *ui.Painter, box ui.Rect) {

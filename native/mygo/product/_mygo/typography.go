@@ -42,6 +42,81 @@ func desktopThin(l *Layout, ink scene.Color, scale float32) bool {
 	return l.Params.Style.Size >= 13 || min(ink.R, ink.G, ink.B) > 160
 }
 
+const (
+	macHanEm = .96616
+	winHanEm = .959
+	// Use a spare bit in the atlas key so a shared font may still
+	// supply its unmodified masks to rich text, menus and the pet.
+	desktopMask     Shade = 1 << 7
+	desktopSemibold       = desktopMask | (1 << 5)
+)
+
+// Select only the measured 1x fallback runs. The same line can contain
+// Inter digits, Han, an emoji or a mark from another font.
+func desktopMaskSize(l *Layout, scale float32) float32 {
+	if scale != 1 || !desktopBody(l) {
+		return 0
+	}
+	st := l.Params.Style
+	switch runtime.GOOS {
+	case "darwin":
+		if st.Size == 12 || st.Size == 13 && st.Weight == 600 {
+			return st.Size * macHanEm
+		}
+	case "windows":
+		switch st.Size {
+		case 12, 14, 16:
+			return st.Size * winHanEm
+		case 13:
+			return st.Size // Inter uses the unscaled em.
+		}
+	}
+	return 0
+}
+
+func desktopGlyphShade(l *Layout, f *Font, shade Shade) Shade {
+	if runtime.GOOS == "darwin" && f.shaded && l.Params.Style.Size == 12 && l.Params.Style.Weight == 600 {
+		return shade | desktopSemibold
+	}
+	return shade | desktopMask
+}
+
+// On a common background the 1x semibold Han masks lose about seven
+// coverage levels through the midtones. Taper at each end to preserve
+// clear and solid pixels. Only new masks pay this cost.
+func desktopCoverage(pix []byte) {
+	for i, m := range pix {
+		edge := min(m, 255-m, 16)
+		pix[i] = m + (edge*7+8)/16
+	}
+}
+
+// Keep the advances, baseline and caret metrics from shaping. At 1x the
+// 12px PingFang UI outlines are taller than the WebKit ink on the same
+// pen. Scale vertically about the baseline. The 13px semibold face needs
+// only a 1/32px shift in Core Graphics' y-up coordinates.
+func desktopCoreText(f *Font, shade Shade, scale float64) (Shade, float64, float64) {
+	if shade&desktopMask == 0 {
+		return shade, scale, 0
+	}
+	if f.Size == 12*macHanEm {
+		return shade &^ desktopSemibold, scale * (1 - .28/float64(f.Size)), 0
+	}
+	return shade &^ desktopMask, scale, 1.0 / 32
+}
+
+// DirectWrite's symmetric grayscale raster has quarter-pixel vertical
+// phases. At 1x the selected Han and Inter masks need opposite phases.
+func desktopDirectWrite(f *Font, shade Shade) float32 {
+	if shade&desktopMask == 0 {
+		return 0
+	}
+	if f.Size == 13 {
+		return -.25
+	}
+	return .25
+}
+
 // Match the WebView's device-pixel baseline. Compact lines have different
 // leading from body text. Use DirectWrite's measured Han origin only on
 // the 1x grid; a translated layer already has its own subpixel phase.
@@ -73,6 +148,13 @@ func DesktopPen(l *Layout, x, y, scale float32) (float32, float32) {
 			x -= .25
 		}
 		switch {
+		case size == 13 && len(l.Lines) == 1 && (st.LineHeight == 16./13. || st.LineHeight == 1.45 && st.Weight == 500):
+			// Inter's 1984/-494 vertical metrics on a 2048-unit em
+			// set WebKit's optical baseline even on Han-only lines.
+			line := l.Lines[0]
+			y += line.Height/2 + size*((1984.0-494)/(2*2048)) - line.Baseline
+		case size == 12 && st.LineHeight == 1 && st.Weight == 500:
+			y -= .75
 		case size == 13 && st.LineHeight == 17./13. && st.Weight == 600,
 			size == 14 && (st.LineHeight > 1.25 && st.Weight >= 650 || st.LineHeight == 1 && st.Weight == 600):
 			// In a mixed line DirectWrite places the run one grid line
@@ -99,10 +181,10 @@ func desktopRuns(chars []rune, st *Style, spans, scratch []Span) []Span {
 	}
 	spans = scratch[:0]
 	size := st.FontSize()
-	cjk := Span{Family: "system-ui", Size: size * .96616}
+	cjk := Span{Family: "system-ui", Size: size * macHanEm}
 	if runtime.GOOS == "windows" {
 		cjk.Family = "YouYuSansSC, Microsoft YaHei UI"
-		cjk.Size = size * .959
+		cjk.Size = size * winHanEm
 		// DirectWrite needs the OpenType feature explicitly. Preserve the
 		// compact line and the larger optical sizes' measured advances.
 		if !st.Italic && size >= 12 && size <= 14 && st.LineHeight*size != 18 {

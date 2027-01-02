@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -173,6 +176,94 @@ func TestNativeHome(t *testing.T) {
 			tt.Frame()
 			if tt.FrameRequested() {
 				t.Fatal("idle animation loop")
+			}
+		})
+	}
+}
+
+func TestNativePreparedFrames(t *testing.T) {
+	render := func(prepare bool) [][]byte {
+		h := newNativeHome(&biz.AppSnapshot{Mode: "rule", Status: "stopped"}, false)
+		defer h.cancel()
+		h.spring = func(bool, bool) {}
+		tt := ui.NewTester(h.view, 380, 420)
+		defer tt.Close()
+		tt.SetReduceMotion(false)
+		tt.Frame()
+		if err := tt.Click("专业视图"); err != nil {
+			t.Fatal(err)
+		}
+		if !prepare {
+			h.glyphCursor = -1
+		}
+		tt.Advance(gatherMS * time.Millisecond)
+		tt.Resize(655, 518)
+		if _, ok := any((*ui.Painter)(nil)).(interface{ PrepareDesktopText(int) int }); ok && prepare && h.glyphCursor == 0 {
+			t.Fatal("no text prepared before reveal")
+		}
+		// A theme change during flight must not reuse masks of the old shade.
+		tt.SetDark(true)
+		tt.Advance((revealStartMS - gatherMS) * time.Millisecond)
+		tt.Resize(831, 576)
+		reveal := tt.Image().Pix
+		tt.Resize(900, 600)
+		tt.Advance(time.Second)
+		if !h.pro.Peek() || tt.FrameRequested() {
+			t.Fatal("view not settled")
+		}
+		return [][]byte{reveal, tt.Image().Pix}
+	}
+	cold, warm := render(false), render(true)
+	for i := range cold {
+		if len(cold[i]) == 0 || !bytes.Equal(cold[i], warm[i]) {
+			t.Fatalf("preparing text changed frame %d", i)
+		}
+	}
+}
+
+func TestNativeInstantResize(t *testing.T) {
+	for _, size := range []ui.Size{{Width: 900, Height: 600}, {Width: 674, Height: 439}, {Width: 1170, Height: 890}, {Width: 380, Height: 420}} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			h := newNativeHome(&biz.AppSnapshot{Mode: "rule", Status: "stopped"}, false)
+			defer h.cancel()
+			h.spring = func(bool, bool) {}
+			tt := ui.NewTester(h.view, 380, 420)
+			defer tt.Close()
+			h.win.Store(new(mygo.Window))
+			defer h.win.Store(nil)
+			tt.SetReduceMotion(true)
+			tt.Frame()
+			old, ok := tt.Find("专业视图")
+			if !ok {
+				t.Fatal("switch unavailable")
+			}
+			toggle := func(name string) {
+				if err := tt.Click(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			toggle("专业视图")
+			if r, ok := tt.Find("专业视图"); !ok || r != old || h.pro.Peek() {
+				t.Fatal("scaled the new page to the old surface", r, old)
+			}
+			toggle("专业视图")
+			if h.aim {
+				t.Fatal("missing reversal during pending resize")
+			}
+			toggle("专业视图")
+			tt.Resize(size.Width, size.Height)
+			if size.Width == 380 {
+				h.confirmInstant(1, 380, 420, 380, 420)
+				if h.pro.Peek() {
+					t.Fatal("stale resize")
+				}
+				h.confirmInstant(0, 380, 420, 380, 420)
+				tt.Frame()
+			}
+			actual, ok := tt.Find("简洁视图")
+			z := min(float32(1), size.Width/900, size.Height/600)
+			if !ok || !h.pro.Peek() || math.Abs(float64(actual.W-z*old.W)) > .01 || math.Abs(float64(actual.H-z*old.H)) > .01 {
+				t.Fatal("wrong final scale", actual, z)
 			}
 		})
 	}

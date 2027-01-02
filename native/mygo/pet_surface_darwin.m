@@ -193,6 +193,8 @@ void YYPetIgnore(uintptr_t handle, int ignore) {
     petPanel(handle).ignoresMouseEvents = ignore != 0;
 }
 
+double YYPetDoubleClickInterval(void) { return NSEvent.doubleClickInterval; }
+
 int YYPetReduceMotion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }

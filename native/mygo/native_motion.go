@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"runtime"
 	"time"
 )
 
@@ -19,40 +20,69 @@ var brand []byte
 //go:embed assets/native-caption.png
 var caption []byte
 
-//go:embed assets/preview-*-1.png assets/idle-*-1.png
+//go:embed assets/preview-*-1.png assets/idle-*-1.png assets/title-1.png
 var previewFiles embed.FS
 
+type markSize int
+
+const (
+	homeMark markSize = iota
+	pickerMark
+	quickMark
+)
+
+var markFilenames = [...]string{"idle-", "idle-picker-", "idle-quick-"}
+
 type marks struct {
-	idle, active, ink, small, compact *ui.Bitmap
-	dark                              bool
+	idle, active, ink, small *ui.Bitmap
+	restImages               [len(markFilenames)]*ui.Bitmap
+	dark, titleAtOne         bool
 }
 
-func (m *marks) rest(dark bool) *ui.Bitmap {
-	if m.compact == nil || m.dark != dark {
+func sampledMark(name string) *ui.Bitmap {
+	file, err := previewFiles.Open("assets/" + name + "-1.png")
+	if err != nil {
+		panic(err)
+	}
+	defer file.Close()
+	img, err := png.Decode(file)
+	if err != nil {
+		panic(err)
+	}
+	bitmap, err := desktopBitmap(img)
+	if err != nil {
+		panic(err)
+	}
+	return bitmap
+}
+func (m *marks) rest(dark bool, size markSize) *ui.Bitmap {
+	if dark != m.dark {
+		clear(m.restImages[:])
+		m.dark = dark
+	}
+	slot := &m.restImages[size]
+	if *slot == nil {
 		theme := "light"
 		if dark {
 			theme = "dark"
 		}
-		data, err := previewFiles.ReadFile("assets/idle-" + theme + "-1.png")
-		if err != nil {
-			panic(err)
-		}
-		m.compact, err = ui.DecodeBitmap(data)
-		if err != nil {
-			panic(err)
-		}
-		m.dark = dark
+		*slot = sampledMark(markFilenames[size] + theme)
 	}
-	return m.compact
+	return *slot
 }
 
-func (m *marks) title() *ui.Bitmap {
-	if m.small == nil {
-		picture, err := ui.DecodeBitmap(caption)
-		if err != nil {
-			panic(err)
+func (m *marks) title(atOne bool) *ui.Bitmap {
+	if m.small == nil || m.titleAtOne != atOne {
+		if atOne {
+			m.small = sampledMark("title")
+		} else {
+			picture, err := ui.DecodeBitmap(caption)
+			if err != nil {
+				panic(err)
+			}
+			m.small = picture
 		}
-		m.small = picture
+		m.titleAtOne = atOne
 	}
 	return m.small
 }
@@ -122,6 +152,17 @@ func (h *home) initMotion() {
 	})
 	h.loop.Stop()
 }
+func (h *home) confirmInstant(epoch uint64, width, height int, viewportW, viewportH float32) {
+	if epoch == h.resizeEpoch.Load() && h.instantFrom.Width > 0 && abs(width-int(viewportW+.5)) <= 1 && abs(height-int(viewportH+.5)) <= 1 {
+		h.commitInstant()
+	}
+}
+func (h *home) commitInstant() {
+	h.instantFrom = ui.Size{}
+	h.page.Set(h.toPage)
+	h.pro.Set(h.aim)
+}
+
 func (h *home) toggle() {
 	h.aim = !h.aim
 	h.unlockClicks = 0
@@ -129,8 +170,17 @@ func (h *home) toggle() {
 	if c.Preferences().ReduceMotion {
 		h.loop.Stop()
 		h.moving.Set(-1)
-		h.page.Set(0)
-		h.pro.Set(h.aim)
+		h.returning = false
+		h.toPage = 0
+		if h.aim == h.pro.Peek() {
+			h.toPage = h.page.Peek()
+		}
+		// Until the surface changes, the previous content is still on
+		// screen. Never fit the next page to the previous viewport.
+		h.instantFrom = c.Size().Get()
+		if h.win.Load() == nil {
+			h.commitInstant()
+		}
 		if h.spring != nil {
 			h.spring(h.aim, false)
 		} else {
@@ -138,8 +188,15 @@ func (h *home) toggle() {
 		}
 		return
 	}
+	h.instantFrom = ui.Size{}
 	if h.moving.Peek() < 0 {
+		if runtime.GOOS == "darwin" && h.aim {
+			if fonts, ok := any(c).(interface{ PrepareDesktopFonts() }); ok {
+				fonts.PrepareDesktopFonts()
+			}
+		}
 		h.fromPage, h.toPage = h.page.Peek(), 0
+		h.glyphCursor = 0
 		h.entering = h.aim
 		h.returning = false
 		h.moving.Set(0)
@@ -336,7 +393,12 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 	}
 	t := h.moving.Peek()
 	if t < 0 && h.pro.Peek() {
-		h.mark(true).logo(p, h.marks.title(), 1)
+		q := h.mark(true)
+		if p.Scale() == 1 {
+			p.ImageRegion(h.marks.title(true), ui.Rect{}, ui.Rect{X: q.x - q.w/2, Y: q.y - q.h/2, W: q.w, H: q.h})
+		} else {
+			q.logo(p, h.marks.title(false), 1)
+		}
 		return
 	}
 	brands := h.logos()
@@ -356,8 +418,13 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 		q.h *= k
 		a := h.colorMix.Peek()
 		idle := brands.idle
-		if p.Scale() == 1 && q.w == 146 && a < 1 {
-			idle = brands.rest(p.Theme().Dark)
+		picker := h.picker.Peek() == 1 && h.page.Peek() == 1 && k == 1
+		if p.Scale() == 1 && (q.w == 146 || picker) && a < 1 {
+			size := homeMark
+			if picker {
+				size = pickerMark
+			}
+			idle = brands.rest(p.Theme().Dark, size)
 		}
 		q.logo(p, idle, 1-a)
 		q.logo(p, brands.active, a)
@@ -400,6 +467,12 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 		tmp.y = lerp(a.y, launch.y, k)
 		tmp.drop(p, 0, 1)
 		return
+	}
+	// Work only on frames already requested by the opaque transition.
+	if h.entering && !h.returning && h.page.Peek() == 0 && t > gatherMS+8 && t < revealStartMS-8 && h.glyphCursor >= 0 {
+		if warm, ok := any(p).(interface{ PrepareDesktopText(int) int }); ok {
+			h.glyphCursor = warm.PrepareDesktopText(h.glyphCursor)
+		}
 	}
 	t -= gatherMS
 	cover(p, r, b, ui.CubicBezier(.23, .12, .48, .98)(norm((t-openingStartMS)/openingMS)))

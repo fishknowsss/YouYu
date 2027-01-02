@@ -165,25 +165,45 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 				}
 				prev = y
 			}
-			paint.StrokePath(&path, 2, c)
-			path.LineTo(r.X+width-dx/2, r.Y+height).LineTo(r.X+dx/2, r.Y+height).Close()
-			paint.FillPath(&path, c.Alpha(.065))
+			area := path
+			area.LineTo(r.X+width-dx/2, r.Y+height).LineTo(r.X+dx/2, r.Y+height).Close()
+			paint.FillPath(&area, c.Alpha(usageFillOpacity))
+			paint.StrokePath(&path, usageStroke, c)
 		}
 	})
+	// The SVG uses its full viewBox. The adjacent flex columns use
+	// layout units and share their rounded boundaries with the marker dots.
+	column := float32(math.Floor(float64(width)*64/float64(len(bars))) / 64)
 	spacing := (len(bars) + 7) / 8
 	for i, b := range bars {
-		x := left + float32(i)*dx
+		x := left + float32(i)*column
+		dx := column
+		if i == len(bars)-1 {
+			dx = left + width - x
+		}
 		hour, _ := strconv.Atoi(b.first)
 		marked := func() bool { return hover.Get() == i || hover.Get() == -1 && hourly && q.hour == hour }
 		if i%spacing == 0 {
 			tick := usageTick(b.first)
-			ui.Row().Style(at(min(left+width-46, max(left, x+dx/2-23)), bottom+7, 46, 20), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-				ui.Text(tick).Style(s.FontSize(12), s.FontWeight(550), s.TextColor(func() s.Color {
-					if marked() {
-						return tint
+			ui.DynamicOn(marked, func(active bool) {
+				weight, ink := usageTickWeight, dim
+				if active {
+					weight, ink = usageTickActiveWeight, tint
+				}
+				style := s.Of(s.FontSize(usageTickSize), s.FontWeight(weight), s.SingleLine(true))
+				w := ui.ShapeText(tick, s.Of(desktopTypography(), style), 0).Width
+				// The flex column's 50% origin uses layout units. The
+				// translateX(-50%) uses the painted text box's width.
+				scale := ui.Current().Scale().Get() * ui.Current().Zoom()
+				start := x + float32(math.Floor(float64(column*32))/64-math.Round(float64(w*scale))/(2*float64(scale)))
+				if len(bars) > 8 {
+					if i == 0 {
+						start = x
+					} else if i >= len(bars)-2 {
+						start = x + dx - w
 					}
-					return dim
-				}))
+				}
+				ui.Row().Style(at(start, bottom+7, 46, 20), s.Justify(s.Start), s.Align(s.Center)).Children(func() { ui.Text(tick).Style(style, s.TextColor(ink)) })
 			})
 		}
 		update := func(in bool) {

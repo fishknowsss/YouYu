@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+
 	"strings"
 	"time"
 
@@ -168,7 +169,9 @@ func (h *home) connectionPreview() {
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		rows := min(6, max(3, ui.Untrack(count)))
 		height := float32(52 + 42*rows)
-		panel.Label("活动连接抽屉").Style(s.Width(719), s.Height(height), s.X(-1), s.Origin(.29, 1))
+		panel.Label("活动连接抽屉").Style(s.Width(719), s.Height(height), s.X(-1), s.Origin(.29, 1),
+			// The WebView clips the floating sheet at the inner edge of main-surface.
+			s.ClipInset(s.Inset{Left: -18, Right: -18, Top: -height, Bottom: -62}))
 		fade := 95 * time.Millisecond
 		exit := 120 * time.Millisecond
 		if !ui.Current().Preferences().ReduceMotion {
@@ -177,10 +180,13 @@ func (h *home) connectionPreview() {
 		} else {
 			fade, exit = 90*time.Millisecond, 90*time.Millisecond
 		}
-		ui.Box().Style(s.Size(s.Fill), desktopTypography(), s.Background(floatingSurface), s.BorderWidth(1), s.BorderColor(s.LightDark(strongLine, on.Alpha(.14))), s.Radius(16), floatingShadow.style(), s.Overflow(s.Clip),
+		ui.Box().Style(s.Size(s.Fill), desktopTypography(), s.Background(floatingSurface), s.BorderWidth(1), s.BorderColor(s.LightDark(strongLine, on.Alpha(.14))), s.Radius(16), previewShadow.style(), s.Overflow(s.Clip),
 			ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: fade, Ease: ui.EaseOut}, ExitDuration: exit}), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
+			// DirectWrite advances these two 12px labels one row at the
+			// half-pixel center of the 37px content box.
+			lift := directWriteAt1x(-1)
 			ui.Row().Style(at(14, 0, 405, 37), s.Align(s.Center), s.Gap(8)).Children(func() {
-				label("活动连接", panelTitleSize, panelTitleWeight, txt)
+				ui.Text("活动连接").Style(s.FontSize(panelTitleSize), s.FontWeight(panelTitleWeight), s.LineHeight(float32(popoverHeadingLine)/panelTitleSize), s.TextColor(txt))
 				ui.Text(func() string {
 					if h.data.Get().Status != "running" {
 						return "代理未启动"
@@ -189,9 +195,11 @@ func (h *home) connectionPreview() {
 						return "刷新失败，保留上次结果"
 					}
 					return fmt.Sprintf("%d 条", count())
-				}).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(dim))
+				}).Style(s.FontSize(12), s.FontWeight(500), s.Y(lift), s.TextColor(dim))
 			})
-			action("查看全部", 605, 5.5, 68, 26, 8, false, func() { open.Set(false); h.openPage(4) })
+			button("查看全部", 605, 5.5, 68, previewActionHeight, 8, false, func() { open.Set(false); h.openPage(4) }).Style(s.Padding(0, previewActionPad), s.NoWrap(true)).Children(func() {
+				ui.Text("查看全部").Style(s.NoShrink(true), s.FontSize(12), s.FontWeight(600), s.Y(lift))
+			})
 			ui.ButtonBase().Label("关闭活动连接").FocusRing(false).OnClick(func() { open.Set(false); anchor.Focus() }).Style(at(679, 6, 26, 26), s.Align(s.Center), s.Justify(s.Center), s.Radius(8), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(focusFill))).Children(func() {
 				ui.Icon(previewClose).Style(s.Size(12), s.FontSize(12), s.TextColor(dim))
 			})

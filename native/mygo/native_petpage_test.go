@@ -3,9 +3,11 @@ package main
 
 import (
 	"image"
+	"image/color"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,6 +61,17 @@ func TestNativePetGallery(t *testing.T) {
 			t.Fatal("reduced motion continued to animate")
 		}
 		tt.SetReduceMotion(false)
+		// Interrupt the continuous transforms after the short selection fade
+		// and before the next image in this four-fps fixture.
+		for _, label := range []string{"跳起", "倒睡", "趴睡", "晕倒", "生气", "落地"} {
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(200 * time.Millisecond)
+			if !tt.Checked(label) || !tt.FrameRequested() {
+				t.Fatal("stalled pose transition", label)
+			}
+		}
 		if err := tt.Click("挥手"); err != nil {
 			t.Fatal(err)
 		}
@@ -66,5 +79,33 @@ func TestNativePetGallery(t *testing.T) {
 		if tt.FrameRequested() || tt.Timers() != 0 {
 			t.Fatal("one-shot gesture did not finish")
 		}
+	}
+}
+
+func TestNativePetPackedFrames(t *testing.T) {
+	// One transparent stage, a resting pose and two animation frames.
+	sheet := image.NewNRGBA(image.Rect(0, 0, 3, 1))
+	copy(sheet.Pix, []byte{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255})
+	atlas, err := desktopBitmap(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sprite := gallerySprite{FPS: 4, Loop: true, preview: atlas, poses: []galleryFrame{{0, 0, 1, 1, 0, 0}, {1, 0, 1, 1, -1, 0}, {2, 0, 1, 1, 1, 0}}}
+	tt := ui.NewTester(func() {
+		start := ui.Current().Now()
+		ui.Box().Style(s.Size(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+			sprite.draw(p, r, "idle", time.Time{}, false, false)
+			sprite.draw(p, r, "idle", start, true, false)
+		})
+	}, 8, 8)
+	defer tt.Close()
+	tt.Frame()
+	red, green, blue := color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}, color.RGBA{B: 255, A: 255}
+	for i := range 3 {
+		img := tt.Image()
+		if img.RGBAAt(4, 4) != red || i%2 == 0 && img.RGBAAt(3, 4) != green || i%2 == 1 && img.RGBAAt(5, 4) != blue {
+			t.Fatal("incorrect sprite origin or sequence", i, img.RGBAAt(3, 4), img.RGBAAt(4, 4), img.RGBAAt(5, 4))
+		}
+		tt.Advance(250 * time.Millisecond)
 	}
 }

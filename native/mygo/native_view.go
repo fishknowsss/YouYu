@@ -13,8 +13,7 @@ import (
 )
 
 var easyGear = ui.MustParseSVG([]byte(gearSVG))
-var capsuleShadow = controlShadow.raisedBy(s.BoxShadow{Y: 3, Blur: 7, Color: s.RGBA(20, 16, 30, .06)})
-var capsuleHoverShadow = controlHoverShadow.raisedBy(s.BoxShadow{Y: 5, Blur: 10, Color: s.RGBA(20, 16, 30, .07)})
+var capsuleEdge = dim.MixOklab(edge, capsuleEdgeMix)
 var easyDown = ui.MustParseSVG([]byte(downSVG))
 
 func (h *home) view() {
@@ -104,6 +103,12 @@ func (h *home) view() {
 		sz, z := c.Size().Get(), c.Zoom()
 		if sz.Width <= 0 || sz.Height <= 0 {
 			return
+		}
+		if h.instantFrom.Width > 0 {
+			if h.instantFrom == sz {
+				return
+			}
+			h.commitInstant()
 		}
 		width, height := float32(380), float32(420)
 		if h.pro.Get() {
@@ -285,7 +290,7 @@ func (h *home) easy() {
 					}
 					capsule.OnHover(capsuleHover.Set).
 						Disabled(func() bool { return h.phase() == "starting" || h.phase() == "stopping" }).
-						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 10, 0, 14), s.Gap(easyGap), s.Justify(s.Start), s.TextColor(txt), s.BorderColor(dual("#c8c3d1", "#51495f")), capsuleShadow.when(capsuleHover.Get, &capsuleHoverShadow), s.Hover(s.Background(controlFill), s.BorderColor(dim))).Children(func() {
+						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 10, 0, 14), s.Gap(easyGap), s.Justify(s.Start), s.TextColor(txt), s.BorderColor(capsuleEdge), capsuleShadow.when(capsuleHover.Get, &capsuleHoverShadow), s.Hover(s.Background(controlFill), s.BorderColor(dim))).Children(func() {
 						ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
 							name, flag := petRoute(name)
 							ui.Row().Style(s.Gap(flagGap), s.Align(s.Center), s.MinWidth(0)).Children(func() {
@@ -416,7 +421,7 @@ func (h *home) modeButton(c *ui.Context) {
 		}
 		switch e.Kind {
 		case ui.PointerPress:
-			interrupted = h.moving.Peek() >= 0
+			interrupted = h.moving.Peek() >= 0 || h.instantFrom.Width > 0
 			if interrupted {
 				h.toggle()
 			}

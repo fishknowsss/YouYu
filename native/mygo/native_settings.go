@@ -285,19 +285,20 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 	return group
 }
 func settingsSwitch(name string, get func() bool, set func(bool), x, y float32) ui.Element {
-	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, 42, 24), s.Radius(12), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style(), s.Checked(s.BorderColor(primaryEdge)), s.Background(func() s.Color {
+	const inset = (switchHeight-switchThumb)/2 - 1
+	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, switchWidth, switchHeight), s.Radius(switchHeight/2), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style(), s.Checked(s.BorderColor(primaryEdge)), s.Background(func() s.Color {
 		if get() {
 			return nodeAccent
 		}
 		return fill
-	}), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.CubicBezier(.25, .1, .25, 1)}}))
+	}), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: switchTintMS * time.Millisecond, Ease: ui.CubicBezier(.25, .1, .25, 1)}}))
 	btn.Children(func() {
-		ui.Box().PassThrough(true).Style(at(2, 2, 18, 18), s.X(func() float32 {
+		ui.Box().PassThrough(true).Style(at(inset, inset, switchThumb, switchThumb), s.X(func() float32 {
 			if get() {
-				return 18
+				return switchWidth - switchHeight
 			}
 			return 0
-		}), s.Radius(9), s.Background(s.Hex("#ffffff")), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(20, 12, 36, .22)}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)}}))
+		}), s.Radius(switchThumb/2), s.Background(s.Hex("#ffffff")), s.Shadow(thumbShadow), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: switchSlideMS * time.Millisecond, Ease: connectionEase}}))
 	})
 	return btn
 }
@@ -444,7 +445,13 @@ var easyFull = ui.MustParseSVG([]byte(easyFullSVG))
 func (h *home) easyControls() {
 	d := h.data
 	x, y := float32(94), float32(13)
-	ui.Image(h.logos().idle).Style(at(x, y, 24, 24))
+	ctx := ui.Current()
+	ui.Image(func() ui.ImageSource {
+		if ctx.Scale().Get()*ctx.Zoom() == 1 {
+			return h.marks.rest(ctx.Theme().Dark, quickMark)
+		}
+		return h.logos().idle
+	}).Style(at(x, y, 24, 24))
 	textAt("设置", x+30, 0, 56, titleBarHeight, 14, 700, txt)
 	// Both flexible rows share the space left by the two bordered groups.
 	const line = (420 - titleBarHeight - 16 - 6*easyRowHeight - 4 - 3*easySettingsGap + 4) / 2

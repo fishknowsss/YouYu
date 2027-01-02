@@ -12,6 +12,7 @@ void YYPetClose(uintptr_t handle);
 void YYPetShow(uintptr_t handle, int visible);
 void YYPetMove(uintptr_t handle, int x, int y, int width, int height);
 void YYPetIgnore(uintptr_t handle, int ignore);
+double YYPetDoubleClickInterval(void);
 int YYPetReduceMotion(void);
 int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height, int animated);
 */
@@ -19,6 +20,7 @@ import "C"
 import (
 	"errors"
 	"image"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -50,6 +52,10 @@ func (s *petSurface) open(b mygo.Rectangle, _ float64) error {
 func (s *petSurface) close() {
 	C.YYPetClose(C.uintptr_t(s.handle))
 	s.handle = 0
+}
+
+func petDoubleClickInterval() time.Duration {
+	return time.Duration(float64(C.YYPetDoubleClickInterval()) * float64(time.Second))
 }
 
 func (s *petSurface) reducedMotion() bool { return C.YYPetReduceMotion() != 0 }

@@ -4,6 +4,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import postcss from 'postcss';
+import { mapViewportWidth, mapViewportHeight } from './terrain-size.mjs';
 
 const base = resolve(import.meta.dirname, '..');
 const css = (file) => postcss.parse(readFileSync(resolve(base, '../../src/renderer', file), 'utf8'));
@@ -87,7 +88,12 @@ const shadows = {
   trackShadow: 'track',
   activeNodeShadow: 'active-node',
   segmentShadow: 'segment',
-  floatingShadow: 'floating'
+  floatingShadow: 'floating',
+  panelShadow: 'panel',
+  previewShadow: 'preview',
+  pickerShadow: 'picker',
+  capsuleShadow: 'capsule',
+  capsuleHoverShadow: 'capsule-hover'
 };
 const color = (value) => {
   if (/^#[0-9a-f]{6}$/i.test(value)) return 's.Hex("' + value + '")';
@@ -98,26 +104,31 @@ const color = (value) => {
   return 's.RGBA(' + rgb.slice(1, 4).join(',') + ',' + Number((Number(rgb[4]) / 100).toFixed(5)) + ')';
 };
 function shadow(value) {
-  const entries = value.split(/,\s*/).map((v) => {
-    const m = v.match(
-      /^(inset )?([.\d-]+)(?:px)? ([.\d-]+)(?:px)?(?: ([.\d-]+)(?:px)?)?(?: ([.\d-]+)(?:px)?)? (rgb\(.*\))$/
-    );
-    assert(m, v);
-    const [, inside, x, y, blur, spread, c] = m;
-    return (
-      '{' +
-      [
-        inside ? 'Inset:true' : '',
-        ...['X', 'Y', 'Blur', 'Spread'].map((k, i) =>
-          Number([x, y, blur, spread][i]) ? k + ':' + [x, y, blur, spread][i] : ''
-        ),
-        'Color:' + color(c)
-      ]
-        .filter(Boolean)
-        .join(',') +
-      '}'
-    );
-  });
+  // CSS lists the frontmost shadow first. MyGo draws in submission order.
+  const entries = value
+    .replace(/(\d)\s*\/\s*/g, '$1 / ')
+    .split(/,\s*/)
+    .reverse()
+    .map((v) => {
+      const m = v.match(
+        /^(inset )?([.\d-]+)(?:px)? ([.\d-]+)(?:px)?(?: ([.\d-]+)(?:px)?)?(?: ([.\d-]+)(?:px)?)? (rgb\(.*\))$/
+      );
+      assert(m, v);
+      const [, inside, x, y, blur, spread, c] = m;
+      return (
+        '{' +
+        [
+          inside ? 'Inset:true' : '',
+          ...['X', 'Y', 'Blur', 'Spread'].map((k, i) =>
+            Number([x, y, blur, spread][i]) ? k + ':' + [x, y, blur, spread][i] : ''
+          ),
+          'Color:' + color(c)
+        ]
+          .filter(Boolean)
+          .join(',') +
+        '}'
+      );
+    });
   return '[]s.BoxShadow{' + entries.join(',') + '}';
 }
 function values(dark, hi) {
@@ -157,12 +168,27 @@ for (const [name, key] of Object.entries(names)) {
     d = color(dark(key));
   out.push('var ' + name + ' = ' + (l === d ? l : 's.LightDark(' + l + ',' + d + ')'));
 }
+function layers(key, get) {
+  const resolve = (value) => value.replace(/var\(--([\w-]+)\)/g, (_, name) => get(name));
+  switch (key) {
+    case 'panel':
+      return get('mac-card-shadow') + ', ' + get('mac-inner-stroke');
+    case 'preview':
+      return get('mac-floating-rim') + ', ' + get('mac-floating-shadow').replace(get('mac-rim') + ', ', '');
+    case 'picker':
+      return resolve(declaration(easy, '& .easy-node-anchor::before', 'box-shadow'));
+    case 'capsule':
+      return resolve(declaration(easy, '.easy-node-anchor::before', 'box-shadow'));
+    case 'capsule-hover':
+      return resolve(
+        declaration(easy, '.easy-node-anchor:has(.easy-status-capsule:enabled:hover)::before', 'box-shadow')
+      );
+    default:
+      return get('mac-' + key + (key.endsWith('shadow-hover') ? '' : '-shadow'));
+  }
+}
 for (const [name, key] of Object.entries(shadows)) {
-  const entries = [false, true].flatMap((hi) =>
-    [false, true].map((isDark) =>
-      shadow(values(isDark, hi)('mac-' + key + (key.endsWith('shadow-hover') ? '' : '-shadow')))
-    )
-  );
+  const entries = [false, true].flatMap((hi) => [false, true].map((isDark) => shadow(layers(key, values(isDark, hi)))));
   out.push('var ' + name + ' = desktopShadows{' + entries.join(',') + '}');
 }
 // Read declarations from their owning rule only. Platform metrics and
@@ -233,6 +259,14 @@ function flatten(base, overlay, opacity) {
   );
   return color('#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join(''));
 }
+const trafficSource = readFileSync(resolve(base, '../../src/renderer/pages/TrafficPage.tsx'), 'utf8');
+const curves = trafficSource.split('<svg className="usage-curves"')[1].split('</svg>')[0];
+const attr = (key) => {
+  const value = curves.match(new RegExp(key + '="([.0-9]+)"'));
+  assert(value && Number(value[1]) > 0, key);
+  return Number(value[1]);
+};
+out.push('const usageFillOpacity = ' + attr('fillOpacity'), 'const usageStroke = ' + attr('strokeWidth'));
 const chip = declaration(controls, '.version-chip', 'background').match(/var\(--accent\) (\d+)%/);
 assert(chip);
 const chipFill = flatten(light('mac-chrome'), light('accent'), Number(chip[1]) / 100);
@@ -257,7 +291,14 @@ out.push(
   'var powerRunningHover=' +
     color(declaration(nodes, ".power-button.running:hover:not([aria-disabled='true'])", 'background'))
 );
+const switchTransition = (selector) => Number(declaration(settings, selector, 'transition').match(/(\d+)ms/)[1]);
+out.push('var thumbShadow=' + shadow(declaration(settings, '.settings-switch-thumb', 'box-shadow')));
 const rules = {
+  switchWidth: number(settings, '.settings-switch', 'width'),
+  switchHeight: number(settings, '.settings-switch', 'height'),
+  switchThumb: number(settings, '.settings-switch-thumb', 'width'),
+  switchTintMS: switchTransition('.settings-switch'),
+  switchSlideMS: switchTransition('.settings-switch-thumb'),
   powerSpinMS: duration('.power-spinner-arc'),
   powerSweepMS: duration('.power-button:is(.starting, .stopping)::after'),
   powerFeedbackMS: duration('.power-button.just-connected'),
@@ -274,6 +315,11 @@ const rules = {
   testRowLine: number(tests, '.route-test-row', 'line-height'),
   testFilterWidth: number(tests, '.test-filter-tabs', 'width'),
   settingsTerminalWidth: number(settings, '.settings-inline-terminal-copy', 'min-width'),
+  pagerHeight: number(traffic, '.usage-paging button', 'height'),
+  pagerRadius: number(traffic, '.usage-paging button', 'border-radius'),
+  pagerPadding: number(traffic, '.usage-paging button', 'padding-inline'),
+  pagerText: number(traffic, '.usage-paging button', 'font-size'),
+  pagerGap: number(traffic, '.usage-paging', 'gap'),
   usageAppInset: number(traffic, '.usage-apps h2', 'padding-inline'),
   usagePairGap: number(traffic, '.usage-selected .usage-pair', 'gap'),
   usageLabelSize: number(traffic, '.usage-summary .usage-pair', 'font-size'),
@@ -286,6 +332,7 @@ const rules = {
   easyModeWeight: number(easy, '.easy-status-mode', 'font-weight', ''),
   easyNodeSize: number(easy, '.easy-status-node', 'font-size'),
   easySmallSize: number(easy, '.easy-status-capsule', 'font-size'),
+  capsuleEdgeMix: lineAlpha(easy, '.easy-node-anchor::before', 'border'),
   easyDivider: lineAlpha(easy, '.easy-group > div + div', 'border-top'),
   settingsDivider: lineAlpha(settings, '.settings-item-row:not(:last-child)', 'box-shadow'),
   testDivider: lineAlpha(tests, '.route-test-row', 'border-bottom'),
@@ -302,6 +349,9 @@ const rules = {
   flagSmallHeight: number(nodes, '.node-flag-svg.is-sm', 'height'),
   flagRadius: number(nodes, '.node-flag-svg', 'border-radius'),
   flagGap: number(nodes, '.node-flag-name', 'gap'),
+  usageTickSize: number(traffic, '.usage-tick', 'font-size'),
+  usageTickWeight: number(traffic, '.usage-tick', 'font-weight', ''),
+  usageTickActiveWeight: number(traffic, '.usage-columns button.is-point .usage-tick', 'font-weight', ''),
   usageTotalSize: number(traffic, '.usage-summary > strong', 'font-size'),
   usageTotalWeight: number(traffic, '.usage-summary > strong', 'font-weight', ''),
   usageTotalLine: number(traffic, '.usage-summary > strong', 'line-height'),
@@ -370,14 +420,38 @@ const rules = {
   railPressed: number(controls, '.scroll-rail.dragging > div::before', 'opacity', ''),
   railFadeInMS: Number(declaration(controls, shown, 'transition-duration').match(/^(\d+)ms/)[1]),
   railFadeOutMS: Number(declaration(controls, rail, 'transition').match(/opacity\s+(\d+)ms/)[1]),
+  mapViewportWidth,
+  mapViewportHeight,
+  mapCodeStroke: number(home, '.route-pin-code', 'stroke-width'),
   mapCodeSpacing: number(home, '.route-pin-code', 'letter-spacing'),
   mapCodeWeight: number(home, '.route-pin-code', 'font-weight', ''),
+  triggerGap: number(home, '.pro-node-trigger', 'gap'),
   powerGap: number(home, '.connection-actions .power-button', 'gap'),
+  telemetryHeaderGap: number(home, '.telemetry-header', 'gap'),
+  telemetryRatesGap: number(home, '.telemetry-rates', 'gap'),
   telemetryWeight: number(home, '.telemetry-chart-frame', 'font-weight', ''),
   panelTitleSize: number(home, '.panel-kicker', 'font-size'),
   panelTitleWeight: Number(light('font-weight-bold')),
   nodeUsageSize: number(home, '.node-usage-name', 'font-size'),
   nodeUsageLabelHeight: number(home, '.node-usage-label', 'height'),
+  runtimeColumns: Number(declaration(home, '.runtime-main-grid', 'grid-template-columns').match(/^repeat\((\d+),/)[1]),
+  runtimeColumnGap: number(home, '.runtime-main-grid', 'column-gap'),
+  runtimeTrafficSpan: Number(
+    declaration(
+      home,
+      ':is(.world-map-panel, .runtime-traffic-section, .pro-utility-trigger.is-connections)',
+      'grid-column'
+    ).match(/span\s+(\d+)/)[1]
+  ),
+  runtimeTrafficPad: Number(declaration(home, '.runtime-traffic-section', 'padding').match(/ (\d+)px$/)[1]),
+  averageGap: number(home, '.traffic-average', 'gap'),
+  averageButtonHeight: number(home, '.traffic-average button', 'height'),
+  averageButtonPad: number(home, '.traffic-average button', 'padding-inline'),
+  averageButtonMargin: number(home, '.traffic-average button', 'margin-inline-end'),
+  popoverHeadingLine: number(home, '.pro-popover-heading h3', 'line-height'),
+  previewActionHeight: number(home, '.pro-popover-actions .pro-popover-link', 'height'),
+  previewActionPad: Number(declaration(home, '.pro-popover-actions .pro-popover-link', 'padding').match(/(\d+)px/)[1]),
+  trafficRowsGap: number(home, '.traffic-viz-rows', 'gap'),
   ringBoxSize: Number(declaration(home, '.traffic-viz-row', 'grid-template-columns').match(/^(\d+)px /)[1]),
   ringTextGap: number(home, '.traffic-viz-row', 'gap'),
   gridOpacity: number(home, '.sparkline-guide', 'opacity', ''),

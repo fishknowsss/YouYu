@@ -746,6 +746,23 @@ func (d *Desktop) refreshLoginItem() {
 	if verifyWindow || d.stopping.Load() || d.changingLogin.Load() || d.menu == nil {
 		return
 	}
+	if d.loginRead != nil {
+		// Activation and focus can arrive together. ServiceManagement can
+		// take hundreds of milliseconds on a cold reopen.
+		if d.loginReadMu.TryLock() {
+			go func() {
+				defer d.loginReadMu.Unlock()
+				if d.stopping.Load() || d.changingLogin.Load() {
+					return
+				}
+				enabled := d.loginRead()
+				if !d.stopping.Load() && !d.changingLogin.Load() && d.loginEnabled.Swap(enabled) != enabled {
+					d.action(d.syncLoginItem)
+				}
+			}()
+		}
+		return
+	}
 	previous := d.loginEnabled.Load()
 	enabled := mygo.App.OpenAtLogin()
 	if !d.changingLogin.Load() && d.loginEnabled.CompareAndSwap(previous, enabled) {
@@ -771,6 +788,13 @@ func (d *Desktop) syncLoginItem() {
 }
 
 func (d *Desktop) setLoginItem(wanted bool) error {
+	return d.writeLoginItem(func() (bool, string) {
+		message := applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
+		return mygo.App.OpenAtLogin(), message
+	})
+}
+
+func (d *Desktop) writeLoginItem(write func() (bool, string)) error {
 	if verifyWindow || d.stopping.Load() {
 		return nil
 	}
@@ -778,8 +802,16 @@ func (d *Desktop) setLoginItem(wanted bool) error {
 		return errors.New("正在设置登录项")
 	}
 	defer d.changingLogin.Store(false)
-	message := applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
-	d.loginEnabled.Store(mygo.App.OpenAtLogin())
+	if d.initialLogin != nil {
+		<-d.initialLogin
+		d.loginReadMu.Lock()
+		defer d.loginReadMu.Unlock()
+		if d.stopping.Load() {
+			return nil
+		}
+	}
+	enabled, message := write()
+	d.loginEnabled.Store(enabled)
 	d.action(d.syncLoginItem)
 	if message != "" {
 		return errors.New(message)

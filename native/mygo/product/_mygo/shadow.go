@@ -9,11 +9,11 @@ import (
 
 // A blurred straight edge is separable. Build its 8-bit step response from
 // three box filters once, instead of convolving each rounded rectangle.
-const shadowExtent = 16
+const shadowExtent = 48
 
 type shadowStep [2 * shadowExtent]byte
 
-var desktopSteps = func() (steps [8]shadowStep) {
+var desktopSteps = func() (steps [28]shadowStep) {
 	for d := 2; d < len(steps); d++ {
 		var src, dst shadowStep
 		for i := 0; i < shadowExtent; i++ {
@@ -33,7 +33,7 @@ var desktopSteps = func() (steps [8]shadowStep) {
 				for k := range n {
 					sum += int(src[max(0, min(x-left+k, len(src)-1))])
 				}
-				dst[x] = byte(sum / n)
+				dst[x] = byte(sum * ((32768 + n - 1) / n) >> 15)
 			}
 			src = dst
 		}
@@ -43,7 +43,7 @@ var desktopSteps = func() (steps [8]shadowStep) {
 }()
 
 func (r *renderer) desktopShadow(op *scene.Op) bool {
-	if op.Continuous || op.Blur < 1 || op.Blur > 8 || op.Cast.Empty() || op.Rect.W != op.Cast.W || op.Rect.H != op.Cast.H {
+	if op.Continuous || op.Blur < 1 || op.Blur > 32 || op.Cast.Empty() || op.Rect.W != op.Cast.W || op.Rect.H != op.Cast.H {
 		return false
 	}
 	if op.Radii != scene.Uniform(op.Radii[0]) || op.CastRadii != op.Radii {

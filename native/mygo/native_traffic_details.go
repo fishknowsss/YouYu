@@ -35,7 +35,7 @@ func (p *usagePage) breakdown() {
 		}, slices.Equal[[]biz.UsagePoint])
 		ui.DynamicOn(func() bool { return len(apps.Get()) > 6 || p.search.Get() != "" }, func(show bool) {
 			if show {
-				ui.TextInput(p.search).Label("搜索应用").Placeholder("搜索应用").Style(at(usageAppsWidth-18-132, 9.5, 132, 27), desktopField(), s.Padding(0, 7), s.FontSize(12), s.FontWeight(650), s.Radius(6), s.Background(inset), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
+				ui.TextInput(p.search).Label("搜索应用").Placeholder("搜索应用").Style(at(usageAppsWidth-18-132, 9.5, 132, 27), desktopField(), s.Padding(2, 7, 0, 7), s.FontSize(12), s.FontWeight(650), s.Radius(6), s.Background(inset), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
 			} else {
 				ui.Text(func() string { return fmt.Sprintf("%d 个", len(apps.Get())) }).Style(at(202, 14, 46, 22), s.FontSize(12), s.TextColor(dim))
 			}
@@ -142,14 +142,14 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 		height -= 31
 		page := func(n int) { q := p.selection.Peek(); q.offset = n; q.app = a.Label; p.selection.Set(q) }
 		footer := workspaceHeight() - 258
-		pager := func(labelText string, x float32, disabled bool, act func()) {
-			ui.ButtonBase().Label(labelText).FocusRing(false).Disabled(disabled).OnClick(act).Style(at(x, footer, 49, 27), s.Radius(6), s.Disabled(s.Opacity(.5)), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() { label(labelText, 12, 500, softInk) })
-		}
-		pager("上一页", 526, offset == 0, func() { page(max(0, offset-50)) })
-		ui.Row().Style(at(575, footer+1, 77, 27), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-			label(fmt.Sprintf("%d–%d / %d", min(offset+1, offset+len(data.Destinations)), offset+len(data.Destinations), data.DestinationCount), 12, 500, dim)
+		ui.Row().Style(at(usageLeft, footer, usageTableWidth, pagerHeight), s.Align(s.Center), s.Justify(s.End), s.Gap(pagerGap)).Children(func() {
+			pager := func(text string, disabled bool, act func()) {
+				ui.ButtonBase().Label(text).FocusRing(false).Disabled(disabled).OnClick(act).Style(s.Height(pagerHeight), s.Padding(0, pagerPadding), s.Radius(pagerRadius), s.Disabled(s.Opacity(.5)), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() { label(text, pagerText, 500, softInk) })
+			}
+			pager("上一页", offset == 0, func() { page(max(0, offset-50)) })
+			ui.Text(fmt.Sprintf("%d–%d / %d", min(offset+1, offset+len(data.Destinations)), offset+len(data.Destinations), data.DestinationCount)).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(dim), s.MarginTop(1), s.NoShrink(true))
+			pager("下一页", offset+50 >= data.DestinationCount, func() { page(offset + 50) })
 		})
-		pager("下一页", 652, offset+50 >= data.DestinationCount, func() { page(offset + 50) })
 	}
 	destinations := ui.List(func() []biz.UsagePoint { return data.Destinations }, func(v biz.UsagePoint) [2]string { return [2]string{v.Label, v.Node} }, func(d biz.UsagePoint, _ ui.ListRow) {
 		ui.Row().Style(at(0, 0, usageDomainWidth, usageRow), s.Align(s.Center)).Children(func() {

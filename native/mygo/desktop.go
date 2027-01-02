@@ -87,6 +87,9 @@ type Desktop struct {
 	openedAtLogin        bool
 	changingLogin        atomic.Bool
 	loginEnabled         atomic.Bool
+	initialLogin         <-chan struct{}
+	loginReadMu          sync.Mutex
+	loginRead            func() bool
 	state                string
 	drag                 *dragStart
 	hit                  mygo.Rectangle
@@ -383,6 +386,18 @@ func (d *Desktop) autoConnectOnStartup() {
 	}
 }
 
+// Publish the first login value before the menu is built. A user write
+// waits on the same completion so a slow initial read cannot overwrite it.
+func (d *Desktop) readInitialLogin(read func() bool) {
+	done := make(chan struct{})
+	d.initialLogin = done
+	d.loginRead = read
+	go func() {
+		d.loginEnabled.Store(read())
+		close(done)
+	}()
+}
+
 func initDesktop(d *Desktop) error {
 	screens := desktopDisplays()
 	if len(screens) == 0 {
@@ -408,6 +423,11 @@ func initDesktop(d *Desktop) error {
 	d.mainMetrics = m
 	initNativeAppearance(currentThemePreference())
 	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
+	if runtime.GOOS == "darwin" && nativeMainEnabled() && !d.openedAtLogin && !acceptingInstallation {
+		if reader, ok := any(mygo.App).(interface{ ReadDesktopLoginItem() bool }); ok {
+			d.readInitialLogin(reader.ReadDesktopLoginItem)
+		}
+	}
 	// A login item can own just the tray. Creating even a hidden primary
 	// window starts a full browser process tree.
 	d.petDisplay = primary
@@ -424,6 +444,41 @@ func initDesktop(d *Desktop) error {
 		}
 	}
 	configureMacMenu()
+	beforeQuit := func(e *mygo.QuitEvent) {
+		if core.beforeQuit(e) {
+			captureBrowserShutdown()
+			d.shutdown()
+		}
+	}
+	// The normal rendererReady notification waits for d.run. A new Mac
+	// window can already have its first native frame, guards and menu.
+	early := false
+	if runtime.GOOS == "darwin" && d.mainShowPending && !acceptingInstallation {
+		h := windowHome(d.main)
+		early = h != nil && h.painted.Load()
+	}
+	if early {
+		// A Cmd-Q or quit-on-close during startup must not race ownership of
+		// the tray. Replay it once on return, even if tray creation failed.
+		// Both callbacks run on the application thread.
+		var ready, pending bool
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			if !ready {
+				e.PreventDefault()
+				pending = true
+				return
+			}
+			beforeQuit(e)
+		})
+		defer mygo.RunOnMain(func() {
+			ready = true
+			if pending {
+				mygo.App.Quit()
+			}
+		})
+		d.mainShowPending = false
+		mygo.RunOnMain(d.presentMainLocked)
+	}
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
 	prefs, readErr := d.petSettings.Load(dataDir)
 	d.petPreference = petPreference(identifyScreen(primary), b)
@@ -453,7 +508,14 @@ func initDesktop(d *Desktop) error {
 	if hasInitialSettings {
 		menuBarDisplay = initialSettings.MenuBarDisplay
 	}
-	d.loginEnabled.Store(!verifyWindow && mygo.App.OpenAtLogin())
+	if d.initialLogin == nil {
+		d.loginEnabled.Store(!verifyWindow && mygo.App.OpenAtLogin())
+	} else {
+		<-d.initialLogin
+		if d.loginEnabled.Load() {
+			d.notifySnapshot(0)
+		}
+	}
 	d.renderedTray = traySnapshotView{
 		Status:         "stopped",
 		Mode:           "rule",
@@ -492,12 +554,9 @@ func initDesktop(d *Desktop) error {
 			})
 		}
 	})
-	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if core.beforeQuit(e) {
-			captureBrowserShutdown()
-			d.shutdown()
-		}
-	})
+	if !early {
+		mygo.App.OnBeforeQuit(beforeQuit)
+	}
 	d.watchPower()
 	mygo.Screen.OnDisplaysChanged(func() {
 		d.action(func() {

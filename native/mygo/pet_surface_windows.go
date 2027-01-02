@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -15,6 +16,9 @@ import (
 )
 
 const surfaceOrder = pet.BGRA
+
+// Windows resolves each hit from the layered window's alpha channel.
+func petDoubleClickInterval() time.Duration { return 0 }
 
 // A single per-pixel-alpha tool window. UpdateLayeredWindow uses
 // premultiplied BGRA. Do not mix it with SetLayeredWindowAttributes.

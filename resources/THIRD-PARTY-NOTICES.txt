@@ -187,6 +187,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 Bundled fonts (SIL Open Font License 1.1)
 
 1. Inter Variable 4.1 (InterVariable.woff2 and its unpacked InterVariable.ttf, macOS, Windows, and web demo)
+The desktop font assets include 1× grayscale glyph masks derived from InterVariable.ttf.
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 2. YouYu Sans SC (YouYuSansSC.woff2 and its unpacked YouYuSansSC.ttf, Windows desktop offline CJK subset)

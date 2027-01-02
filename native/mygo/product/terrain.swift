@@ -2,17 +2,25 @@
 import AppKit
 import WebKit
 
+// Render at the target scale, including on a Retina build machine.
+@MainActor final class SpriteWindow: NSWindow {
+    override var backingScaleFactor: CGFloat { 1 }
+}
+
 // Only the build tool uses WebKit. Render individual assets without
 // controls, page layout, text or window chrome.
 @MainActor final class Terrain: NSObject, WKNavigationDelegate {
     let frame = NSRect(x: 0, y: 0, width: Int(CommandLine.arguments[3])!, height: Int(CommandLine.arguments[4])!)
-    let transparent = CommandLine.arguments[5] == "alpha"
+    let sprites = CommandLine.arguments[5] == "sprites"
+    let transparent = ["alpha", "sprites"].contains(CommandLine.arguments[5])
     let canvas = WKWebView()
     let output = CommandLine.arguments[2]
     var window: NSWindow!
 
     func run() throws {
-        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window = sprites
+            ? SpriteWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            : NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.ignoresMouseEvents = true
         canvas.navigationDelegate = self
         canvas.frame = frame
@@ -22,6 +30,16 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if sprites {
+            webView.callAsyncJavaScript("return await window.spriteFrames", arguments: [:], in: nil, in: .page) { result in
+                do {
+                    guard let layout = try result.get() as? String else { fatalError("Missing sprite layout") }
+                    try layout.write(toFile: self.output + ".json", atomically: true, encoding: .utf8)
+                    self.render(1)
+                } catch { fatalError(error.localizedDescription) }
+            }
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.render(1) }
     }
 

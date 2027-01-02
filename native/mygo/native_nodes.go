@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"crypto/rand"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -14,8 +15,8 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-func smallNodeFlag(flag *ui.SVG) {
-	ui.Image(flag).Style(s.Size(16, 12), s.Radius(2.5), s.Overflow(s.Clip), s.NoShrink(true))
+func smallNodeFlag(flag *ui.SVG) ui.Element {
+	return ui.Image(flag).Style(s.Size(flagSmallWidth, flagSmallHeight), s.Radius(flagRadius), s.Overflow(s.Clip), s.NoShrink(true))
 }
 
 var nodeLayouts = []*ui.SVG{ui.MustParseSVG([]byte(nodeListSVG)), ui.MustParseSVG([]byte(nodeGridSVG))}
@@ -526,7 +527,7 @@ func (h *home) nodeList() {
 		}).Disabled(func() bool { return !cancel && (h.busy.Get() != "" || h.data.Get().Status == "failed") }).Children(func() { label(title, 13, 600, softInk) })
 	})
 	surface(x, y, width, height, 16).Children(func() {
-		listTop, rowHeight := float32(47), float32(nodeRowSize+nodeGap)
+		listTop, rowHeight := float32(50), float32(nodeRowSize+nodeGap)
 		ui.Dynamic(func() {
 			n.regionVersion.Get()
 			group, star := n.group.Get(), n.favorites.Get()
@@ -537,8 +538,14 @@ func (h *home) nodeList() {
 				}
 				b.Children(func() { ui.Text(name).Style(s.FontSize(12), s.FontWeight(600)) })
 			}
+			// WebKit rounds intrinsic text width up to its 1/64px layout unit.
+			regionWidth := func(name string) float32 {
+				w := ui.ShapeText(name, s.Of(desktopTypography(), s.FontSize(12), s.FontWeight(600), s.SingleLine(true)), 0).Width
+				return max(54, 22+float32(math.Ceil(float64(w)*64))/64)
+			}
+			favoritesWidth := regionWidth("已收藏")
 			region("全部", 11, 54, group == "" && !star, reset)
-			region("已收藏", 69, 57, star, func() { n.favorites.Set(!star) })
+			region("已收藏", 69, favoritesWidth, star, func() { n.favorites.Set(!star) })
 			counts := map[string]int{}
 			for _, v := range n.regions {
 				counts[v]++
@@ -549,10 +556,10 @@ func (h *home) nodeList() {
 					groups = append(groups, g)
 				}
 			}
-			left := float32(130)
+			left := 69 + favoritesWidth + 4
 			multi := len(h.data.Get().Subscriptions) > 1
 			for i, g := range groups {
-				w := max(float32(54), float32(len([]rune(g.Label))*12+20))
+				w := regionWidth(g.Label)
 				if i < len(groups)-1 && (left+w+62 > 617 || multi && left+w+62 > 510) {
 					region("更多", left, 54, false, func() { h.regionPicker(raw.Get()) })
 					break
@@ -589,13 +596,13 @@ func (h *home) nodeList() {
 				if grid {
 					w = (w - nodeGap) / 2
 				}
-				h.nodeCell(row.left, 0, w, pitch, grid)
+				h.nodeCell(row.left, 1, w, pitch, grid)
 				if row.right.Name != "" {
-					h.nodeCell(row.right, w+nodeGap, w, pitch, grid)
+					h.nodeCell(row.right, 1+w+nodeGap, w, pitch, grid)
 				}
 			}).RowHeight(pitch).Overscan(3).OnActivate(func(row nodeRow) { h.chooseNode(row.left.Name) })
 			overlayScroll(list.Element)
-			list.Label("节点列表").Style(at(11, listTop, width-18, height-listTop-12))
+			list.Label("节点列表").Style(at(10, listTop, width-22, height-listTop-12))
 			locate = func() {
 				for i, item := range filtered.Get() {
 					if item.Active || item.Name == h.data.Peek().CurrentNode {
@@ -637,7 +644,7 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, grid bool) {
 		radius = nodeCardRadius
 	}
 	hover := ui.NewSignal(false)
-	row := ui.Box().OnHover(hover.Set).Style(at(x, 3, w, ht), s.Background(bg), s.BorderColor(bd), s.BorderWidth(1), s.Radius(radius), surfaceShadow.when(hover.Get, &nodeHoverShadow))
+	row := ui.Box().OnHover(hover.Set).Style(at(x, 0, w, ht), s.Background(bg), s.BorderColor(bd), s.BorderWidth(1), s.Radius(radius), surfaceShadow.when(hover.Get, &nodeHoverShadow))
 	if !node.Active {
 		row.Style(s.Hover(s.Background(nodeHover), s.BorderColor(strongLine)))
 	}

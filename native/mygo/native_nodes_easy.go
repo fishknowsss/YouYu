@@ -21,8 +21,6 @@ var easySwap = ui.MustParseSVG([]byte(easySwapSVG))
 var easyStar = ui.MustParseSVG([]byte(easyStarSVG))
 var easyRegion = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 18" fill="none" stroke="currentColor"><rect x=".5" y=".5" width="23" height="17" rx="2.2" stroke-width=".9" opacity=".38"/><circle cx="12" cy="9" r="4.6" stroke-width="1.2" opacity=".72"/><ellipse cx="12" cy="9" rx="2.1" ry="4.6" opacity=".65"/><path d="M7.6 9h8.8" opacity=".65"/></svg>`))
 
-var pickerShadow = surfaceShadow.raisedBy(s.BoxShadow{Y: 6, Blur: 16, Color: s.RGBA(23, 12, 38, .06)})
-
 type easyPicker struct {
 	h             *home
 	opened        time.Time
@@ -315,25 +313,26 @@ func (p *easyPicker) row(v biz.ProxyNode, row ui.ListRow) {
 		p.activate(pick, func() { p.choose(v) })
 		pick.Children(func() {
 			if auto {
-				ui.Icon(flag).Style(s.Size(16), s.FontSize(16), s.TextColor(tint))
+				ui.Icon(flag).Style(s.Size(16), s.MarginBottom(1./32.), s.FontSize(16), s.TextColor(tint))
 			} else if flag != nil {
-				smallNodeFlag(flag)
+				smallNodeFlag(flag).Style(s.MarginBottom(1. / 32.))
 			} else {
 				ui.Icon(easyRegion).Style(s.Size(16, 12), s.FontSize(16), s.NoShrink(true), s.TextColor(dim))
 			}
-			ui.Text(title).Tooltip(name).Style(s.FontSize(13), s.FontWeight(func() s.Weight {
+			ui.Text(title).Tooltip(name).Style(s.FontSize(13), s.LineHeight(16./13.), s.FontWeight(func() s.Weight {
 				if selected() {
 					return 600
 				}
 				return 500
 			}), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
 			if v.Favorite {
-				ui.Icon(easyStar).Style(s.Size(13), s.FontSize(13), s.TextColor(netWarning), s.NoShrink(true))
+				adjust := directWriteAt1x(-.25)
+				ui.Icon(easyStar).Style(s.Size(13), s.MarginLeft(func() float32 { return -1 + adjust() }), s.FontSize(13), s.TextColor(netWarning), s.NoShrink(true))
 			}
 			ui.Show(func() bool { return selected() || !auto && n.pending.Get() == v.Name }, func() {
 				ui.Box().Style(s.Grow(1))
 				ui.Show(func() bool { return selected() && (auto || n.pending.Get() != v.Name) }, func() {
-					ui.Icon(easyCheck).Style(s.Size(14), s.FontSize(14), s.TextColor(tint), s.NoShrink(true))
+					ui.Icon(easyCheck).Style(s.Size(14), s.MarginBottom(1./32.), s.MarginRight(-2), s.FontSize(14), s.TextColor(tint), s.NoShrink(true))
 				})
 				ui.Text(func() string {
 					d := h.data.Get()
@@ -344,7 +343,7 @@ func (p *easyPicker) row(v biz.ProxyNode, row ui.ListRow) {
 						return "预选"
 					}
 					return "当前"
-				}).Style(s.FontSize(12), s.TextColor(tint), s.NoShrink(true))
+				}).Style(s.FontSize(12), s.LineHeight(16./12.), s.FontWeight(600), s.MarginBottom(1), s.TextColor(tint), s.NoShrink(true))
 			})
 		})
 		if auto {
@@ -402,7 +401,7 @@ func (p *easyPicker) row(v biz.ProxyNode, row ui.ListRow) {
 		p.activate(delay, func() { h.delayTest(name) })
 		delay.Children(func() {
 			ui.Show(func() bool { return h.data.Get().Status == "running" && result().TestState != "testing" }, func() { ui.Icon(easySwap).Style(s.Size(13), s.FontSize(13), s.TextColor(softInk)) })
-			ui.Text(reading).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(func() s.Color {
+			ui.Text(reading).Style(s.FontSize(12), s.FontWeight(500), s.LineHeight(1), s.MarginBottom(1), s.TextColor(func() s.Color {
 				a := result()
 				switch {
 				case h.data.Get().Status != "running":

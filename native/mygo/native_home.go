@@ -21,6 +21,7 @@ type nativeCaller struct{}
 type home struct {
 	marks                          marks
 	win                            atomic.Pointer[mygo.Window]
+	painted                        atomic.Bool
 	ctx                            context.Context
 	cancel                         context.CancelFunc
 	initial                        *biz.AppSnapshot
@@ -40,6 +41,8 @@ type home struct {
 	aim, entering, returning       bool
 	spring                         func(bool, bool)
 	loop                           *ui.FrameLoop
+	glyphCursor                    int
+	instantFrom                    ui.Size
 	resizeEpoch                    atomic.Uint64
 	resizeTimer                    *time.Timer
 	dialogs                        [4]*ui.Signal[*nativeDialog]
@@ -72,6 +75,7 @@ func (h *home) attach(w *mygo.Window) {
 	homes.Store(w, h)
 	w.OnClosed(func() { h.win.Store(nil); homes.Delete(w); h.cancel() })
 	w.OnReadyToShow(func() {
+		h.painted.Store(true)
 		desktop.action(func() {
 			if desktop.isMainWindow(w) {
 				desktop.rendererReady(true)
@@ -274,10 +278,24 @@ func (h *home) scheduleResize(pro, animated bool, delay time.Duration) {
 	}
 	start := func() {
 		desktop.action(func() {
-			if desktop.main != w || h.win.Load() != w || epoch != h.resizeEpoch.Load() || desktop.mode == mode {
+			if desktop.main != w || h.win.Load() != w || epoch != h.resizeEpoch.Load() {
 				return
 			}
-			desktop.beginMainResize(w, mode, animated)
+			if desktop.mode != mode {
+				desktop.beginMainResize(w, mode, animated)
+			}
+			if !animated {
+				// Snap, a constrained screen or a canceled resize can keep the
+				// same bounds. No size notification will arrive in that case.
+				h.post(func() {
+					if h.instantFrom.Width > 0 {
+						b := mainContentBounds(w)
+						c := ui.Current()
+						size, z := c.Size().Get(), c.Zoom()
+						h.confirmInstant(epoch, b.Width, b.Height, size.Width*z, size.Height*z)
+					}
+				})
+			}
 		})
 	}
 	if delay <= 0 {
@@ -290,7 +308,9 @@ func (h *home) openPro(i int) {
 	if !h.aim {
 		h.toggle()
 	}
-	if h.pro.Peek() {
+	if h.instantFrom.Width > 0 {
+		h.toPage = i
+	} else if h.pro.Peek() {
 		h.page.Set(i)
 	} else if h.returning {
 		h.fromPage = i

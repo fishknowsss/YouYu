@@ -185,7 +185,7 @@ func (h *home) routeMap() {
 				arcs = append(arcs, routeArc(l, len(arcs)))
 			}
 		}
-		ui.ButtonBase().Label("网络概览").OnClick(h.networkDetails).Style(at(163, 133, 415, 181), s.BorderWidth(1), s.BorderColor(edge), s.Radius(16), s.Overflow(s.Clip), controlShadow.style(), ui.LiveOpacity(h.fading(133)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
+		ui.ButtonBase().Label("网络概览").OnClick(h.networkDetails).Style(at(163, 133, 415, 181), s.BorderWidth(1), s.BorderColor(edge), s.Radius(16), s.Overflow(s.Clip), surfaceShadow.style(), ui.LiveOpacity(h.fading(133)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
 			ui.Box().Style(at(0, 0, 413, 179), s.Radius(15)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 				surface.drawMap(p, r, arcs, v.running)
 			}).Cache()
@@ -215,19 +215,23 @@ func (h *home) routeMap() {
 					p.RepaintNext()
 				})
 			}
-			matrix := routeTransform(ui.Rect{W: 413, H: 179})
+			matrix := routeTransform(ui.Rect{W: mapViewportWidth, H: mapViewportHeight})
 			pin := func(code string, q ui.Point, offset float32) {
 				x, y := q.X*matrix.A+matrix.X, q.Y*matrix.D+matrix.Y
-				ui.Row().Style(at(max(0, min(367, x-23)), max(0, min(160, y+offset)), 46, 18), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-					ui.Text(code).Style(s.FontSize(12), s.FontWeight(mapCodeWeight), s.LetterSpacing(mapCodeSpacing), s.TextColor(txt))
+				// SVG places each label by its baseline. Center the tracked
+				// run on the projected pin, keeping its stroke below the fill.
+				style := s.Of(s.FontSize(12), s.FontWeight(mapCodeWeight), s.LetterSpacing(mapCodeSpacing), s.LineHeight(16./12.))
+				line := ui.ShapeText(code, s.Of(desktopTypography(), style), 0).Lines[0]
+				ui.Row().Style(at(max(0, min(367, x-23+mapCodeSpacing)), max(0, min(160, y+offset-line.Baseline)), 46, 18), s.Justify(s.Center), s.Align(s.Start)).Children(func() {
+					ui.Text(code).Style(style, s.TextColor(txt), ui.TextStroke(mapCodeStroke, mapOcean))
 				})
 			}
-			pin("CHN", projectMap(115.6, 32.2), 9)
+			pin("CHN", projectMap(115.6, 32.2), 22)
 			for _, a := range arcs {
 				x, y := a.b.X*matrix.A+matrix.X, a.b.Y*matrix.D+matrix.Y
-				off := float32(9)
+				off := float32(22)
 				if y < 95 && x > 122 && x < 189 {
-					off = -25
+					off = -12
 				}
 				pin(a.code, a.b, off)
 			}

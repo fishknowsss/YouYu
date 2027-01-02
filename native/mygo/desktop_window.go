@@ -104,7 +104,14 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	syncMainWindowDPI(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
-	w.OnFocus(func() { d.action(d.refreshLoginItem) })
+	initialFocus := d.mainGen == 0 && w.Page() == nil && d.initialLogin != nil
+	w.OnFocus(func() {
+		if initialFocus {
+			initialFocus = false
+			return
+		}
+		d.action(d.refreshLoginItem)
+	})
 	d.mainReady = false
 	d.mainGen++
 	return w
@@ -263,8 +270,18 @@ func (d *Desktop) hibernateMainLocked() {
 		d.mainHibernateAt = time.Now().Add(100 * time.Millisecond)
 		return
 	}
+	afterUI := runtime.GOOS == "windows" && windowHome(d.main) != nil
 	d.retireMain()
-	go debug.FreeOSMemory()
+	go releaseMainMemory(afterUI)
+}
+
+func releaseMainMemory(afterUI bool) {
+	if afterUI {
+		// beta.20 posts the shared text atlas release during Destroy. Queue
+		// behind it from this worker, without delaying the desktop or UI thread.
+		mygo.RunOnMain(func() {})
+	}
+	debug.FreeOSMemory()
 }
 
 func (d *Desktop) hidePetLocked(persist bool) {

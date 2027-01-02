@@ -10,6 +10,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import postcss from 'postcss';
 import ts from 'typescript';
+import { mapViewportWidth as width, mapViewportHeight as height } from './terrain-size.mjs';
 import { LAND_PATH, LAND_SCALE } from '../../../src/renderer/components/worldLand.ts';
 
 const renderer = resolve(import.meta.dirname, '../../../src/renderer');
@@ -40,8 +41,6 @@ const compiled = ts.transpileModule(script, {
     jsxFactory: 'createElement'
   }
 });
-const width = 413.25,
-  height = 178.765625;
 const markup = renderToStaticMarkup(
   runInNewContext(compiled.outputText + '\nartwork', {
     createElement,
