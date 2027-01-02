@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 )
 
@@ -228,6 +229,28 @@ func TestSurfaceOrderAndReuse(t *testing.T) {
 					if b[j] != a[j+2] || b[j+1] != a[j+1] || b[j+2] != a[j] || b[j+3] != a[j+3] {
 						t.Fatalf("color or alpha changed for %s at %v scale, frame %d pixel %d", name, dpi, i, j/4)
 					}
+				}
+			}
+		}
+	}
+}
+
+func TestBreathingMatchesBilinear(t *testing.T) {
+	t.Parallel()
+	art := testArt(t)
+	for _, dpi := range []float64{1, 1.25, 1.5, 2, 1} {
+		for _, name := range []string{"topSleep", "bottomSleep"} {
+			s := art.States[name]
+			img := s.frames[0]
+			for _, at := range []time.Duration{0, 267 * time.Millisecond, 950 * time.Millisecond, 1200 * time.Millisecond, 1797 * time.Millisecond} {
+				frame, delay := art.Paint(name, at, dpi, false, false)
+				pose, next := placement(name, at, false)
+				m := pose.transform(s, name, dpi)
+				ref := image.NewRGBA(frame.Rect)
+				xdraw.ApproxBiLinear.Transform(ref, m, img, img.Rect, draw.Src, nil)
+				art.glyph.paint(ref, name, m, dpi, at, false)
+				if !bytes.Equal(frame.Pix, ref.Pix) || delay != next {
+					t.Fatalf("changed %s at %v scale, %s", name, dpi, at)
 				}
 			}
 		}

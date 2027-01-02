@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -138,11 +139,50 @@ func TestLiveProxyUsageShortConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	callSnapshot(t, s, "stop", "[]")
-	got, err := s.proxyUsage.query(t.Context(), UsageQuery{Period: "all"}, started.ActiveSubscriptionID, time.Now())
-	if err != nil || len(got.Destinations) != 1 || got.Destinations[0].Label != "usage.example.org" || got.Destinations[0].Node != "Remote" || got.Destinations[0].Download != 3*32768 || got.Destinations[0].Upload != 3*8192 {
-		t.Fatal(started.ActiveSubscriptionID, got, err)
+	// Process lookup is asynchronous. A socket can close before it resolves.
+	// Destinations are scoped to one application, even for an all-time query.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("proxied %+v %v", got.Apps, got.Destinations)
+	now := time.Now()
+	read := func(app string) ProxyUsage {
+		t.Helper()
+		got, err := s.proxyUsage.query(t.Context(), UsageQuery{Period: "all", App: app}, started.ActiveSubscriptionID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	all := read("")
+	if len(all.Apps) == 0 || all.SelectedApp != all.Apps[0].Label {
+		t.Fatal("missing default application", all)
+	}
+	expected := map[string]bool{filepath.Base(exe): true, "未识别应用": true}
+	var up, down int64
+	for _, app := range all.Apps {
+		if !expected[app.Label] {
+			t.Fatal("unexpected or duplicate application", app)
+		}
+		delete(expected, app.Label)
+		got := all
+		if app.Label != all.SelectedApp {
+			got = read(app.Label)
+		}
+		if got.SelectedApp != app.Label || got.DestinationCount != 1 || len(got.Destinations) != 1 {
+			t.Fatal("unexpected destinations", app, got)
+		}
+		dst := got.Destinations[0]
+		if dst.Label != "usage.example.org" || dst.Node != "Remote" || dst.Upload != app.Upload || dst.Download != app.Download {
+			t.Fatal("incorrect attribution", app, dst)
+		}
+		up += dst.Upload
+		down += dst.Download
+	}
+	if up != 3*8192 || down != 3*32768 {
+		t.Fatal("unexpected proxied totals", up, down, all)
+	}
+	t.Logf("proxied %+v", all.Apps)
 }
 
 func TestProxyUsageLateBatchCannotRewind(t *testing.T) {

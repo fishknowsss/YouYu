@@ -147,6 +147,18 @@ try {
     }
     writeFileSync(file, code);
   }
+  // Treat upstream decoder diagnostics as text even when input contains %.
+  for (const next of ['decodeStruct', 'setInterface']) {
+    const joinErrors =
+      'return fmt.Errorf(strings.Join(errors, ","))\n\t}\n\n\treturn nil\n}\n\nfunc (d *Decoder) ' + next;
+    patchSource('common/structure/structure.go', [joinErrors, joinErrors.replace('fmt.Errorf(', 'fmt.Errorf("%s", ')]);
+  }
+  const decodeMap = 'func (d *Decoder) decodeStructFromMap(name string, dataVal, val reflect.Value) error {';
+  patchSource('common/structure/structure.go', [
+    decodeMap,
+    decodeMap +
+      '\n\tif name == "" {\n\t\tif src, ok := dataVal.Interface().(map[string]any); ok {\n\t\t\tif handled, err := d.decodeProxy(src, val); handled { return err }\n\t\t}\n\t}'
+  ]);
   patchSource(
     'dns/resolver.go',
     ['"net/netip"', '"net/netip"\n\t"strconv"'],
@@ -571,6 +583,7 @@ try {
     'On macOS youyu_parent_darwin.go terminates a managed core when its desktop lifetime pipe closes.',
     'AnyTLS returns idle sessions to pending dials on the same client. Desktop latency checks use independent sessions.',
     'adapter/outboundgroup/parser.go lets hidden URLTest groups opt into shared probe history without a second scheduled sweep.',
+    'common/structure/youyu_proxy.go caches outbound field metadata for exact keys. Other maps use upstream decoding.',
     'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
     'hub/executor/executor.go signals readiness after the tunnel starts handling user traffic. Configuration changes use the authenticated API.',
     'Managed URL tests can retain a healthy outlet while it carries a bidirectional TCP connection in the same group.',

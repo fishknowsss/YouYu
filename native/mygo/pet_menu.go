@@ -148,6 +148,7 @@ func (w *petWindow) closeMenu() {
 	if menu := w.quick; menu != nil {
 		w.quick = nil
 		w.menuVisible.Store(false)
+		queuePetInput(petInput{owner: w, op: "resume"})
 		menu.Destroy()
 	}
 }
@@ -178,6 +179,7 @@ func (d *Desktop) openPetMenu(at mygo.Point) {
 			if w.quick == menu {
 				w.quick = nil
 				w.menuVisible.Store(false)
+				queuePetInput(petInput{owner: w, op: "resume"})
 			}
 		})
 		var closing bool

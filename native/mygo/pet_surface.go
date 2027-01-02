@@ -18,6 +18,7 @@ import (
 // touches the native surface and forwards its low-frequency input events.
 type petWindow struct {
 	surface                       petSurface
+	hover                         mygo.Point
 	quick                         *mygo.Window // UI thread only
 	menuVisible                   atomic.Bool
 	menuSince                     time.Time
@@ -70,7 +71,7 @@ func queuePetInput(event petInput) {
 
 func (d *Desktop) createPetWindowLocked() *petWindow {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &petWindow{bounds: d.petBounds, cancel: cancel}
+	w := &petWindow{bounds: d.petBounds, cancel: cancel, hover: mygo.Point{X: -1, Y: -1}}
 	w.dpi = d.petDisplay.ScaleFactor
 	var err error
 	mygo.RunOnMain(func() {
@@ -262,6 +263,9 @@ func (d *Desktop) drawPet(now time.Time) bool {
 		log.Printf("绘制桌宠失败: %v", err)
 		d.hidePetLocked(false)
 		return false
+	}
+	if runtime.GOOS == "darwin" && d.drag == nil {
+		d.setIgnoring(!w.art.Hit(w.hover.X, w.hover.Y))
 	}
 	w.nextFrame = time.Time{}
 	if delay > 0 {

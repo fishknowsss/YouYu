@@ -2,6 +2,12 @@
 
 当前公开版本为 [2.5.8](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.8)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
+## 2.5.9 客户端改动
+
+- 沿用 MyGo 0.6.3 WebView。更新专业首页活动连接和诊断图标。沿用原动画、代理恢复、休眠与唤醒机制。全原生主窗、框架升级及连续播放缓冲试验不随版发布。
+- 采用 e915cfe3 的 Mac 挂载准备、贴边唤醒和指针事件坐标。[三机轮换](https://github.com/fishknowsss/YouYu/actions/runs/53073018814)中贴边单核占用中位数从 0.974% 降至 0.440%，[修正拖动后的复核](https://github.com/fishknowsss/YouYu/actions/runs/53075922634)四版 96 次切换与拖动通过。双端只复用睡姿插值的行列计算，八档 2480 帧主体相同。
+- 保留 Mihomo 1.19.28，仅复用节点解码的字段信息，特殊配置仍走通用解码。[Mac](https://github.com/fishknowsss/YouYu/actions/runs/53132058419) 与 [Windows](https://github.com/fishknowsss/YouYu/actions/runs/53132357327) 在 1024 节点下从内核启动至首个回环回包 38/40 对更快。均为独立对照。
+
 ## 2.5.8 客户端改动
 
 - 侧栏依次为首页、节点、测试、流量、连接、桌宠、设置。保留旧六项快捷键，新增 7，首页明细直达。流量页上方时段和上下行曲线联动，下方左选应用、右看域名和节点。订阅出站按建立时订阅、实际叶节点、应用、域名、北京时间小时累计，使用与内核同版本的 bbolt，本机保存且不做按天淘汰。点「代理流量」标题切换本机汇总，单独保留旧版和直连数据。已用回环验证短连接终值和直连别名排除。

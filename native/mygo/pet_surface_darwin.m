@@ -11,13 +11,16 @@ static void emitPet(NSWindow *panel, char *op) {
     YYPetInput((uintptr_t)(__bridge void *)panel, op);
 }
 
-extern void YYPetMenuAt(uintptr_t handle, int x, int y);
+extern void YYPetPointerAt(uintptr_t handle, int x, int y);
+extern void YYPetInputAt(uintptr_t handle, char *op, int x, int y);
 
-static void showPetMenu(NSWindow *panel, NSEvent *event) {
+// A busy run loop may deliver a press after the pointer has moved. Keep
+// both drag endpoints in screen coordinates from the original events.
+static void emitPetAt(NSWindow *panel, NSEvent *event, char *op) {
     NSPoint point = event ? [panel convertPointToScreen:event.locationInWindow]
                           : NSMakePoint(NSMidX(panel.frame), NSMidY(panel.frame));
-    YYPetMenuAt((uintptr_t)(__bridge void *)panel, (int)lround(point.x),
-                (int)lround(NSMaxY(NSScreen.screens.firstObject.frame) - point.y));
+    YYPetInputAt((uintptr_t)(__bridge void *)panel, op, (int)lround(point.x),
+                 (int)lround(NSMaxY(NSScreen.screens.firstObject.frame) - point.y));
 }
 
 @interface YYPetPanel : NSPanel
@@ -35,28 +38,58 @@ static void showPetMenu(NSWindow *panel, NSEvent *event) {
 @end
 
 @interface YYPetView : NSView
-@property(nonatomic, strong) NSImage *sprite;
+@property(nonatomic, strong) NSTimer *pointerTimer;
+@property(nonatomic) NSPoint lastPoint;
+@property(nonatomic) BOOL near;
+- (void)samplePointer;
+- (void)stopPointer;
+
 @end
 
 @implementation YYPetView
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (void)drawRect:(NSRect)dirtyRect {
-    [self.sprite drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy
-                   fraction:1.0 respectFlipped:YES hints:nil];
+- (void)stopPointer {
+    [self.pointerTimer invalidate];
+    self.pointerTimer = nil;
+    self.lastPoint = NSMakePoint(-2, -2);
+}
+
+// The transparent panel can be click-through, so tracking areas alone cannot
+// reliably report re-entry. Sample locally without a global mouse monitor.
+- (void)samplePointer {
+    NSWindow *panel = self.window;
+    if (!panel) return;
+    NSPoint point = panel.mouseLocationOutsideOfEventStream;
+    BOOL near = NSPointInRect(point, NSInsetRect(self.bounds, -160, -160));
+    if (!self.pointerTimer || near != self.near) {
+        [self.pointerTimer invalidate];
+        self.near = near;
+        __weak YYPetView *view = self;
+        self.pointerTimer = [NSTimer timerWithTimeInterval:near ? 0.032 : 0.10 repeats:YES
+            block:^(NSTimer *timer) { [view samplePointer]; }];
+        self.pointerTimer.tolerance = near ? 0.005 : 0.015;
+        [NSRunLoop.mainRunLoop addTimer:self.pointerTimer forMode:NSRunLoopCommonModes];
+    }
+    point = NSMakePoint(round(point.x), round(NSHeight(self.bounds) - point.y));
+    if (!NSPointInRect(point, self.bounds)) point = NSMakePoint(-1, -1);
+    if (NSEqualPoints(point, self.lastPoint)) return;
+    self.lastPoint = point;
+    YYPetPointerAt((uintptr_t)(__bridge void *)panel, (int)point.x, (int)point.y);
 }
 - (void)mouseDown:(NSEvent *)event {
     if (event.modifierFlags & NSEventModifierFlagControl) {
-        showPetMenu(self.window, event);
+        emitPetAt(self.window, event, "petMenu");
         return;
     }
     [self.window makeFirstResponder:self];
-    emitPet(self.window, event.clickCount >= 2 ? "showMain" : "startDrag");
+    if (event.clickCount >= 2) emitPet(self.window, "showMain");
+    else emitPetAt(self.window, event, "startDrag");
 }
 - (void)mouseDragged:(NSEvent *)event {} // The shared player samples only during a drag.
-- (void)mouseUp:(NSEvent *)event { emitPet(self.window, "stopDrag"); }
-- (void)rightMouseDown:(NSEvent *)event { showPetMenu(self.window, event); }
+- (void)mouseUp:(NSEvent *)event { emitPetAt(self.window, event, "stopDrag"); }
+- (void)rightMouseDown:(NSEvent *)event { emitPetAt(self.window, event, "petMenu"); }
 - (void)rightMouseUp:(NSEvent *)event {}
 - (void)keyDown:(NSEvent *)event {
     if (event.isARepeat) return;
@@ -77,7 +110,7 @@ static void showPetMenu(NSWindow *panel, NSEvent *event) {
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
 - (NSString *)accessibilityLabel { return @"YouYu 桌宠"; }
 - (BOOL)accessibilityPerformShowMenu {
-    showPetMenu(self.window, nil);
+    emitPetAt(self.window, nil, "petMenu");
     return YES;
 }
 - (BOOL)accessibilityPerformPress {
@@ -111,6 +144,9 @@ uintptr_t YYPetOpen(int x, int y, int width, int height) {
         panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
         panel.title = @"YouYu 桌宠";
         YYPetView *view = [[YYPetView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        view.layer = [CALayer layer];
+        view.wantsLayer = YES;
+        view.lastPoint = NSMakePoint(-2, -2);
         panel.contentView = view;
         [panel makeFirstResponder:view];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserver:panel selector:@selector(displayChanged:)
@@ -126,14 +162,22 @@ void YYPetClose(uintptr_t handle) {
         YYPetPanel *panel = (__bridge_transfer YYPetPanel *)(void *)handle;
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:panel];
         [NSNotificationCenter.defaultCenter removeObserver:panel];
+        [(YYPetView *)panel.contentView stopPointer];
         [panel close];
     }
 }
 
 void YYPetShow(uintptr_t handle, int visible) {
     @autoreleasepool {
-        if (visible) [petPanel(handle) orderFrontRegardless];
-        else [petPanel(handle) orderOut:nil];
+        YYPetPanel *panel = petPanel(handle);
+        YYPetView *view = (YYPetView *)panel.contentView;
+        if (visible) {
+            [panel orderFrontRegardless];
+            [view samplePointer];
+        } else {
+            [view stopPointer];
+            [panel orderOut:nil];
+        }
     }
 }
 
@@ -164,10 +208,12 @@ int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height) {
         CGDataProviderRelease(provider);
         if (!image) return 0;
         YYPetView *view = (YYPetView *)petPanel(handle).contentView;
-        view.sprite = [[NSImage alloc] initWithCGImage:image size:view.bounds.size];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        view.layer.contents = (__bridge id)image;
+        [CATransaction commit];
         CGImageRelease(image);
-        view.needsDisplay = YES;
-        return view.sprite != nil;
+        return view.layer.contents != nil;
     }
 }
 

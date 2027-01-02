@@ -22,6 +22,7 @@
     "youyu_parent_darwin.go",
     "adapter/outboundgroup/youyu_sessions.go",
     "adapter/outboundgroup/youyu_sessions_test.go",
+    "common/structure/youyu_proxy.go",
     "component/profile/cachefile/youyu_fakeip.go",
     "component/fakeip/youyu_mapping_test.go",
     "component/resource/youyu_content.go",

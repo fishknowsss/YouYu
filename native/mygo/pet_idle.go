@@ -7,6 +7,12 @@ import (
 	"github.com/egoist/mygo"
 )
 
+const (
+	edgeSleepAfter = 28 * time.Second
+	edgeFallAfter  = 65 * time.Second
+	topFallAfter   = 52 * time.Second
+)
+
 type petDrop struct {
 	from, to mygo.Rectangle
 	start    time.Time
@@ -36,6 +42,30 @@ func (d *Desktop) resumePet(now time.Time) {
 	d.dockSide = ""
 	w.menuSince = time.Time{}
 	w.nextFrame = now
+}
+
+// Without the old cursor poll a completely still pose needs its own deadline.
+// Blinking is a timed step; sleeping must not keep an expired blink timer alive.
+func (d *Desktop) nextDockTick(now time.Time, idle time.Duration) time.Duration {
+	if d.drag != nil || d.drop != nil || len(d.steps) > 0 {
+		return idle
+	}
+	switch d.state {
+	case "edgeLeft", "edgeRight", "edgeLeftBlink", "edgeRightBlink", "edgeLeftSleep", "edgeRightSleep", "topSleep":
+	default:
+		return idle
+	}
+	if d.dockSide == "" {
+		return 0
+	}
+	switch d.state {
+	case "topSleep":
+		return d.dockSince.Add(topFallAfter).Sub(now)
+	case "edgeLeftSleep", "edgeRightSleep":
+		return d.dockSince.Add(edgeFallAfter).Sub(now)
+	default:
+		return min(d.nextBlink.Sub(now), d.dockSince.Add(edgeSleepAfter).Sub(now))
+	}
 }
 
 func (d *Desktop) tickDock(now time.Time) {
@@ -81,7 +111,7 @@ func (d *Desktop) tickDock(now time.Time) {
 		d.nextBlink = now.Add(7 * time.Second)
 	}
 	elapsed := now.Sub(d.dockSince)
-	if (side == "topSleep" && elapsed >= 52*time.Second) || (side != "topSleep" && elapsed >= 65*time.Second) {
+	if (side == "topSleep" && elapsed >= topFallAfter) || (side != "topSleep" && elapsed >= edgeFallAfter) {
 		from := d.pet.Bounds()
 		a := d.petDisplay.WorkArea
 		to := from
@@ -101,7 +131,7 @@ func (d *Desktop) tickDock(now time.Time) {
 	if side == "topSleep" {
 		return
 	}
-	if elapsed >= 28*time.Second {
+	if elapsed >= edgeSleepAfter {
 		if d.state != side+"Sleep" {
 			d.setState(side + "Sleep")
 		}

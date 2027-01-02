@@ -64,6 +64,7 @@ type Art struct {
 	order  PixelOrder
 	loop   [4]scaledFrame
 	slot   int
+	axes   []axisSample
 }
 
 // Open runs on a worker only while a pet has been requested. The manifest
@@ -306,17 +307,7 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced, fo
 	if next > 0 && (delay == 0 || next < delay) {
 		delay = next
 	}
-	sx, sy := pose.sx*scale*dpi, pose.sy*scale*dpi
-	sine, cosine := math.Sincos(pose.angle * math.Pi / 180)
-	middle := float64(s.FrameWidth) / 2
-	origin := float64(s.FrameHeight)
-	if name == "topSleep" {
-		origin /= 2
-	}
-	center := (origin - float64(s.FrameHeight)*.5) * scale
-	m := f64.Aff3{sx * cosine, -sy * sine, 0, sx * sine, sy * cosine, 0}
-	m[2] = (Width*.5+pose.x)*dpi - m[0]*middle - m[1]*origin
-	m[5] = (Height*.5+center+pose.y)*dpi - m[3]*middle - m[4]*origin
+	m := pose.transform(s, name, dpi)
 	// Only the glyphs move in side sleep. The short idle cycles also
 	// repeat the same few poses, without scaling or rotating mid-loop.
 	edge := name == "edgeLeftSleep" || name == "edgeRightSleep"
@@ -332,7 +323,11 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced, fo
 			clear(a.loop[:])
 			a.slot = 0
 		}
-		xdraw.ApproxBiLinear.Transform(a.canvas, m, img, img.Rect, draw.Src, nil)
+		if name == "bottomSleep" || name == "topSleep" {
+			a.breathe(img, m)
+		} else {
+			xdraw.ApproxBiLinear.Transform(a.canvas, m, img, img.Rect, draw.Src, nil)
+		}
 	}
 	if focused {
 		a.focus(dpi)
@@ -342,6 +337,21 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced, fo
 		a.glyph.paint(a.canvas, name, m, dpi, elapsed, reduced)
 	}
 	return a.canvas, delay
+}
+
+func (p pose) transform(s animation, name string, dpi float64) f64.Aff3 {
+	sx, sy := p.sx*scale*dpi, p.sy*scale*dpi
+	sine, cosine := math.Sincos(p.angle * math.Pi / 180)
+	middle := float64(s.FrameWidth) / 2
+	origin := float64(s.FrameHeight)
+	if name == "topSleep" {
+		origin /= 2
+	}
+	center := (origin - float64(s.FrameHeight)*.5) * scale
+	m := f64.Aff3{sx * cosine, -sy * sine, 0, sx * sine, sy * cosine, 0}
+	m[2] = (Width*.5+p.x)*dpi - m[0]*middle - m[1]*origin
+	m[5] = (Height*.5+center+p.y)*dpi - m[3]*middle - m[4]*origin
+	return m
 }
 
 // Hit uses the pixel already presented by the native panel, in window points.

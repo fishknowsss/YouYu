@@ -3,7 +3,7 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit -framework CoreGraphics -framework ColorSync
+#cgo LDFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework ColorSync
 #include <stdint.h>
 void YYPetMenuCorners(uintptr_t handle);
 void YYPetDisplayID(uint32_t display, char *out, int size);
@@ -86,10 +86,22 @@ func (s *petSurface) present(frame *image.RGBA) error {
 	return nil
 }
 
-//export YYPetMenuAt
-func YYPetMenuAt(handle C.uintptr_t, x, y C.int) {
+//export YYPetPointerAt
+func YYPetPointerAt(handle C.uintptr_t, x, y C.int) {
 	if w := shownPet; w != nil && w.surface.handle == uintptr(handle) {
-		queuePetInput(petInput{owner: w, op: "petMenu", cursor: mygo.Point{X: int(x), Y: int(y)}})
+		// Only AppKit writes here. Coalesce movement without displacing a mouse-up.
+		select {
+		case <-desktop.petPointer:
+		default:
+		}
+		desktop.petPointer <- petInput{owner: w, op: "pointer", cursor: mygo.Point{X: int(x), Y: int(y)}}
+	}
+}
+
+//export YYPetInputAt
+func YYPetInputAt(handle C.uintptr_t, op *C.char, x, y C.int) {
+	if w := shownPet; w != nil && w.surface.handle == uintptr(handle) {
+		queuePetInput(petInput{owner: w, op: C.GoString(op), cursor: mygo.Point{X: int(x), Y: int(y)}})
 	}
 }
 

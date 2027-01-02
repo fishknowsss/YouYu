@@ -22,6 +22,13 @@ func (d *Desktop) handlePetInput(event petInput) {
 	if w == nil || event.owner != w || !d.petReady {
 		return
 	}
+	if event.op == "pointer" {
+		w.hover = event.cursor
+		if d.drag == nil && !d.screenLocked {
+			d.setIgnoring(!w.art.Hit(w.hover.X, w.hover.Y))
+		}
+		return
+	}
 	if event.op == "display" {
 		d.refreshPetDisplay()
 		return
@@ -35,6 +42,8 @@ func (d *Desktop) handlePetInput(event petInput) {
 	}
 	d.resumePet(now)
 	switch event.op {
+	case "resume":
+		return
 	case "startDrag":
 		d.resetDock()
 		d.steps = nil

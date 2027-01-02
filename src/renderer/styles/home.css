@@ -1155,6 +1155,9 @@ button.world-map-chip:hover {
   flex: none;
   color: var(--muted);
 }
+.pro-utility-trigger.is-diagnostics .pro-utility-icon {
+  color: var(--ink);
+}
 .pro-utility-count {
   min-width: 22px;
   background: var(--surface-raised);

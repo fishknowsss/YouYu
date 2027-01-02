@@ -130,6 +130,18 @@ export async function installNativeBridge(): Promise<ComponentType> {
     (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener),
     (listener) => native.on<NodeTestProgress>('youyu:node-tests', listener)
   );
+  if (native.platform === 'darwin') {
+    // Overlap the first read with React mounting. Keep the normal revision,
+    // timeout and retry paths, and never cache a second read.
+    const read = business.getSnapshot;
+    let first: ReturnType<typeof read> | undefined = read();
+    void first.catch(() => undefined);
+    business.getSnapshot = () => {
+      const pending = first;
+      first = undefined;
+      return pending ?? read();
+    };
+  }
   const api: YouYuApi = Object.assign(business, {
     onSnapshotPatch: (listener: (patch: AppSnapshotPatch) => void) => {
       const clearUpdate = native.on<AppUpdateSnapshot>('youyu:update', (update) => listener({ update }));

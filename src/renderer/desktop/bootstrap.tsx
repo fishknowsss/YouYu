@@ -1,29 +1,34 @@
 import type { ComponentType, ReactNode } from 'react';
 import { reportRendererError } from '../components/RendererErrorBoundary';
-import { flushSync, preload } from 'react-dom';
-import iconUrl from '../assets/youyu-icon.png';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { installNativeBridge } from './bridge';
 
 export function mountDesktopRenderer(render: (Window: ComponentType) => ReactNode) {
+  const bridge = installNativeBridge();
   const root = createRoot(document.getElementById('root') as HTMLElement);
   const show = (content: ReactNode) => flushSync(() => root.render(content));
   const params = new URLSearchParams(location.search);
   const main = params.get('native') === '1' && !params.has('view');
-  if (main) {
-    // Fetch the first visible icon while the native role and initial snapshot
-    // are in flight. The visible image must still decode and paint.
-    preload(iconUrl, { as: 'image', fetchPriority: 'high' });
-    show(
-      <main className="renderer-snapshot-state" role="status">
-        <h1>正在打开 YouYu</h1>
-      </main>
-    );
-  }
+  // The window stays transparent until the first paint. Avoid a throwaway
+  // React commit on fast launches, retaining a status for slow bridge setup.
+  const pending = main
+    ? window.setTimeout(() => {
+        show(
+          <main className="renderer-snapshot-state" role="status">
+            <h1>正在打开 YouYu</h1>
+          </main>
+        );
+      }, 150)
+    : undefined;
 
-  void installNativeBridge()
-    .then((Window) => show(render(Window)))
+  void bridge
+    .then((Window) => {
+      clearTimeout(pending);
+      show(render(Window));
+    })
     .catch((error: unknown) => {
+      clearTimeout(pending);
       reportRendererError(error);
       if (!main) return;
       show(
