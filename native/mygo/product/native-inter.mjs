@@ -1,6 +1,6 @@
-import { copySDK } from './webview.mjs';
+import { copySDK, desktopQuantization } from './webview.mjs';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, chmodSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -18,6 +18,14 @@ try {
   for (const name of ['typography.go', 'inter.go', 'inter_generate_darwin_test.go']) {
     copyFileSync(join(import.meta.dirname, '_mygo', name), join(sdk, 'internal/text', 'youyu_' + name));
   }
+  const driver = join(sdk, 'internal/text/coretext_darwin.go');
+  let sourceText = readFileSync(driver, 'utf8');
+  for (const [from, to] of desktopQuantization) {
+    if (sourceText.split(from).length !== 2) throw new Error('请复核 MyGo Core Text 栅格路径');
+    sourceText = sourceText.replace(from, to);
+  }
+  chmodSync(driver, 0o644);
+  writeFileSync(driver, sourceText);
   const target = join(root, 'assets/inter-1x.bin');
   const output = join(temp, 'inter-1x.bin');
   execFileSync('go', ['test', '-count=1', '-run', '^TestGenerateInterMasks$', './internal/text'], {

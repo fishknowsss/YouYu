@@ -143,7 +143,7 @@ func (h *home) runUpdate(ready bool) {
 	})
 }
 
-func (h *home) settingsUpdate() {
+func (h *home) settingsUpdate(spare float32) {
 	state := ui.NewMemo(h.updateState)
 	settingsStatus(365, func() {
 		textAt("软件更新", 12, 0, 50, 32, 12, 500, dim)
@@ -174,6 +174,9 @@ func (h *home) settingsUpdate() {
 		b := settingsFooter(name, 395, 112, state.Peek().ready, func() {
 			h.runUpdate(state.Peek().ready)
 		}).Disabled(func() bool { return state.Get().active || h.busy.Get() != "" })
+		if spare > 0 {
+			b.Style(s.PaddingLeft(macLabelInset(2 * spare)))
+		}
 		if !state.Peek().ready {
 			b.Style(s.TextColor(tintButtonText), s.Background(tintButton), s.BorderColor(tintButtonLine))
 		}

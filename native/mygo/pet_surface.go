@@ -100,7 +100,11 @@ func (d *Desktop) createPetWindowLocked() *petWindow {
 	// WebP decoding never delays the main window or tray. A late result
 	// belongs only to this surface, not a subsequent re-open.
 	go func() {
-		art, loadErr := pet.Open(ctx, os.DirFS(filepath.Join(resourceDir, "web")), surfaceOrder)
+		open := pet.Open
+		if runtime.GOOS == "darwin" && nativeMainEnabled() {
+			open = pet.OpenNative
+		}
+		art, loadErr := open(ctx, os.DirFS(filepath.Join(resourceDir, "web")), surfaceOrder)
 		if ctx.Err() != nil {
 			return
 		}

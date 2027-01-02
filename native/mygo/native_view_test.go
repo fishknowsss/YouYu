@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
@@ -424,7 +425,13 @@ func TestNativeDashboardUsageAndBandwidth(t *testing.T) {
 			t.Fatalf("unexpected call %s", method)
 		}
 	})
-	if !n.HasExactText("1.0MB") || !n.HasExactText("3.0MB") || !n.HasExactText("下载 512.0KB") || !n.HasExactText("<1%") || !n.HasExactText(">99%") {
+	_, average := n.Find("下载 512.0KB")
+	texts := n.Texts()
+	i := slices.Index(texts, "下载")
+	if !average || i < 0 || i+4 > len(texts) || !slices.Equal(texts[i:i+4], []string{"下载", "512.0KB", "上传", "0B"}) {
+		t.Fatal("daily traffic direction, amount or accessible label", texts)
+	}
+	if !n.HasExactText("1.0MB") || !n.HasExactText("3.0MB") || !n.HasExactText("<1%") || !n.HasExactText(">99%") {
 		t.Fatal("proxy totals, daily average or proportions", n.Texts())
 	}
 	n.click("全部")
@@ -613,6 +620,15 @@ func TestNativeNodeSearchComposition(t *testing.T) {
 			n.Frame()
 			if n.h.filter.Peek() != "香港" || !n.HasExactText("香港") {
 				t.Fatal("replacement or cancellation", n.h.filter.Peek())
+			}
+			n.click("清空节点搜索")
+			if n.h.filter.Peek() != "" || !n.Focused("搜索节点") || !n.HasExactText("新加坡") {
+				t.Fatal("search cancel did not restore all rows and focus", n.h.filter.Peek())
+			}
+			n.Type("新加坡")
+			n.Frame()
+			if n.h.filter.Peek() != "新加坡" {
+				t.Fatal("stale composition", n.h.filter.Peek())
 			}
 		})
 	}

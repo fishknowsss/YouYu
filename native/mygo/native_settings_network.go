@@ -325,7 +325,7 @@ func (h *home) settingsAI(anchor ui.Element, open *ui.Signal[bool]) {
 				if c.mode == "fixed" {
 					node, flag := petRoute(c.name)
 					if flag != nil {
-						petMenuFlag(flag)
+						mediumNodeFlag(flag)
 					}
 					name = node
 				}

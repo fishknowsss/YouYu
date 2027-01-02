@@ -88,6 +88,7 @@ type Desktop struct {
 	changingLogin        atomic.Bool
 	loginEnabled         atomic.Bool
 	initialLogin         <-chan struct{}
+	loginPending         bool
 	loginReadMu          sync.Mutex
 	loginRead            func() bool
 	state                string
@@ -386,14 +387,15 @@ func (d *Desktop) autoConnectOnStartup() {
 	}
 }
 
-// Publish the first login value before the menu is built. A user write
-// waits on the same completion so a slow initial read cannot overwrite it.
+// A user write waits for this read so the first result cannot replace it.
 func (d *Desktop) readInitialLogin(read func() bool) {
 	done := make(chan struct{})
 	d.initialLogin = done
 	d.loginRead = read
 	go func() {
-		d.loginEnabled.Store(read())
+		if enabled := read(); !d.stopping.Load() {
+			d.loginEnabled.Store(enabled)
+		}
 		close(done)
 	}()
 }
@@ -508,20 +510,13 @@ func initDesktop(d *Desktop) error {
 	if hasInitialSettings {
 		menuBarDisplay = initialSettings.MenuBarDisplay
 	}
-	if d.initialLogin == nil {
-		d.loginEnabled.Store(!verifyWindow && mygo.App.OpenAtLogin())
-	} else {
-		<-d.initialLogin
-		if d.loginEnabled.Load() {
-			d.notifySnapshot(0)
-		}
-	}
+	d.prepareLoginItem()
 	d.renderedTray = traySnapshotView{
 		Status:         "stopped",
 		Mode:           "rule",
 		Strategy:       "auto",
 		MenuBarDisplay: menuBarDisplay,
-		OpenAtLogin:    d.loginEnabled.Load(),
+		OpenAtLogin:    !d.loginPending && d.loginEnabled.Load(),
 	}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
 	initialIcon, initialIconSize := trayIconWithSize(false)

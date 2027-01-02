@@ -120,6 +120,16 @@ func (h *home) observePreview(open *ui.Signal[bool]) *ui.Signal[*previewFrame] {
 
 var previewClose = ui.MustParseSVG([]byte(previewCloseSVG))
 
+func previewCount(d *biz.AppSnapshot, f *previewFrame) int {
+	if d.Status != "running" {
+		return 0
+	}
+	if f != nil && (f.problem == "" || len(f.rows) > 0) {
+		return f.total
+	}
+	return d.Runtime.ActiveConnections
+}
+
 func (h *home) connectionPreview() {
 	open := ui.NewSignal(false)
 	frame := h.observePreview(open)
@@ -128,10 +138,7 @@ func (h *home) connectionPreview() {
 		if d.Status != "running" {
 			return 0
 		}
-		if f := frame.Get(); f != nil && (f.problem == "" || len(f.rows) > 0) {
-			return f.total
-		}
-		return d.Runtime.ActiveConnections
+		return previewCount(d, frame.Get())
 	}
 	anchor := ui.ButtonBase().Label("活动连接").FocusRing(false).Checked(open).OnClick(func() { open.Set(!open.Peek()) }).Style(
 		at(0, 0, 414, 36), s.Hover(s.Background(txt.Alpha(.038))), s.Checked(s.Background(nodeHover)), s.FocusVisible(s.Background(focusFill)),
@@ -180,8 +187,9 @@ func (h *home) connectionPreview() {
 		} else {
 			fade, exit = 90*time.Millisecond, 90*time.Millisecond
 		}
-		ui.Box().Style(s.Size(s.Fill), desktopTypography(), s.Background(floatingSurface), s.BorderWidth(1), s.BorderColor(s.LightDark(strongLine, on.Alpha(.14))), s.Radius(16), previewShadow.style(), s.Overflow(s.Clip),
+		ui.Box().Style(s.Size(s.Fill), desktopTypography(), s.BorderWidth(1), s.BorderColor(s.LightDark(strongLine, on.Alpha(.14))), s.Radius(16), floatingShadow.style(), s.Overflow(s.Clip),
 			ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: fade, Ease: ui.EaseOut}, ExitDuration: exit}), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
+			ui.Box().PassThrough(true).Style(at(0, 0, 717, height-2), s.Background(floatingSurface), s.Radius(16), previewRim.style())
 			// DirectWrite advances these two 12px labels one row at the
 			// half-pixel center of the 37px content box.
 			lift := directWriteAt1x(-1)

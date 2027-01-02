@@ -15,8 +15,21 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-func smallNodeFlag(flag *ui.SVG) ui.Element {
-	return ui.Image(flag).Style(s.Size(flagSmallWidth, flagSmallHeight), s.Radius(flagRadius), s.Overflow(s.Clip), s.NoShrink(true))
+// WebKit exposes a cancel affordance in nonempty search inputs. Keep it
+// outside the tab sequence and hand the insertion point back to the field.
+var clearSearch = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 11"><circle cx="5.5" cy="5.5" r="5.5" fill="currentColor"/></svg>`))
+var clearCross = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 11"><path d="m3.5 3.5 4 4m0-4-4 4" stroke="currentColor" stroke-width=".85" stroke-linecap="round"/></svg>`))
+
+func nodeSearchCancel(value *ui.Signal[string], input ui.Element, x func() float32, y float32) {
+	ui.Show(func() bool { return value.Get() != "" }, func() {
+		ui.ButtonBase().TabStop(false).Label("清空节点搜索").FocusRing(false).OnClick(func() {
+			value.Set("")
+			input.Focus(ui.FocusOptions{PreventScroll: true})
+		}).Style(at(0, y, 19, 19), s.Left(x), s.Radius(9.5), s.TextColor(s.LightDark(s.RGBA(0, 0, 0, .5), s.RGBA(255, 255, 255, .55))), s.Hover(s.TextColor(dim))).Children(func() {
+			ui.Icon(clearSearch).Style(at(4, 4, 11, 11), s.FontSize(11))
+			ui.Icon(clearCross).Style(at(4, 4, 11, 11), s.FontSize(11), s.TextColor(card))
+		})
+	})
 }
 
 var nodeLayouts = []*ui.SVG{ui.MustParseSVG([]byte(nodeListSVG)), ui.MustParseSVG([]byte(nodeGridSVG))}
@@ -421,11 +434,12 @@ func (h *home) nodeList() {
 	filtered := ui.NewMemoFunc(func() []biz.ProxyNode { return n.filter(raw.Get(), h.filter.Get()) }, slices.Equal[[]biz.ProxyNode])
 	reset := func() { n.group.Set(""); n.favorites.Set(false); h.filter.Set("") }
 	search := func(x, y, w float32) {
-		ui.TextInput(h.filter).Placeholder("筛选节点").OnSubmit(func() {
+		input := ui.TextInput(h.filter).Placeholder("筛选节点").OnSubmit(func() {
 			if a := filtered.Get(); len(a) == 1 {
 				h.chooseNode(a[0].Name)
 			}
-		}).Label("搜索节点").Style(at(x, y, w, 32), desktopField(), s.FontSize(13), s.FontWeight(400), s.Padding(0, 10), s.Background(card), s.Radius(8), s.BorderWidth(1), s.BorderColor(strongLine), s.Focused(s.BorderColor(focusInk)))
+		}).Label("搜索节点").Style(at(x, y, w, 32), desktopField(), s.FontSize(13), s.FontWeight(400), s.Padding(0, 29, 0, 10), s.Background(card), s.Radius(8), s.BorderWidth(1), s.BorderColor(strongLine), s.Focused(s.BorderColor(focusInk)))
+		nodeSearchCancel(h.filter, input, func() float32 { return x + w - 31 }, y+6)
 	}
 	canTest := func() bool { return h.data.Get().Status == "running" && h.busy.Get() == "" }
 	batch := func(x, y, w float32) {
@@ -485,7 +499,7 @@ func (h *home) nodeList() {
 			ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
 				title, flag := petRoute(name)
 				if flag != nil {
-					petMenuFlag(flag)
+					mediumNodeFlag(flag)
 				}
 				ui.Text(title).Style(s.MinWidth(0), s.FontSize(13), s.FontWeight(600), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"))
 			})
@@ -532,7 +546,8 @@ func (h *home) nodeList() {
 			n.regionVersion.Get()
 			group, star := n.group.Get(), n.favorites.Get()
 			region := func(name string, x, w float32, selected bool, run func()) {
-				b := button(name, x, 11, w, 30, 6, false, run)
+				b := button(name, x, 11, w, 30, 6, false, run).Style(
+					s.ClipInset(s.Inset{Top: -regionClipInset, Bottom: -regionClipInset, Left: -min(x-10, 4), Right: -4}))
 				if selected {
 					b.Style(s.Background(tintButton), s.BorderColor(tintButtonLine), s.TextColor(tintButtonText))
 				}
@@ -668,7 +683,8 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, grid bool) {
 			}
 			ui.Text(name).Style(s.FontSize(nodeNameSize), s.FontWeight(nodeNameWeight), s.LineHeight(nodeNameHeight), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
 			if node.Active {
-				ui.Row().Style(s.Padding(0, 7), s.Height(18), s.NoShrink(true), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(nodeAccent)).Children(func() {
+				advance, slot := dashboardLabelWidth(name, nodeNameSize, nodeNameWeight)
+				ui.Row().Style(s.MarginLeft(slot-advance), s.Padding(0, 7), s.Height(18), s.NoShrink(true), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(nodeAccent)).Children(func() {
 					ui.Text(func() string {
 						if h.data.Get().Status == "running" {
 							return "当前"

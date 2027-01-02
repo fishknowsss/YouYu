@@ -90,7 +90,7 @@ const shadows = {
   segmentShadow: 'segment',
   floatingShadow: 'floating',
   panelShadow: 'panel',
-  previewShadow: 'preview',
+  previewRim: 'floating-rim',
   pickerShadow: 'picker',
   capsuleShadow: 'capsule',
   capsuleHoverShadow: 'capsule-hover'
@@ -173,8 +173,8 @@ function layers(key, get) {
   switch (key) {
     case 'panel':
       return get('mac-card-shadow') + ', ' + get('mac-inner-stroke');
-    case 'preview':
-      return get('mac-floating-rim') + ', ' + get('mac-floating-shadow').replace(get('mac-rim') + ', ', '');
+    case 'floating-rim':
+      return get('mac-floating-rim');
     case 'picker':
       return resolve(declaration(easy, '& .easy-node-anchor::before', 'box-shadow'));
     case 'capsule':
@@ -307,10 +307,22 @@ const rules = {
   powerArcWidth: strokeOverride('.power-spinner-arc'),
   powerArcLength: arc[0],
   powerCheckWidth: strokeOverride('.power-check path'),
+  regionClipInset: number(nodes, '.node-region-tabs', 'padding'),
+  settingsToolsInset: Number(
+    declaration(settings, '.settings-panel .settings-action-tools', 'padding').match(/^0 (\d+)px$/)[1]
+  ),
+  settingsRepairWidth: number(settings, '.settings-panel .settings-action-repair', 'min-width'),
+  settingsExportWidth: number(settings, '.settings-panel .settings-action-export', 'width'),
+  settingsActionGap: number(settings, '.settings-diagnostics-actions', 'gap'),
   easySummaryGap: number(easy, '.easy-summary', 'gap'),
   easyRowHeight: number(easy, '.easy-group > div', 'height'),
   easySettingsGap: number(easy, '.easy-settings', 'gap'),
   easyFullGap: number(easy, '.easy-full-settings', 'gap'),
+  easyFullInset: Number(declaration(easy, '.easy-full-settings', 'padding').match(/^0 (\d+)px$/)[1]),
+  easyActionInset: Number(declaration(easy, '.easy-settings .secondary-button', 'padding').match(/^0 (\d+)px$/)[1]),
+  easyToolGap: number(easy, '.easy-tools', 'gap'),
+  easyDelayWidth: number(easy, '.easy-delay', 'width'),
+  easyDelayHeight: number(easy, '.easy-delay', 'height'),
   testTitleSize: number(tests, '.test-workspace .header-actions :is(.wide-button, .test-copy-button)', 'font-size'),
   testRowLine: number(tests, '.route-test-row', 'line-height'),
   testFilterWidth: number(tests, '.test-filter-tabs', 'width'),
@@ -321,6 +333,10 @@ const rules = {
   pagerText: number(traffic, '.usage-paging button', 'font-size'),
   pagerGap: number(traffic, '.usage-paging', 'gap'),
   usageAppInset: number(traffic, '.usage-apps h2', 'padding-inline'),
+  usageViewPad: number(traffic, '.usage-view', 'padding'),
+  usageViewGap: number(traffic, '.usage-view', 'gap'),
+  usageScopeGap: number(traffic, '.usage-heading', 'gap') + number(traffic, '.usage-heading h2', 'margin-right'),
+  summaryTitleGap: number(home, '.runtime-subscription-left', 'gap'),
   usagePairGap: number(traffic, '.usage-selected .usage-pair', 'gap'),
   usageLabelSize: number(traffic, '.usage-summary .usage-pair', 'font-size'),
   usageLabelGap: number(traffic, '.usage-summary .usage-pair', 'gap'),
@@ -345,6 +361,8 @@ const rules = {
   usageColumn: Number(totals[0][1]),
   usageInset: Number(declaration(traffic, '.usage-targets', 'padding').match(/^0 (\d+)px /)[1]),
   usageRow: number(traffic, '.usage-dest', 'min-height'),
+  flagMediumWidth: number(nodes, '.node-flag-svg.is-md', 'width'),
+  flagMediumHeight: number(nodes, '.node-flag-svg.is-md', 'height'),
   flagSmallWidth: number(nodes, '.node-flag-svg.is-sm', 'width'),
   flagSmallHeight: number(nodes, '.node-flag-svg.is-sm', 'height'),
   flagRadius: number(nodes, '.node-flag-svg', 'border-radius'),
@@ -470,6 +488,32 @@ for (const [key, selector] of [
   assert(parts.length > 0 && parts.every((n) => n > 0), key);
   out.push('var ' + key + ' = []float32{' + parts.join(',') + '}');
 }
+const icon = readFileSync(resolve(base, '../../src/renderer/components/FlagIcon.tsx'), 'utf8');
+const sourceFlags = JSON.parse(readFileSync(resolve(base, 'assets/node-flags.json'), 'utf8'));
+const rims = new Set(
+  Object.values(sourceFlags).map(
+    (svg) =>
+      svg.match(
+        /<rect [^>]+fill="none" (stroke="[^"]+" stroke-width="[^"]+" stroke-opacity="[^"]+")><\/rect><\/svg>$/
+      )[1]
+  )
+);
+assert.equal(rims.size, 1);
+const [sourceRim] = rims;
+const rim = (cssColor) => {
+  const [, r, g, b, alpha] = cssColor.match(/^rgb\((\d+) (\d+) (\d+) \/ (\d+)%\)$/);
+  const hex = Buffer.from([Number(r), Number(g), Number(b)]).toString('hex');
+  return sourceRim
+    .replace(/stroke="[^"]+"/, 'stroke="#' + hex + '"')
+    .replace(/stroke-opacity="[^"]+"/, 'stroke-opacity="' + Number(alpha) / 100 + '"');
+};
+const fallback = rim(icon.match(/stroke="var\(--flag-rim, (rgb\([^)]+\))\)"/)[1]);
+const darkRim = rim(declaration(nodes, ":where([data-theme='dark'])", '--flag-rim'));
+out.push(
+  'const flagSourceRim = ' + JSON.stringify(sourceRim),
+  'const flagRimLight = ' + JSON.stringify(fallback),
+  'const flagRimDark = ' + JSON.stringify(darkRim)
+);
 out.push('const desktopFeatures = ' + JSON.stringify(featureList.join(',')));
 const generated = execFileSync('gofmt', { input: out.join('\n') });
 const target = resolve(base, 'native_theme.go');

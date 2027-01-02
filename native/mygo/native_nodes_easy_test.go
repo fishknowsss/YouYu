@@ -82,6 +82,13 @@ func TestNativeEasyPicker(t *testing.T) {
 		check("Local 4095")
 		n.Focus("搜索节点")
 		n.Type("local 02")
+		n.Frame()
+		n.click("清空节点搜索")
+		check("搜索节点")
+		if n.h.page.Peek() != 1 || *chosen != "" || !n.HasExactText("Local 0100") {
+			t.Fatal("search cancel changed selection or failed to reset")
+		}
+		n.Type("local 02")
 		key(ui.KeyEscape)
 		check("搜索节点")
 		n.Type("local 03")

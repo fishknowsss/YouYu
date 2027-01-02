@@ -132,6 +132,14 @@ func (h *home) initMotion() {
 			delta = -delta
 		}
 		t = max(0, min(modeMotionMS, t+delta))
+		if (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && h.entering && !h.returning && t < gatherMS && h.prepareCursor >= 0 {
+			// Leave the first submission to the press and the animation.
+			if h.gatherStarted {
+				h.prepareDashboard()
+			} else {
+				h.gatherStarted = true
+			}
+		}
 		if pro := (t >= gatherMS) == h.entering; pro != h.pro.Peek() {
 			if h.returning {
 				h.page.Set(h.fromPage)

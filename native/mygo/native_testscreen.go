@@ -275,7 +275,7 @@ func (h *home) testPage() {
 			h.copyText(p.summaryText(h.data.Peek()))
 			copied.Set(true)
 			ui.Current().After(1800*time.Millisecond, func() { copied.Set(false) })
-		}).Disabled(sum.tested == 0).Children(func() { label(title, testTitleSize, 500, softInk) })
+		}).Style(centeredLabelInset(title, 80, testTitleSize, 500)).Disabled(sum.tested == 0).Children(func() { label(title, testTitleSize, 500, softInk) })
 		button(caption, 645, 0, 74, 28, 8, true, func() { copied.Set(false); h.siteTest("") }).Disabled(!running || batch == nil && len(p.runs) > 0 || batch != nil && batch.stopping).Children(func() { label(caption, testTitleSize, 600, on) }).Tooltip(fmt.Sprintf("测试全部 %d 个站点", len(probeCatalog())))
 	})
 	type bandStatus struct {

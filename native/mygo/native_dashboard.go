@@ -42,6 +42,25 @@ var navigation = sync.OnceValue(func() []*ui.SVG {
 })
 var names = []string{"首页", "节点", "测试", "流量", "连接", "桌宠", "设置"}
 
+const (
+	brandLabel      = "YouYu"
+	throughputLabel = "实时吞吐"
+	timeOriginLabel = "60 秒前"
+)
+
+var modeLabels = [...]string{"规则", "全局", "直连"}
+
+func versionLabel() string { return "v" + productVersion }
+func brandStyle() s.Attr {
+	return s.Of(s.FontSize(brandSize), s.FontWeight(brandWeight), s.LetterSpacing(brandSpacing*brandSize))
+}
+func navWeight(active bool) int {
+	if active {
+		return 600
+	}
+	return 500
+}
+
 func workspaceHeight() float32 { return 569 - titleBarHeight }
 
 func (h *home) professional() {
@@ -49,7 +68,7 @@ func (h *home) professional() {
 		bar := titleBarHeight
 		ui.Row().DragWindow().Style(at(0, 0, 900, bar))
 		ui.Row().Style(at(193, 0, 100, bar), s.Align(s.Center)).Children(func() {
-			ui.Text("YouYu").Style(s.FontSize(brandSize), s.FontWeight(brandWeight), s.LetterSpacing(brandSpacing*brandSize), s.TextColor(txt))
+			ui.Text(brandLabel).Style(brandStyle(), s.TextColor(txt))
 		})
 		ui.Box().Style(at(144, bar, 776, 580), s.Background(inset), s.Radius(16), s.BorderWidth(1), s.BorderColor(frameLine))
 		const step = navRow + navGap
@@ -65,14 +84,11 @@ func (h *home) professional() {
 				at(10, bar+10+float32(i*step), 124, navRow), s.Justify(s.Start), s.Gap(9), s.Padding(0, 11), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(8), s.Hover(s.Background(focusFill)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() {
 				ui.Icon(navigation()[i]).Style(s.Size(navIconSize), s.FontSize(navIconSize), s.TextColor(ink))
 				ui.Text(name).Style(s.FontSize(16), s.NoWrap(true), s.FontWeight(func() s.Weight {
-					if h.page.Get() == i {
-						return 600
-					}
-					return 500
+					return s.Weight(navWeight(h.page.Get() == i))
 				}), s.TextColor(ink))
 			})
 		}
-		ui.Row().Style(at(28, 544, 88, 28), s.PaddingTop(2), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c5bbdf", "#584d6f")), s.Align(s.Center), s.Justify(s.Center), s.Background(versionFill)).Children(func() { label("v"+productVersion, 12, 500, dim) })
+		ui.Row().Style(at(28, 544, 88, 28), s.PaddingTop(2), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c5bbdf", "#584d6f")), s.Align(s.Center), s.Justify(s.Center), s.Background(versionFill)).Children(func() { label(versionLabel(), 12, 500, dim) })
 		ui.DynamicOn(h.page.Get, func(page int) {
 			if page == 0 {
 				h.dashboard()
@@ -115,7 +131,7 @@ func (h *home) dashboard() {
 		ui.ButtonBase().Label("选择节点").OnClick(func() { h.page.Set(1) }).Style(at(179, 75, 352, 42), s.Justify(s.Start), s.Gap(triggerGap), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
 			n, flag := petRoute(nodeName(d))
 			if flag != nil {
-				petMenuFlag(flag)
+				mediumNodeFlag(flag)
 			} else {
 				ui.Icon(navigation()[1]).Style(s.Size(20, 16), s.FontSize(12), s.TextColor(dim), s.Background(fill))
 			}
@@ -135,7 +151,7 @@ func (h *home) dashboard() {
 	})
 	ui.Box().Style(at(555, 77, 188, 38), s.Radius(11), s.Background(fill), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style())
 	ui.Box().PassThrough(true).Style(at(560, 82, 170.0/3, 28), s.X(func() float32 { return float32(mode.Get()) * (182.0 / 3) }), s.Radius(6), s.Background(onTint), s.BorderWidth(1), s.BorderColor(primaryEdge), segmentShadow.style(), slideHighlight(210))
-	for i, title := range []string{"规则", "全局", "直连"} {
+	for i, title := range modeLabels {
 		method := []string{"rule", "global", "direct"}[i]
 		ui.ButtonBase().Label(title).FocusRing(false).OnClick(func() {
 			if h.busy.Peek() == "" && h.data.Peek().Mode != method {
@@ -266,9 +282,8 @@ func (h *home) throughput() {
 			const start = mapViewportWidth + 2 + runtimeColumnGap
 			const left = inset + start - (588 - 163)
 			const rateColumn = (719 - start - 2 - 2*inset - telemetryRatesGap) / 2
-			const title = "实时吞吐"
-			_, titleWidth := dashboardLabelWidth(title, panelTitleSize, panelTitleWeight)
-			textAt(title, left, 12, 70, 24, panelTitleSize, panelTitleWeight, txt)
+			_, titleWidth := dashboardLabelWidth(throughputLabel, panelTitleSize, panelTitleWeight)
+			textAt(throughputLabel, left, 12, 70, 24, panelTitleSize, panelTitleWeight, txt)
 			textAt("峰值 "+dashboardBytes(peak)+"/s", left+titleWidth+telemetryHeaderGap, 12, 172, 24, 12, 500, dim)
 			button(view.name, 250, 9, 30, 30, 8, false, func() { h.nodeBandwidth("") }).OnHover(activate).OnFocus(activate).Disabled(view.disabled).Tooltip(view.tip).Children(func() {
 				if view.loading {
@@ -284,7 +299,7 @@ func (h *home) throughput() {
 				drawThroughput(p, r, samples, now, ceiling)
 			})
 			textAt(unit+"/s", 6.25, 122, 34, 14, 12, telemetryWeight, dim)
-			textAt("60 秒前", 42.734375, 122, 70, 14, 12, telemetryWeight, dim)
+			textAt(timeOriginLabel, 42.734375, 122, 70, 14, 12, telemetryWeight, dim)
 			ui.Row().Style(at(42.734375, 122, 237.265625, 14), s.NoWrap(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label("30 秒前", 12, telemetryWeight, dim) })
 			rightText("现在", 238, 122, 42, 14, 12, telemetryWeight, dim)
 			ui.Box().Style(at(12, 142, 268, 1), s.Background(edge))
@@ -596,12 +611,13 @@ func (h *home) traffic() {
 	const averageWidth = (units*runtimeTrafficSpan/runtimeColumns)/64.0 - runtimeColumnGap - 2*runtimeTrafficPad
 	surface(163, y, width, 212, 16).Style(ui.LiveOpacity(h.fading(y))).Children(func() {
 		textAt("流量统计", 14, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
-		textAt("节点使用", 438, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
+		const rightColumn = 2*runtimeTrafficPad + averageWidth + runtimeColumnGap
+		textAt("节点使用", rightColumn+runtimeTrafficPad, 8, 90, 24, panelTitleSize, panelTitleWeight, txt)
 		ui.DynamicOn(h.usageSummary, func(summary trafficSummary) {
 			t := summary.totals
 			if summary.scoped {
-				ui.Box().Style(at(292, 8, 108, 26), s.Radius(8), s.Background(fill), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style())
-				ui.Box().PassThrough(true).Style(at(295, 11, 51, 20), s.X(func() float32 {
+				ui.Box().Style(at(runtimeTrafficPad+averageWidth-108, 8, 108, 26), s.Radius(8), s.Background(fill), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style())
+				ui.Box().PassThrough(true).Style(at(runtimeTrafficPad+averageWidth-105, 11, 51, 20), s.X(func() float32 {
 					if h.all.Get() {
 						return 51
 					}
@@ -612,7 +628,7 @@ func (h *home) traffic() {
 					if (i == 1) == h.all.Get() {
 						ink, weight = tint, 600
 					}
-					ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(295+float32(i*51), 11, 51, 20), s.NoWrap(true), s.Radius(5)).Children(func() { label(name, 12, weight, ink) })
+					ui.ButtonBase().Label(name).OnClick(func() { h.all.Set(i == 1) }).Style(at(runtimeTrafficPad+averageWidth-105+float32(i*51), 11, 51, 20), s.NoWrap(true), s.Radius(5)).Children(func() { label(name, 12, weight, ink) })
 				}
 			}
 			for i, title := range []string{"今日", "累计"} {
@@ -647,12 +663,10 @@ func (h *home) traffic() {
 					label(fmt.Sprintf("过去 %d 天日均", t.AverageDays), 12, 500, dim)
 					for i, v := range []int64{t.AverageDownload, t.AverageUpload} {
 						direction, amount := []string{"下载", "上传"}[i], dashboardBytes(v)
-						ui.Row().Style(s.Align(s.Center), s.Gap(averageGap), s.NoWrap(true)).Children(func() {
+						ui.Row().Role(ui.RoleText).Label(direction+" "+amount).Style(s.Align(s.Center), s.Gap(averageGap), s.NoWrap(true)).Children(func() {
 							ui.Box().Style(s.Size(8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[i]))
-							ui.RichText(func() {
-								ui.Text(direction + " ").Style(s.TextColor(dim))
-								ui.Text(amount).Style(s.FontWeight(600), s.TextColor(softInk))
-							}).Style(s.FontSize(12), s.LineHeight(16./12.), s.FontWeight(500), s.NoWrap(true), s.NoShrink(true))
+							label(direction, 12, 500, dim)
+							label(amount, 12, 600, softInk)
 						})
 					}
 				} else {
@@ -717,7 +731,8 @@ func (h *home) plan(d *biz.AppSnapshot) {
 	ui.ButtonBase().Label("订阅套餐").OnClick(func() { h.settingsTab("subscription"); h.openPro(6) }).Style(at(2, 144, 710, 64), s.Radius(10), s.Hover(s.Background(fill)))
 	textAt("订阅套餐", 14, 152, 58, 24, panelTitleSize, panelTitleWeight, txt)
 	if d.SubscriptionUserinfo == nil {
-		ui.Row().Style(at(72, 154, 394, 20), s.Align(s.Center), s.Gap(8)).Children(func() {
+		_, titleWidth := dashboardLabelWidth("订阅套餐", panelTitleSize, panelTitleWeight)
+		ui.Row().Style(at(runtimeTrafficPad+titleWidth+summaryTitleGap, 154, 394, 20), s.Align(s.Center), s.Gap(summaryTitleGap)).Children(func() {
 			ui.Row().Style(s.Height(20), s.PaddingX(7), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(edge), s.Background(raised), s.Radius(10)).Children(func() { label(plan, 12, 500, dim) })
 			if source != "" {
 				ui.Text(source).Style(s.MinWidth(0), s.FontSize(12), s.FontWeight(500), s.TextColor(softInk), s.MaxLines(1), s.Ellipsis("…"))

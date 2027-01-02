@@ -2,6 +2,7 @@
 package main
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"time"
@@ -180,8 +181,34 @@ func settingsAction(name string, x, y, w float32, active bool, run func()) ui.El
 	btn.Children(func() { ui.Text(name).Style(s.FontSize(12), s.FontWeight(600)) })
 	return btn
 }
+
+// WebKit centers the rounded intrinsic width in 1/64px units.
+// An odd amount of free space leaves one more unit on the right.
+func centeredLabelInset(name string, w, size float32, weight int) s.Attr {
+	if runtime.GOOS != "darwin" {
+		return s.Attr{}
+	}
+	_, width := dashboardLabelWidth(name, size, weight)
+	if int(math.Round(float64(w-width)*64))&1 == 0 {
+		return s.Attr{}
+	}
+	return s.PaddingRight(macLabelInset(1. / 64))
+}
+func macLabelInset(delta float32) func() float32 {
+	c := ui.Current()
+	return func() float32 {
+		if c.Scale().Get()*c.Zoom() == 1 {
+			return delta
+		}
+		return 0
+	}
+}
+
 func settingsFooter(name string, x, w float32, active bool, run func()) ui.Element {
-	btn := button(name, x, 517-titleBarHeight, w, 34, 8, active, run)
+	// The tab body clips the row at its bottom and right edges. Keep
+	// the top shadow and the room between adjacent footer actions.
+	btn := button(name, x, 517-titleBarHeight, w, 34, 8, active, run).Style(
+		centeredLabelInset(name, w, 13, 500), s.ClipInset(s.Inset{Top: -4, Left: -4, Right: min(0, x+w-697)}))
 	btn.Children(func() { ui.Text(name).Style(s.FontSize(13), s.FontWeight(500)) })
 	return btn
 }
@@ -190,6 +217,20 @@ func settingsStatus(width float32, body func()) {
 }
 func settingsInput(x, y, w, height float32) s.Attr {
 	return s.Of(at(x, y, w, height), s.Radius(8), s.Background(card), desktopField(), s.FontSize(13), s.Padding(0, 10), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
+}
+
+// WebKit resolves percentage transforms against the snapped border box.
+// A third 80.66px tab starts 2 × 81 device pixels from the first at 1x.
+func thumbTarget(unit float32, selected func() int) func() float32 {
+	c := ui.Current()
+	return func() float32 {
+		scale := c.Scale().Get() * c.Zoom()
+		width := unit
+		if scale > 0 {
+			width = float32(math.Round(float64(unit*scale))) / scale
+		}
+		return float32(selected()) * width
+	}
 }
 
 func settingsSegments(name string, names []string, selected func() int, choose func(int), x, y, w, height float32, accent bool) ui.Element {
@@ -233,10 +274,7 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 		if itemRole == ui.RoleTab {
 			shadow = &pillShadow
 		}
-		if accent {
-			shadow = &segmentShadow
-		}
-		ui.Box().PassThrough(true).Style(at(2, 2, width, height-6), s.X(func() float32 { return float32(selected()) * width }), s.Radius(5), s.Background(bg), s.BorderWidth(1), s.BorderColor(rim), shadow.style(), slideHighlight(210))
+		ui.Box().PassThrough(true).Style(at(2, 2, width, height-6), s.X(thumbTarget(width, selected)), s.Radius(5), s.Background(bg), s.BorderWidth(1), s.BorderColor(rim), shadow.states(nil, nil, highlight, &segmentShadow), slideHighlight(210))
 		buttons := make([]ui.Element, len(names))
 		for i, caption := range names {
 			isSelected := func() bool { return selected() == i }
@@ -416,8 +454,19 @@ func (h *home) settingsGeneral() {
 			})
 		}
 	})
-	h.settingsUpdate()
-	settingsFooter("配置备份", 515, 72, false, h.settingsBackup).Disabled(func() bool { return h.busy.Get() != "" })
+	const backup = "配置备份"
+	// The backup button hugs its caption. Keep both snapped hit boxes
+	// while aligning their labels against the original fractional edge.
+	var spare float32
+	if runtime.GOOS == "darwin" {
+		_, width := dashboardLabelWidth(backup, 13, 500)
+		spare = 72 - width - 2*(settingsToolsInset+1)
+	}
+	h.settingsUpdate(spare)
+	b := settingsFooter(backup, 515, 72, false, h.settingsBackup).Disabled(func() bool { return h.busy.Get() != "" })
+	if spare > 0 {
+		b.Style(s.PaddingLeft(macLabelInset(spare)), s.PaddingRight(0))
+	}
 	settingsFooter("恢复推荐默认", 595, 102, false, func() {
 		h.confirm("恢复推荐默认设置？", "将恢复常规、外观、网络和桌宠设置。保留订阅、收藏、自定义规则、已选节点、策略和流量历史。", "恢复默认", func() {
 			if h.updating() {
@@ -531,7 +580,7 @@ func (h *home) easyControls() {
 				if refreshing {
 					name, run = "取消更新", h.cancelOperation
 				}
-				button(name, 279, top, 72, 28, 8, false, run).Disabled(func() bool { return !refreshing && h.busy.Get() != "" }).Children(func() { label(name, 12, 600, softInk) })
+				button(name, 279, top, 72, 28, 8, false, run).Style(s.Justify(s.End), s.PaddingRight(easyActionInset)).Disabled(func() bool { return !refreshing && h.busy.Get() != "" }).Children(func() { label(name, 12, 600, softInk) })
 			})
 		default:
 			h.settingsToggle(r.key, r.name, 309, y+9)
@@ -539,7 +588,7 @@ func (h *home) easyControls() {
 		y += easyRowHeight
 	}
 	action("完成", 299, 369, 65, 32, 8, true, func() { h.openPage(0) })
-	ui.ButtonBase().FocusRing(false).Label("完整设置").OnClick(func() { h.settingsTab("general"); h.openPro(6) }).Style(at(16, 403.5-line, 78, line), s.Gap(easyFullGap), s.Radius(9), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(focusInk), s.BorderWidth(1))).Children(func() {
+	ui.ButtonBase().FocusRing(false).Label("完整设置").OnClick(func() { h.settingsTab("general"); h.openPro(6) }).Style(at(16, 403.5-line, 78, line), s.Justify(s.Start), s.PaddingLeft(easyFullInset), s.Gap(easyFullGap), s.Radius(9), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(focusInk), s.BorderWidth(1))).Children(func() {
 		ui.Text("完整设置").Style(s.FontSize(12), s.FontWeight(600), s.LineHeight(float32(easyLine)/12), s.TextColor(softInk))
 		ui.Icon(easyFull).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk))
 	})

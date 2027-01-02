@@ -206,6 +206,9 @@ func (p *usagePage) overview() {
 		}
 		return 210
 	})).Children(func() {
+		_, titleWidth := dashboardLabelWidth("代理流量", 14, 650)
+		const viewIconSize = 15
+		viewWidth := titleWidth + 2*usageViewPad + usageViewGap + viewIconSize
 		ui.DynamicOn(func() bool {
 			return p.historic() > 0 && (!empty.Get() || p.current.Get().data.First != "")
 		}, func(menu bool) {
@@ -217,13 +220,13 @@ func (p *usagePage) overview() {
 			ui.ButtonBase().Label("统计内容").Tooltip(note).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("代理流量").OnClick(func() {})
 				m.Item("本机汇总（含直连）").OnClick(p.openArchive)
-			}).Style(at(12, 14, 85, 32), s.Gap(4), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() {
+			}).Style(at(12, 14, viewWidth, 32), s.Justify(s.Start), s.PaddingX(usageViewPad), s.Gap(usageViewGap), s.Radius(7), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() {
 				label("代理流量", 14, 650, txt)
-				ui.Icon(usageView).Style(s.Size(15), s.MarginLeft(1), s.MarginTop(1./32.), s.FontSize(15), s.TextColor(txt))
+				ui.Icon(usageView).Style(s.Size(viewIconSize), s.MarginTop(1./32.), s.FontSize(viewIconSize), s.TextColor(txt))
 			})
 		})
 		ui.DynamicOn(func() bool { return p.h.data.Get().ActiveSubscriptionID == "" }, func(disabled bool) {
-			netTabs(111, 14, 124, 32, []string{"本订阅", "全部"}, func() int {
+			netTabs(12+viewWidth+usageScopeGap, 14, 124, 32, []string{"本订阅", "全部"}, func() int {
 				if p.owner.Get() != "" {
 					return 0
 				}

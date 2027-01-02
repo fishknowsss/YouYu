@@ -146,6 +146,11 @@ func (m *mapSurface) prepare(dark bool, scale float32) func() *ui.Bitmap {
 	return m.get
 }
 
+const originLabel = "CHN"
+
+func mapLabelStyle() s.Attr {
+	return s.Of(s.FontSize(12), s.FontWeight(mapCodeWeight), s.LetterSpacing(mapCodeSpacing), s.LineHeight(16./12.))
+}
 func (h *home) routeMap() {
 	var surface mapSurface
 	if h.moving.Peek() >= 0 {
@@ -220,13 +225,13 @@ func (h *home) routeMap() {
 				x, y := q.X*matrix.A+matrix.X, q.Y*matrix.D+matrix.Y
 				// SVG places each label by its baseline. Center the tracked
 				// run on the projected pin, keeping its stroke below the fill.
-				style := s.Of(s.FontSize(12), s.FontWeight(mapCodeWeight), s.LetterSpacing(mapCodeSpacing), s.LineHeight(16./12.))
+				style := mapLabelStyle()
 				line := ui.ShapeText(code, s.Of(desktopTypography(), style), 0).Lines[0]
 				ui.Row().Style(at(max(0, min(367, x-23+mapCodeSpacing)), max(0, min(160, y+offset-line.Baseline)), 46, 18), s.Justify(s.Center), s.Align(s.Start)).Children(func() {
 					ui.Text(code).Style(style, s.TextColor(txt), ui.TextStroke(mapCodeStroke, mapOcean))
 				})
 			}
-			pin("CHN", projectMap(115.6, 32.2), 22)
+			pin(originLabel, projectMap(115.6, 32.2), 22)
 			for _, a := range arcs {
 				x, y := a.b.X*matrix.A+matrix.X, a.b.Y*matrix.D+matrix.Y
 				off := float32(22)
@@ -235,7 +240,8 @@ func (h *home) routeMap() {
 				}
 				pin(a.code, a.b, off)
 			}
-			ui.Row().Style(s.Position(s.Absolute), s.Right(8), s.Bottom(8), s.Height(22), s.Padding(0, 7), s.Background(mapChip), s.BorderWidth(1), s.BorderColor(mapChipLine), s.Radius(6), s.Align(s.Center)).Children(func() { label(v.mode, 12, 500, softInk) })
+			const mapTrackWidth = ((719+runtimeColumnGap)*runtimeTrafficSpan*64/runtimeColumns)/64.0 - runtimeColumnGap
+			ui.Row().Style(s.Position(s.Absolute), s.Right(8-(mapTrackWidth-415)), s.Bottom(8), s.Height(22), s.Padding(0, 7), s.Background(mapChip), s.BorderWidth(1), s.BorderColor(mapChipLine), s.Radius(6), s.Align(s.Center)).Children(func() { label(v.mode, 12, 500, softInk) })
 			if v.checking {
 				textAt("检测出口中", 13, 147, 105, 24, 12, 500, dim)
 			}

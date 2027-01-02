@@ -67,7 +67,8 @@ func netTabsStyled(x, y, w, height float32, labels []string, selected func() int
 		group, item = ui.RoleTabList, ui.RoleTab
 	}
 	ui.Box().Role(group).FocusGroup(ui.Horizontal).Style(at(x, y, w, height), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style(), s.Overflow(s.Clip)).Children(func() {
-		pos := ui.AnimateTo(func() float32 { return 2 + float32(selected())*unit }, ui.Animation{Duration: 210 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)})
+		target := thumbTarget(unit, selected)
+		pos := ui.AnimateTo(func() float32 { return 2 + target() }, ui.Animation{Duration: 210 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)})
 		ui.Box().Style(at(2, 2, unit, height-6), s.Left(pos.Get), s.Background(activePill), s.Radius(5), s.BorderWidth(1), s.BorderColor(controlEdge), controlShadow.style())
 		items := make([]ui.Element, len(labels))
 		for i, title := range labels {

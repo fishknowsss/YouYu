@@ -175,12 +175,15 @@ func (h *home) easyNodes() {
 			w := ui.ShapeText(caption.Get(), s.Of(desktopTypography(), s.FontSize(12), s.FontWeight(600), s.SingleLine(true)), 0).Width
 			return min(152, max(80, w+18))
 		})
-		p.search = input.Label("搜索节点").AutoFocus(ui.FocusOptions{PreventScroll: true}).Style(at(9, 8, 212, 30), s.Width(func() float32 { return 292 - actionWidth.Get() }), desktopField(), s.FontSize(12), s.FontWeight(500), s.Padding(0, 8, 0, 30), s.Background(card), s.Radius(8), s.BorderWidth(1), s.BorderColor(strongLine), s.Focused(s.BorderColor(focusInk)))
+		p.search = input.Label("搜索节点").AutoFocus(ui.FocusOptions{PreventScroll: true}).Style(at(9, 8, 212, 30), s.Width(func() float32 { return 292 - actionWidth.Get() }), desktopField(), s.FontSize(12), s.FontWeight(500), s.Padding(0, 27, 0, 30), s.Background(card), s.Radius(8), s.BorderWidth(1), s.BorderColor(strongLine), s.Focused(s.BorderColor(focusInk)))
+		nodeSearchCancel(p.filter, p.search, func() float32 { return 9 + 292 - actionWidth.Get() - 29 }, 13)
 		ui.Icon(easySearch).PassThrough(true).Style(at(18, 15, 16, 16), s.FontSize(16), s.TextColor(dim))
 
 		ui.DynamicOn(func() bool { return h.data.Get().Status == "running" }, func(online bool) {
 			if !online {
-				textAt(caption.Peek(), 262, 8, 54, 30, 12, 500, dim)
+				ui.Row().Style(at(254, 8, 61-easyToolGap, 30), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+					label(caption.Peek(), 12, 500, dim)
+				})
 				return
 			}
 			button("测速", 228, 8, 80, 30, 8, true, func() { h.batchTest(targets()) }).Style(s.Left(func() float32 { return 308 - actionWidth.Get() }), s.Width(actionWidth.Get)).Disabled(func() bool {
@@ -190,7 +193,7 @@ func (h *home) easyNodes() {
 		})
 		ui.ButtonBase().Label("收起节点").OnClick(p.close).Style(at(315, 8, 28, 30), s.Radius(8), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(focusInk), s.BorderWidth(1))).Children(func() { ui.Icon(easyFold).Style(s.Size(18), s.FontSize(18), s.TextColor(softInk)) })
 		p.list = ui.List(p.items.Get, func(v biz.ProxyNode) string { return "route:" + v.Name }, p.row).RowHeight(easyPitch).Overscan(easyOverscan)
-		p.list.Label("节点列表").Style(at(6, 46, 338, easyPitch*easyVisible))
+		p.list.Label("节点列表").Style(at(6-1./64, 46, 338, easyPitch*easyVisible))
 		overlayScroll(p.list.Element)
 		ui.AfterFrame(p.focusRow)
 		ui.Effect(func() {
@@ -397,7 +400,7 @@ func (p *easyPicker) row(v biz.ProxyNode, row ui.ListRow) {
 			return "测试延迟"
 		}).Disabled(func() bool {
 			return h.data.Get().Status != "running" || result().TestState != "testing" && p.locked() || n.batch != ""
-		}).Style(at(253, 2.5, 78, 28), s.Disabled(s.Opacity(1)), s.Radius(8), s.Gap(4), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk)))
+		}).Style(at(331-easyDelayWidth, (33-easyDelayHeight)/2, easyDelayWidth, easyDelayHeight), s.Disabled(s.Opacity(1)), s.Radius(8), s.Gap(4), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk)))
 		p.activate(delay, func() { h.delayTest(name) })
 		delay.Children(func() {
 			ui.Show(func() bool { return h.data.Get().Status == "running" && result().TestState != "testing" }, func() { ui.Icon(easySwap).Style(s.Size(13), s.FontSize(13), s.TextColor(softInk)) })

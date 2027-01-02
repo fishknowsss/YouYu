@@ -2,6 +2,7 @@
 package text
 
 import (
+	"math"
 	"runtime"
 	"strings"
 	"unicode"
@@ -18,6 +19,23 @@ func DesktopText(st Style) bool {
 func desktopBody(l *Layout) bool {
 	st := l.Params.Style
 	return l.Params.Spans == "" && !st.Italic && st.Size >= 12 && st.Size <= 16 && DesktopText(st)
+}
+
+// Only the empty, single-line hint is a label. The value, selection,
+// composition string and insertion point keep the editor's own origin.
+func DesktopPlaceholder(l *Layout) (float32, bool) {
+	if runtime.GOOS != "windows" || !desktopBody(l) || len(l.Lines) != 1 {
+		return 0, false
+	}
+	st := l.Params.Style
+	if st.Size == 12 && st.Weight == 500 {
+		return 0, true
+	}
+	if (st.Size == 13 && st.Weight == 400 || st.Size == 12 && st.Weight == 650) &&
+		strings.IndexFunc(l.Params.Text, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+		return -.25, true
+	}
+	return 0, false
 }
 
 // ShadeOf clamps the brightest quarter to 3/4. Match the WebView's
@@ -43,15 +61,14 @@ func desktopThin(l *Layout, ink scene.Color, scale float32) bool {
 }
 
 const (
-	macHanEm = .96616
-	winHanEm = .959
+	desktopHan = "YouYu System Han"
+	winHanEm   = .959
 	// Use a spare bit in the atlas key so a shared font may still
 	// supply its unmodified masks to rich text, menus and the pet.
-	desktopMask     Shade = 1 << 7
-	desktopSemibold       = desktopMask | (1 << 5)
+	desktopMask Shade = 1 << 7
 )
 
-// Select only the measured 1x fallback runs. The same line can contain
+// Quantize the 1x Desktop faces, leaving other runs unchanged. The same line can contain
 // Inter digits, Han, an emoji or a mark from another font.
 func desktopMaskSize(l *Layout, scale float32) float32 {
 	if scale != 1 || !desktopBody(l) {
@@ -60,9 +77,7 @@ func desktopMaskSize(l *Layout, scale float32) float32 {
 	st := l.Params.Style
 	switch runtime.GOOS {
 	case "darwin":
-		if st.Size == 12 || st.Size == 13 && st.Weight == 600 {
-			return st.Size * macHanEm
-		}
+		return st.Size
 	case "windows":
 		switch st.Size {
 		case 12, 14, 16:
@@ -72,37 +87,6 @@ func desktopMaskSize(l *Layout, scale float32) float32 {
 		}
 	}
 	return 0
-}
-
-func desktopGlyphShade(l *Layout, f *Font, shade Shade) Shade {
-	if runtime.GOOS == "darwin" && f.shaded && l.Params.Style.Size == 12 && l.Params.Style.Weight == 600 {
-		return shade | desktopSemibold
-	}
-	return shade | desktopMask
-}
-
-// On a common background the 1x semibold Han masks lose about seven
-// coverage levels through the midtones. Taper at each end to preserve
-// clear and solid pixels. Only new masks pay this cost.
-func desktopCoverage(pix []byte) {
-	for i, m := range pix {
-		edge := min(m, 255-m, 16)
-		pix[i] = m + (edge*7+8)/16
-	}
-}
-
-// Keep the advances, baseline and caret metrics from shaping. At 1x the
-// 12px PingFang UI outlines are taller than the WebKit ink on the same
-// pen. Scale vertically about the baseline. The 13px semibold face needs
-// only a 1/32px shift in Core Graphics' y-up coordinates.
-func desktopCoreText(f *Font, shade Shade, scale float64) (Shade, float64, float64) {
-	if shade&desktopMask == 0 {
-		return shade, scale, 0
-	}
-	if f.Size == 12*macHanEm {
-		return shade &^ desktopSemibold, scale * (1 - .28/float64(f.Size)), 0
-	}
-	return shade &^ desktopMask, scale, 1.0 / 32
 }
 
 // DirectWrite's symmetric grayscale raster has quarter-pixel vertical
@@ -123,6 +107,12 @@ func desktopDirectWrite(f *Font, shade Shade) float32 {
 func DesktopPen(l *Layout, x, y, scale float32) (float32, float32) {
 	st := l.Params.Style
 	size := st.FontSize()
+	if scale == 1 && size == 13 && st.LineHeight == 16./13. && len(l.Lines) == 1 {
+		// Flex allocates the next 1/64 point to a node name and centers
+		// the actual line in that slot before choosing the glyph phase.
+		width := l.Lines[0].Width
+		x += (float32(math.Ceil(float64(width)*64))/64 - width) / 2
+	}
 	if runtime.GOOS == "darwin" && scale > 0 {
 		if scale == 1 && size == 12 && len(l.Lines) > 0 &&
 			(st.LineHeight == 1.25 && st.Weight == 600 || st.LineHeight == 13./12. && st.Weight == 500) {
@@ -181,7 +171,7 @@ func desktopRuns(chars []rune, st *Style, spans, scratch []Span) []Span {
 	}
 	spans = scratch[:0]
 	size := st.FontSize()
-	cjk := Span{Family: "system-ui", Size: size * macHanEm}
+	cjk := Span{Family: "system-ui", Size: size}
 	if runtime.GOOS == "windows" {
 		cjk.Family = "YouYuSansSC, Microsoft YaHei UI"
 		cjk.Size = size * winHanEm
@@ -197,8 +187,8 @@ func desktopRuns(chars []rune, st *Style, spans, scratch []Span) []Span {
 			cjk.Lang = "zh-CN"
 		}
 		cjk.Features = "kern=0"
-		if st.Weight == 500 && (size == 13 || size == 16 || size == 12 && st.LineHeight > 1.25) {
-			cjk.Weight = 515
+		if !st.Italic {
+			cjk.Family = desktopHan
 		}
 	}
 	// Inter includes a wider space in its tabular figures. WebKit uses

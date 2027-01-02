@@ -75,6 +75,69 @@ func TestInitialLoginPublication(t *testing.T) {
 	})
 }
 
+func TestInitialLoginMenu(t *testing.T) {
+	for _, mode := range []string{"on", "off", "exit", "write", "already known"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := &Desktop{requests: make(chan desktopRequest, 4), stop: make(chan struct{})}
+				release := make(chan struct{})
+				d.readInitialLogin(func() bool { <-release; return mode != "off" })
+				if mode == "already known" {
+					close(release)
+					<-d.initialLogin
+				}
+				d.prepareLoginItem()
+				d.renderedTray.OpenAtLogin = !d.loginPending && d.loginEnabled.Load()
+				d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
+				login := d.menu.ItemByID("login")
+				if mode == "already known" {
+					if !login.IsEnabled() || !login.IsChecked() {
+						t.Fatal("lost known state")
+					}
+					return
+				}
+				if login.IsEnabled() || login.IsChecked() || !d.menu.ItemByID("open").IsEnabled() {
+					t.Fatal("unexpected startup menu state")
+				}
+				d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
+				login = d.menu.ItemByID("login")
+				d.refreshLoginItem()
+				writes := 0
+				if mode == "exit" || mode == "write" {
+					go func() {
+						if err := d.writeLoginItem(func() (bool, string) { writes++; return false, "" }); err != nil {
+							t.Error(err)
+						}
+					}()
+					synctest.Wait()
+					if writes != 0 || !d.changingLogin.Load() {
+						t.Fatal("write raced the initial read")
+					}
+				}
+				if mode == "exit" {
+					d.shutdown()
+				}
+				close(release)
+				synctest.Wait()
+				if mode == "exit" {
+					if len(d.requests) != 0 || writes != 0 || d.loginEnabled.Load() {
+						t.Fatal("work published after exit")
+					}
+					return
+				}
+				for len(d.requests) > 0 {
+					r := <-d.requests
+					reply, err := r.fn()
+					r.result <- desktopResult{reply, err}
+				}
+				if d.loginPending || !login.IsEnabled() || login.IsChecked() != (mode == "on") || d.renderedTray.OpenAtLogin != login.IsChecked() || (writes == 1) != (mode == "write") {
+					t.Fatalf("unexpected final state: %t writes: %d", login.IsChecked(), writes)
+				}
+			})
+		})
+	}
+}
+
 func TestLoginRefreshDuringReopen(t *testing.T) {
 	for _, mode := range []string{"refresh", "write", "exit"} {
 		t.Run(mode, func(t *testing.T) {

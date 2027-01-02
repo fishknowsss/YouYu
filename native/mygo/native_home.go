@@ -39,9 +39,10 @@ type home struct {
 	moving                         *ui.Signal[float32]
 	begin                          time.Time
 	aim, entering, returning       bool
+	gatherStarted                  bool
 	spring                         func(bool, bool)
 	loop                           *ui.FrameLoop
-	glyphCursor                    int
+	glyphCursor, prepareCursor     int
 	instantFrom                    ui.Size
 	resizeEpoch                    atomic.Uint64
 	resizeTimer                    *time.Timer

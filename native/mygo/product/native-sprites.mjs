@@ -11,6 +11,7 @@ import postcss from 'postcss';
 import { format, resolveConfig } from 'prettier';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { tsImport } from 'tsx/esm/api';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 
@@ -273,11 +274,12 @@ assets.push([
 const out = process.argv[3] || resolve(import.meta.dirname, '../assets');
 const render = process.argv[2] === '--render';
 const renderNavigation = render || process.argv[2] === '--render-navigation';
+const renderFlags = render || process.argv[2] === '--render-flags';
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 const manifest = { source: hash(JSON.stringify([poses, assets])) };
-const temp = renderNavigation ? mkdtempSync(join(tmpdir(), 'youyu-sprite-')) : null;
+const temp = renderNavigation || renderFlags ? mkdtempSync(join(tmpdir(), 'youyu-sprite-')) : null;
 try {
-  if (renderNavigation)
+  if (temp)
     execFileSync('swiftc', [
       '-parse-as-library',
       join(import.meta.dirname, 'terrain.swift'),
@@ -298,6 +300,74 @@ try {
   for (const name of ['preview-frames.json', ...Object.keys(art.atlases).map((key) => 'preview-' + key + '-1.png')]) {
     manifest[name] = hash(readFileSync(join(out, name)));
   }
+  // Render standalone SVG art at its CSS dimensions. The desktop and the
+  // tray share region identity, but only the desktop has themed SVG rims.
+  const { FlagIcon, FLAG_REGION_LABELS } = await tsImport(
+    '../../../src/renderer/components/FlagIcon.tsx',
+    import.meta.url
+  );
+  const codes = Object.keys(FLAG_REGION_LABELS).sort();
+  assert.deepEqual(codes, Object.keys(JSON.parse(readFileSync(join(out, 'node-flags.json'), 'utf8'))).sort());
+  const flagRules = [];
+  styles('styles/dashboard.css').walkRules((rule) => {
+    if (
+      rule.selector === '.node-flag-svg' ||
+      rule.selector.startsWith('.node-flag-svg.is-') ||
+      rule.nodes.some((n) => n.prop === '--flag-rim')
+    )
+      flagRules.push(rule.toString());
+  });
+  const flagFile = 'flags-1x.bin';
+  const strips = [];
+  for (const size of ['sm', 'md']) {
+    const icons = codes.map((code) => renderToStaticMarkup(createElement(FlagIcon, { code, size }))).join('');
+    const html =
+      '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;line-height:0}div{display:flex}svg{flex:none}' +
+      flagRules.join('') +
+      '</style><div>' +
+      icons +
+      '</div><div data-theme="dark">' +
+      icons +
+      '</div><script>window.spriteFrames=JSON.stringify([...document.querySelectorAll("svg")].map(s=>[s.clientWidth,s.clientHeight]))</script>';
+    strips.push(html);
+  }
+  manifest.flags = hash(JSON.stringify(strips));
+  if (renderFlags) {
+    const tiles = [];
+    for (const [i, html] of strips.entries()) {
+      const input = join(temp, 'flags.html'),
+        target = join(temp, 'flags');
+      const width = i === 0 ? 16 : 20,
+        height = i === 0 ? 12 : 15;
+      writeFileSync(input, html);
+      execFileSync(join(temp, 'render'), [input, target, String(width * codes.length), String(height * 2), 'sprites'], {
+        timeout: 30000
+      });
+      assert.deepEqual(
+        JSON.parse(readFileSync(target + '.json', 'utf8')),
+        Array(2 * codes.length).fill([width, height])
+      );
+      const rgba = await sharp(target + '-1.png', { ignoreIcc: true })
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+      for (let j = 0; j < rgba.length; j += 4)
+        for (let c = 0; c < 3; c++) rgba[j + c] = Math.round((rgba[j + c] * rgba[j + 3]) / 255);
+      for (let theme = 0; theme < 2; theme++)
+        for (let k = 0; k < codes.length; k++) {
+          const tile = Buffer.alloc(4 * width * height);
+          for (let y = 0; y < height; y++) {
+            const off = 4 * width * ((theme * height + y) * codes.length + k);
+            rgba.copy(tile, 4 * width * y, off, off + 4 * width);
+          }
+          tiles.push(tile);
+        }
+    }
+    writeFileSync(join(out, flagFile), Buffer.concat(tiles));
+  }
+  const flags = readFileSync(join(out, flagFile));
+  assert.equal(flags.length, codes.length * 8 * (16 * 12 + 20 * 15));
+  manifest[flagFile] = hash(flags);
   // Only the source SVG's alpha is retained. Tint and selection stay dynamic.
   const maskFile = 'navigation-1x.bin';
   if (renderNavigation) {
@@ -366,11 +436,12 @@ try {
   if (temp) rmSync(temp, { recursive: true, force: true });
 }
 const file = join(out, 'sprites-source.json');
-if (renderNavigation && !render) {
-  const otherAssets = ({ navigation: _source, 'navigation-1x.bin': _mask, ...rest }) => rest;
+if (temp && !render) {
+  const regenerated = renderFlags ? ['flags', 'flags-1x.bin'] : ['navigation', 'navigation-1x.bin'];
+  const otherAssets = (index) => Object.fromEntries(Object.entries(index).filter(([k]) => !regenerated.includes(k)));
   assert.deepEqual(otherAssets(manifest), otherAssets(JSON.parse(readFileSync(file, 'utf8'))));
 }
-if (renderNavigation) writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n');
+if (temp) writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n');
 else
   assert.deepEqual(
     manifest,

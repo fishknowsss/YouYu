@@ -51,7 +51,7 @@ func TestGenerateInterMasks(t *testing.T) {
 				}
 				dst[header+g.ID] = byte(c - 32)
 				for q := 0; q < 3; q++ {
-					im := s.engine().glyph(g.Font, g.ID, 1, float32(q)/3, shade, false)
+					im := s.engine().glyph(g.Font, g.ID, 1, float32(q)/3, shade|desktopMask, false)
 					x0, y0, x1, y1 := im.w, im.h, 0, 0
 					for i, m := range im.pix {
 						if m == 0 {

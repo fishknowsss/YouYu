@@ -51,21 +51,24 @@
 - [四机跟踪](https://github.com/fishknowsss/YouYu/actions/runs/53187175151)定位到最后一个 MyGo 窗口关闭后切片仍持有尾指针。清尾并按视图释放品牌位图。[另四机](https://github.com/fishknowsss/YouYu/actions/runs/53189287284)关窗留桌宠，88 秒私有内存中位 76.10 → 73.46 MiB，四台存活 Go 堆各少约 1.64 MiB，首次重开 120 → 96 毫秒。销毁文字系统仅多省 0.26 MiB，重开回到 129 毫秒，未采用。仍有 GDI 与后台 CPU 差距。
 - [3f330cf6 分帧准备字形](https://github.com/fishknowsss/YouYu/actions/runs/53192732526)与 d6453276 在双端各 600 帧及本机暗色分数倍率 900 帧一致。首现间隔缩短，但全程最长间隔中位数 Mac 35.75 → 40.57、Windows 35.20 → 37.22 毫秒，未采用。保留 d6453276 的产品代码。仍需处理 Mac 首次点击与长帧、Windows 字重、图层、桌宠、实体高刷及混合 DPI。
 - 本地完整 12 项、竞态、载荷、回环通过。最初托管回环误读常规包，改用验收包后双端通过。默认 WebView 批量重开曾三次等首绘超时。[另两台 Mac 换序](https://github.com/fishknowsss/YouYu/actions/runs/53194463246)保持原 3 秒时限，保留版综合和休眠 4/4，08a947a3 为 3/4，同一阶段超时。两版均保留慢样本。 交接见本树 output/perf-stage8-raster，compare.html 保留原图与 DOM，sources.csv 和 regions.csv 支持回查，README.md 说明版本、取舍、时间和待验项，evidence.zip 保存采样及失败。
-
 ### 第九阶段，以正式 2.5.9 为参照
 - [2.5.9](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.9) 的 WebView 客户端 e2a8a07f 已正式发布，bb15a69b 完成切换。仅带两个首页图标、已验收的 Mac 启动和桌宠调整、双端睡姿行列复用、Mihomo 1.19.28 元数据缓存和虚拟列表验收定位。公开包验收先后遇到回环取消断管、选源探测后续传被计为两次请求。保留原条件，[同一次双端验收](https://github.com/fishknowsss/YouYu/actions/runs/53241148773)、[三源](https://github.com/fishknowsss/YouYu/actions/runs/53242821150)和[官网实下载](https://github.com/fishknowsss/YouYu/actions/runs/53242823394)全部通过。正式包未替换。
 - 本工作树原生主窗仍需 YOUYU_NATIVE_UI=1，保留默认 WebView、休眠与包版本。2.5.9 Mac WebView 为唯一参照，Mac 右上、Windows 左上，Windows 托盘及网络操作说明仍用真实系统文案。核对页和逐场景源码见 output/perf-stage9 的 compare.html、sources.csv 与 README.md。构建时提取 SVG、颜色、阴影、字号、状态与动画参数。修正分数基线、等宽数字空格、字重、图层合成及透明素材。新增连接预览、简洁节点键盘和防误触、端口确认和错误恢复。
 - [四机交叉与双端实窗](https://github.com/fishknowsss/YouYu/actions/runs/53242771406)同口径 15 个场景全图 8.62289% → 5.24430%，只交换按钮框 4.87453%。120 组各自的差异像素数和最大通道差总量均降低。另测简洁选节点和原地预览。[再校准](https://github.com/fishknowsss/YouYu/actions/runs/53243977132)原 CSS 浮层颜色、按钮和禁用态。[Windows 排版复核](https://github.com/fishknowsss/YouYu/actions/runs/53244213828)修正连接页空态一像素回退。计入 17 项后全图 6.00978%，仅交换按钮 5.62700%。桌宠边缘、文字、阴影与动画仍未完全一致。
 - [同机交叉](https://github.com/fishknowsss/YouYu/actions/runs/53240374989)原生各九对，Mac 首输入 648 → 720 毫秒、Windows 212 → 198 毫秒，收拢反向 12/12、36/36。关窗留宠 Windows 第 88 秒私有内存 73.10 → 65.86 MiB，单核 0.749% → 0.599%。[四机隔离字体](https://github.com/fishknowsss/YouYu/actions/runs/53239448717)只读映像令原生中位节省 5.73 MiB，首重开慢约 20 毫秒。分批预备字形与合并窗口查询未见稳定收益，均不采用。
 - [窗口轨迹](https://github.com/fishknowsss/YouYu/actions/runs/53243364006)里 18 次首切有 11 次收到显示变更，立即完成弹簧，最重一步跳过 520px。只忽略相同显示信息无效。Mac 原生改为仍在可见区时保留速度、时间和当前位置，只重算终点。[三机](https://github.com/fishknowsss/YouYu/actions/runs/53244594457)新路径 9/9，3 次显示事件后继续插值，反向 12/12。对照有一次超时后达到目标，保留记录和[同包复测](https://github.com/fishknowsss/YouYu/actions/runs/53245606272)。首次显现间隔中位 30.91 → 28.44 毫秒，最慢 147.30 毫秒仍待查。简洁视图两种面板关闭后的焦点另有本机回归。12 项、竞态和载荷通过，原生实验未合并、未发布。
-
 ### 第十阶段，实窗差异回溯和首切调度
 - [同机换序](https://github.com/fishknowsss/YouYu/actions/runs/53256005850)以正式 macOS 2.5.9 WebView 为唯一参照。第九阶段到 5af198a5 的 17 场景明暗共 68 组，全图 6.00978% → 4.04203%，Mac 3.32001%、Windows 4.76406%，仅换按钮框 3.65580%。每组差异点数和最大通道差总量都降，原图仅 18/68 低于 3%，文字框占差值 76.83%。output/perf-stage10/compare.html 可直接查看原图、相关 CSS 和位移，README.md 记录逐页数据及仍需复核的部分。
 - CSS 网格、SVG、标志及桌宠图集从原版生成，1 倍静态标签按回退字体校正，Inter 遮罩为只读数据。原生仍由 YOUYU_NATIVE_UI=1 开启，Windows 左上、Mac 右上。未改 Mihomo、正式包和窗口休眠条件。Mac 取字界批处理、先绘制后裁边、仅提前显示及同步等候回收均因回退未采用。
 - [Mac 六对](https://github.com/fishknowsss/YouYu/actions/runs/53251312728)登录项并行读取、遮挡期准备文字，至输入 587 → 501ms，首显间隔 22.88 → 14.55ms，冷峰值仍达 62.4ms。[两机](https://github.com/fishknowsss/YouYu/actions/runs/53255947429)仅在首次普通展开后台准备专业页系统字体，16 对主线程字形时间均降，超过 50ms 的峰值 3 → 0。保留输入和系统调度慢样本。
 - 贴边桌宠首击挥手曾丢失第二击。仅延续已命中的系统双击，[重开](https://github.com/fishknowsss/YouYu/actions/runs/53255733349)后异步刷新登录状态，点击送达中位 109 → 1.4ms。减动按实际尺寸提交内容，[反向](https://github.com/fishknowsss/YouYu/actions/runs/53255198248)普通 16/16、减动 20/20。[末轮](https://github.com/fishknowsss/YouYu/actions/runs/53256946329)限制保护期结束后的跳变，普通 32/32、减动 20/20，旧版丢 2 按。启动三对中两对改善，单次仍有 679ms。
 - [Windows 两机](https://github.com/fishknowsss/YouYu/actions/runs/53255271067)活动动画限制等待并复用刚完成的尺寸重绘，最长帧间隔中位 39.73 → 25.91ms，切换 CPU 时间 500 → 578ms。[关窗](https://github.com/fishknowsss/YouYu/actions/runs/53255125405)原后台归还任务等共享文字释放回调，首关 4MiB 图集存活 2/12 → 0/12，二次关闭 3/6 → 0/6。第 88 秒总私有内存基本持平。[Windows](https://github.com/fishknowsss/YouYu/actions/runs/53256757003)和 [Mac](https://github.com/fishknowsss/YouYu/actions/runs/53256958661) 的完整窗口门禁均过。
-
+### 第十一阶段，原生字形、输入与首次内容绘制
+- [原版](https://github.com/fishknowsss/YouYu/actions/runs/53260559423) macOS 2.5.9 WebView 唯一基准。[同机换序](https://github.com/fishknowsss/YouYu/actions/runs/53266304488)对 4e2df2a2，17 场景明暗共 68 组全图 4.04203% → 2.74277%。Mac 1.09908%（34/34 低于 3%），Windows 4.38646%（7/34）。仅交换切换按钮框后 Windows 3.61647%，快捷设置、简洁选节点、网络为 5.91%、4.15%、4.97%。仍有中文字形、阴影和真实系统说明差异，原始统计均保留。
+- 依原 CSS 和 SVG 生成旗帜、边框、阴影和间距，校准分数起点与选中态，恢复搜索清除、焦点和组合输入。Mac 通过系统字体级联选 Display 与轮廓量化。Windows 用随包字体在 1 倍灰度采样，入口限定字重和行高。output/perf-stage11 的 compare.html、README.md 和 evidence.zip 保留实窗、逐字定位、候选反例与重算所需数据。
+- [Mac 两轮](https://github.com/fishknowsss/YouYu/actions/runs/53266000199)互换冷首顺序，常规 24 对首键 555 → 522 ms，简洁前台 56.14 → 35.69 MiB，启动峰值 57.46 → 68.99 MiB。[整包再验](https://github.com/fishknowsss/YouYu/actions/runs/53267008123)常规 12 对 509 → 539 ms，P90 720 → 638 ms，立即发键 468 → 575 ms。并行 ImageIO 逐帧核对，串行和先完成先裁剪因波动未采用。慢查询只禁用托盘登录项，读完回填。[先提交再分批排版](https://github.com/fishknowsss/YouYu/actions/runs/53266223662)10 对最慢帧中位 29.39 → 23.14 ms，收拢段 18.64 → 20.76 ms。
+- [Windows 两机](https://github.com/fishknowsss/YouYu/actions/runs/53266369658)首次扩窗预留画布、局部合成、减少重复绘制。12 对动画 CPU 602 → 430 ms，首显 17.22 → 15.83 ms，高精时钟超过 25 ms 共 14 → 2 次，帧间隔 P95 20.63 → 21.51 ms。反向 48/48，关窗留宠 88 秒私有 67.69 → 67.88 MiB，单核 0.781% → 0.942%，主窗零帧，桌宠提交数相同。后台与冷启动仍有波动。
+- [双端验收](https://github.com/fishknowsss/YouYu/actions/runs/53266322501)与 [Mac 再验](https://github.com/fishknowsss/YouYu/actions/runs/53266985870)含原窗口门禁、外观、休眠、缩放及输入。本地完整 12 项、竞态和载荷通过。Inter 严格再生成在基准 macOS 15 一致，本机 27.2 仍有系统差异。原生保留 YOUYU_NATIVE_UI=1，未改正式版、Mihomo 与窗口休眠，未合并、未发布。
 ## 2.5.8 客户端改动
 - 侧栏依次为首页、节点、测试、流量、连接、桌宠、设置。保留旧六项快捷键，新增 7，首页明细直达。流量页上方时段和上下行曲线联动，下方左选应用、右看域名和节点。订阅出站按建立时订阅、实际叶节点、应用、域名、北京时间小时累计，使用与内核同版本的 bbolt，本机保存且不做按天淘汰。点「代理流量」标题切换本机汇总，单独保留旧版和直连数据。已用回环验证短连接终值和直连别名排除。
 - 内核复用转发计数，连接关闭、跨小时与桌面采样时合并，写入成功后再确认。放弃逐连接同步查应用，改用有界后台队列。活动连接和用量明细按需读取本机缩略图，未识别也保留字节。首次测试发现并发采样会互相阻塞，现只串行提交和确认，补测迟到批次与多日选段。
@@ -82,7 +85,6 @@
 - 「本订阅 / 全部」切换统计范围，两者累计都跨周期。流量日均按北京时间取截至昨天的 7 天，最早从首笔记录起算。旧本机汇总仍能按订阅或全局读取已有的最多 400 条日记录。节点页按订阅记住地区和收藏筛选，定位当前出口不会选点。
 - 本机 Chromium 覆盖 320 至 2380 像素、明暗主题、两侧悬浮、指南播放、桌宠联动、快速反向及减动恢复。Mac 隔离实窗检查七页、双屏桌宠和视图切换，合并前 10 次休眠重开平均 153 毫秒。
 - 2.5.8 在 2.5.7 网络恢复、系统解析和首包取消改动之上合入统计与界面更新。MyGo 旁注沿用已核验的六款 Mac 软件包样本，暂不加入启动速度与常驻开销对照。
-
 ## 2.5.7 客户端改动
 - 确认注销后先按原归属恢复系统代理，再停 TUN。取消注销、普通断开和更新保持原流程。独占实例遇到 WebView2 启动失败时，只有排除旧宿主并核实已有 v2 目录及记录才恢复，保留原代理指纹供下次启动核对。设置和代理记录只对共享冲突、锁冲突短暂重试。恢复副本被占用时仍可读取正常主文件，写入前复核副本版本。
 - Windows 出口要求同族有效源地址和默认路由。同成本优先保留本次会话的网卡，拨号核对活动 PPPoE，Hyper-V 候选限匹配适配器且排除已知内部网络。监听时每 30 秒复核，直连模式同样能发现漏掉的换网。实际绑定一致且仅 DNS 变化时刷新解析缓存。手选、端口和现有连接沿用原策略。
@@ -92,13 +94,11 @@
 - Mac 网络事件加入当前服务和物理出口的地址、路由与 DNS 摘要，30 秒复核漏报。只改 DNS 时刷新缓存，同网卡换服务仍检查代理归属。内网节点地址使用独立的系统解析策略，关闭系统 DNS 时维持原配置。
 - 用 2.5.6 正式源码和内存管道复现 TLS 握手后首包阻塞，取消拨号 1 秒后仍未返回。现将取消与首包写入绑定，成功交付前解除回调，诊断单独计算首包耗时。
 - 本机核验 25 种出站和 114 个内核模块。AnyTLS、系统 DNS 与换网在途查询竞态各 15 轮通过。主解析和节点解析分别核对单标签、内网、反查、DNS64 探测名及公网对照。真实内核回环验收手选、端口、切网、唤醒、慢握手 HTTPS 和 WebSocket。旧包演练覆盖 2.5.4、2.5.5 到 2.5.6 的双端断点与整包回退。
-
 ### 2.5.7 验收
 - Mac 发布机锁屏时，WebKit 报告页面隐藏，首帧和安装启动确认超时。用 2.5.6 正式镜像对照也未收到启动确认。解锁后按原时限和断言补验，简洁与专业视图、六页交互、键盘焦点、设置迁移及 4096 节点明暗外观全部通过。实窗预检和独立休眠各重开 10 轮，平均分别为 153、154 毫秒，最慢分别为 159、169 毫秒。
 - Mac 临时镜像和 2.5.7 正式 DMG 均通过启动、失败回滚和重新安装。完整包与增量更新均验证签名、回滚保留用户文件及成功重启。用 2.5.4、2.5.5、2.5.6 三个基底回放正式补丁，还原的应用内容与 2.5.7 逐字节一致，2.5.6 的旧格式补丁也还原出相同的完整更新包。补验日志和 30 张截图保存在发布机的 `release-archive/receipts/2.5.7/mac-local/`。
 - [Windows 修复分支](https://github.com/fishknowsss/YouYu/actions/runs/52920469613)和最终客户端 `801a3b2b` 的[双端全量检查](https://github.com/fishknowsss/YouYu/actions/runs/52926028886)均通过 12 项。主干首轮仅 [Windows 实窗](https://github.com/fishknowsss/YouYu/actions/runs/52926519816/job/163858898526)在批量测速期间重开超时。与同提交候选相比，首窗从 1.73 秒增至 7.00 秒，节点切换从 16 毫秒增至 115 毫秒。沿用原内核、渲染产物和时限[复测](https://github.com/fishknowsss/YouYu/actions/runs/52926519816/attempts/2)，批量重开用时 554 毫秒，随后 10 轮休眠均通过。主干 12 项全过，按托管环境波动结案。
 - 同一提交在[一次性托管 Mac](https://github.com/fishknowsss/YouYu/actions/runs/52927686283)上通过真实 TUN 验收。一次授权后启停三轮，每轮验证特权 XPC、隧道到回环 SOCKS5 的转发及 SSDP、mDNS、广播路由不变。服务重载、签名身份轮换和清理均通过。
-
 ## 2.5.6 客户端改动
 - 2.5.5 Windows 报告中，最近 400 条内核日志有 395 条 AnyTLS 建连超时，346 条指向同一上游 TCP 地址，含重试。用户确认 Clash Verge Rev 在同机同订阅、同名节点、单独运行时正常。原报告缺少两边的实际服务器和网卡对照，无法判定最初超时原因。未改系统路由和 DNS 策略。
 - 回环阻断后续 TLS 握手，原内核等到超时仍未复用刚归还的会话，桌面测速却用旧会话返回 1 ms。修复后普通请求可接手同节点归还的会话，桌面复测独立建连。自动恢复重新验证备用节点，排除已取消探测留下的旧成绩。手选保持不变。诊断增加策略、会话超时汇总与 Windows TUN 绑定网卡一致性。

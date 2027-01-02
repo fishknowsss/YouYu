@@ -28,10 +28,12 @@ func settingsIssue(d biz.AppDiagnostics) string {
 	return "运行异常，导出日志"
 }
 func (h *home) settingsDiagnostics() {
-	const repairWidth, exportWidth, toolsWidth = 58, 78, 84
+	const repairWidth, exportWidth = settingsRepairWidth, settingsExportWidth
 	const exportX = 697 - exportWidth
-	const repairX = exportX - 6 - repairWidth
-	const toolsX = repairX - 6 - toolsWidth
+	const repairX = exportX - settingsActionGap - repairWidth
+	title := ui.ShapeText("日志与规则", s.Of(desktopTypography(), s.FontSize(13), s.FontWeight(500), s.SingleLine(true)), 0)
+	toolsWidth := float32(math.Ceil(float64(title.Width)*64))/64 + 2*(settingsToolsInset+1)
+	toolsX := repairX - settingsActionGap - toolsWidth
 	settingsStatus(toolsX-20-10, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 12), s.Gap(12)).Children(func() {
 			ui.Text(func() string { return settingsIssue(h.data.Get().Diagnostics) }).Style(s.MinWidth(0), s.Grow(1), s.FontSize(13), s.FontWeight(500), s.TextColor(softInk), s.SingleLine(true), s.Ellipsis("…"))

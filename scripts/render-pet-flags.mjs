@@ -9,8 +9,11 @@ for (const code of Object.keys(FLAG_REGION_LABELS).sort()) {
   const svg = renderToStaticMarkup(createElement(FlagIcon, { code }));
   artwork[code] = svg
     .replace(/<svg [^>]*>/, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 18">')
-    .replace('var(--flag-rim, rgb(15 23 42 / 14%))', '#161023')
-    .replace('stroke-width="0.7"', 'stroke-width="0.7" stroke-opacity="0.14"');
+    // Some flags use the same stroke width in their artwork.
+    .replace(
+      'stroke="var(--flag-rim, rgb(15 23 42 / 14%))" stroke-width="0.7"',
+      'stroke="#161023" stroke-width="0.7" stroke-opacity="0.14"'
+    );
 }
 await writeFile(
   new URL('../native/mygo/assets/node-flags.json', import.meta.url),

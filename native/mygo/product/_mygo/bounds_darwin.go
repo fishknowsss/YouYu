@@ -7,9 +7,37 @@ import (
 )
 
 var (
-	fontForString func(base, str uintptr, scope cfRange, lang uintptr) uintptr
-	fontGlyphs    func(font uintptr, chars, glyphs *uint16, n int) bool
+	copyGraphicsFont   func(font, attributes uintptr) uintptr
+	createFromGraphics func(font uintptr, size float64, matrix, desc uintptr) uintptr
+	fontForString      func(base, str uintptr, scope cfRange, lang uintptr) uintptr
+	fontGlyphs         func(font uintptr, chars, glyphs *uint16, n int) bool
 )
+
+// The 2.5.9 WebKit cascade uses the system's Display optical face for
+// Chinese even at compact sizes. Resolve it through the system cascade.
+// Resizing a CTFont directly would switch back to the Text face.
+func (e *coreText) desktopChinese(size float32, weight int) uintptr {
+	base := e.systemFont(20, weight, false, false)
+	if base == 0 {
+		return 0
+	}
+	defer ct.release(base)
+	lang := cfString("zh-Hans")
+	sample := cfString("中")
+	font := fontForString(base, sample, cfRange{0, 1}, lang)
+	ct.release(sample)
+	ct.release(lang)
+	if font == 0 {
+		return 0
+	}
+	face := copyGraphicsFont(font, 0)
+	ct.release(font)
+	if face == 0 {
+		return 0
+	}
+	defer ct.release(face)
+	return createFromGraphics(face, float64(size), 0, 0)
+}
 
 // Fill only Core Text's own bounds cache. A worker owns the font references
 // and its autorelease pool, so disposing a window never waits for it.
@@ -21,8 +49,6 @@ func PrepareDesktopBounds() {
 	}
 	pool := ct.poolPush()
 	defer ct.poolPop(pool)
-	lang := cfString("zh-Hans")
-	defer ct.release(lang)
 	var engine coreText
 	// Distinct Han characters by dashboard style. No dynamic strings.
 	for _, group := range [...]struct {
@@ -50,18 +76,11 @@ func PrepareDesktopBounds() {
 		if weight == 0 {
 			weight = st.Weight
 		}
-		base := engine.systemFont(face.Size, weight, false, false)
-		if base == 0 {
-			continue
-		}
-		str := cfString(group.chars)
-		u := utf16.Encode(runes)
-		font := fontForString(base, str, cfRange{0, len(u)}, lang)
-		ct.release(str)
-		ct.release(base)
+		font := engine.desktopChinese(face.Size, weight)
 		if font == 0 {
 			continue
 		}
+		u := utf16.Encode(runes)
 		glyphs := make([]uint16, len(u))
 		if fontGlyphs(font, &u[0], &glyphs[0], len(u)) {
 			rects := make([]cgRect, len(u))
