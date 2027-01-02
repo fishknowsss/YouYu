@@ -7,6 +7,7 @@
 - 沿用 MyGo 0.6.3 WebView。更新专业首页活动连接和诊断图标。沿用原动画、代理恢复、休眠与唤醒机制。全原生主窗、框架升级及连续播放缓冲试验不随版发布。
 - 采用 e915cfe3 的 Mac 挂载准备、贴边唤醒和指针事件坐标。[三机轮换](https://github.com/fishknowsss/YouYu/actions/runs/53073018814)中贴边单核占用中位数从 0.974% 降至 0.440%，[修正拖动后的复核](https://github.com/fishknowsss/YouYu/actions/runs/53075922634)四版 96 次切换与拖动通过。双端只复用睡姿插值的行列计算，八档 2480 帧主体相同。
 - 保留 Mihomo 1.19.28，仅复用节点解码的字段信息，特殊配置仍走通用解码。[Mac](https://github.com/fishknowsss/YouYu/actions/runs/53132058419) 与 [Windows](https://github.com/fishknowsss/YouYu/actions/runs/53132357327) 在 1024 节点下从内核启动至首个回环回包 38/40 对更快。均为独立对照。
+- [候选实窗](https://github.com/fishknowsss/YouYu/actions/runs/53236825611)中 Windows 第二次 4096 节点测试出现进度 12/4096、列表仅可见一个延迟。复用 3b0d9fe5 的验收定位，在虚拟列表开始批测前滚到首行并确认前两批已挂载，保持原进度断言与超时。
 
 ## 2.5.8 客户端改动
 
