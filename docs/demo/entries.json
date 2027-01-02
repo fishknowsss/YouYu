@@ -22,13 +22,13 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "Trial.tsx": {
-    "file": "assets/Trial-DdLDisWR.js",
+    "file": "assets/Trial-DCAmvCQz.js",
     "name": "Trial",
     "src": "Trial.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-3zaDq1Qn.js",
-      "_index-2RtD4m2t.js",
+      "_index-CBceObPO.js",
       "pet.tsx",
       "_pet-sprite-CiRSVdBS.js",
       "_motion-B_z8HbCM.js"
@@ -37,8 +37,8 @@
       "assets/Trial-DBXyoB21.css"
     ]
   },
-  "_index-2RtD4m2t.js": {
-    "file": "assets/index-2RtD4m2t.js",
+  "_index-CBceObPO.js": {
+    "file": "assets/index-CBceObPO.js",
     "name": "index",
     "imports": [
       "_react-3zaDq1Qn.js",

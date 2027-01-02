@@ -1,13 +1,14 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.9](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.9)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.6.0](https://github.com/fishknowsss/YouYu/releases/tag/v2.6.0)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.6.0 待发布
+## 2.6.0 客户端改动
 
 - 合入 2.5.9 正式分支与原生主窗 fb0259d7。双端正常启动默认使用 MyGo 1.0.0-beta.20 原生主窗。YOUYU_NATIVE_UI=0 可回到 WebView，原 DOM 实窗门禁继续检查这一路径。Mihomo 1.19.28、窗口休眠与更新验签保持不变。
 - 沿用订阅、节点选择、收藏、设置与流量存储。旧 WebView 的布局、延迟排序和分组筛选保存在本地浏览器中，原生直启不启动浏览器读取。原生选择另存于 node-view.json，已有原生选择不被覆盖。
 - [前十一阶段](docs/archive/LOG-2.6.0-native.md)以 macOS 2.5.9 为最终视觉基准。第十一阶段 68 组全图 2.74%，Mac 34/34、Windows 7/34 低于 3%。本机 output/perf-stage11/README.md 和 evidence.zip 保留逐次数据与失败记录。
 - [双端默认路径实窗](https://github.com/fishknowsss/YouYu/actions/runs/53280518457)未设置实验开关，明暗主题各 17 个场景，68 组与第十一阶段同场景的差异均限于版本号区域。Windows 产品和安装验收分别跑默认原生和 WebView 回退。两路都检查托盘、重开、退出和安装回滚，默认原生须无浏览器子进程，回退保留浏览器先于宿主退出的断言。
+- Windows 从 2.5.9 更新使用 13,047,733 字节的签名补丁。2.5.8 和 2.5.7 的候选补丁分别为 23,882,439 和 24,664,079 字节，超过 16 MiB，直接下载已签名的完整安装包。首次公开回放错误地要求每条路径都有补丁。e1df8def 仅改测试，独立重建确认超限后检查完整包的中断、续传、验签和解包，并让客户端在测试服务发送部分响应后再取消。未替换标签或七项资产。
 
 ### 第十二阶段，发布后沿 2.6.0 继续
 
@@ -106,6 +107,8 @@
 - Windows 三次超时按托管环境波动结案。规则重载时[等待主题写入](https://github.com/fishknowsss/YouYu/actions/runs/52380824252/job/162020811638)超过 1 秒，同提交复验通过，[两项并发测试](https://github.com/fishknowsss/YouYu/actions/runs/52382146321)各 40 轮均通过。[安装首启](https://github.com/fishknowsss/YouYu/actions/runs/52382897088)限时 25 秒，同标签重建用时 8.04 秒，[独立冷启](https://github.com/fishknowsss/YouYu/actions/runs/52387186778/job/162042300832)用时 6.72 秒。[唤醒超时](https://github.com/fishknowsss/YouYu/actions/runs/52580531765)时检出和构建也同步变慢，随后全量验收 10 次唤醒最慢 614 毫秒。
 
 ## 最近发布
+
+- [2.6.0](https://github.com/fishknowsss/YouYu/releases/tag/v2.6.0) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/53282912273)、[两轮分发检查与公开](https://github.com/fishknowsss/YouYu/actions/runs/53284661163)及[公开安装包补验](https://github.com/fishknowsss/YouYu/actions/runs/53285674573)。
 
 - [2.5.9](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.9) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/53238958172)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/53241148773)。
 
