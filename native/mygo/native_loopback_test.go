@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -75,15 +76,12 @@ func TestNativeLoopback(t *testing.T) {
 		}
 		return v
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	ports, err := biz.AllocateDistinctRuntimePorts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := listener.Addr().String()
-	port := listener.Addr().(*net.TCPAddr).Port
-	if err = listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	port := ports.MixedPort
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	invoke("saveSettings", map[string]any{"customMixedPort": port, "ruleProfile": "subscription", "systemProxyEnabled": false, "tunEnabled": false, "dnsEnhanced": false, "adBlockEnabled": false}, "advanced-save")
 	invoke("saveSubscriptionProfile", biz.SubscriptionProfileInput{Kind: "yaml", Activate: true, Name: "回环测试", YamlContent: "proxies:\n  - {name: Tokyo, type: direct}\n  - {name: London, type: direct}\nrules: [\"MATCH,DIRECT\"]\n"})
 	initial := invoke("updateSubscription").(biz.AppSnapshot)

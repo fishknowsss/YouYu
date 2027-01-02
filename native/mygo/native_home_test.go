@@ -15,6 +15,23 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
+func TestNativeMainSelection(t *testing.T) {
+	original := verifyWindow
+	t.Cleanup(func() { verifyWindow = original })
+	verifyWindow = false
+	for _, override := range []string{"", "1", "0"} {
+		t.Setenv("YOUYU_NATIVE_UI", override)
+		if nativeMainEnabled() != (override != "0") {
+			t.Fatalf("unexpected main window with override %q", override)
+		}
+	}
+	t.Setenv("YOUYU_NATIVE_UI", "1")
+	verifyWindow = true
+	if nativeMainEnabled() {
+		t.Fatal("DOM fixture must keep its WebView")
+	}
+}
+
 func TestNativeOfflineSelection(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *Business {

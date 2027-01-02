@@ -119,7 +119,14 @@ describe('release publication', () => {
     const major = published.windows.split('.')[0];
     const first = releaseMatches.findIndex(([, tag]) => tag === published.windows);
     expect(first).toBe(packageJson.version === published.windows ? 0 : 1);
-    if (first) expect(html).not.toContain(packageJson.version);
+    if (first) {
+      // A pinned third-party package can have the same version as the next YouYu release.
+      const foreignVersions = JSDOM.fragment(html).querySelectorAll('.note-row:not(.note-youyu) .note-client small');
+      const collisions = [...foreignVersions].filter((el) => el.textContent === packageJson.version).length;
+      for (const [path, content] of pages) {
+        expect(content.split(packageJson.version).length - 1, path).toBe(path === 'index.html' ? collisions : 0);
+      }
+    }
     expect(html).toContain(`/blob/v${published.windows}/CHANGELOG.md`);
     const expectedTags = releaseMatches
       .slice(first)

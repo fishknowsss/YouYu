@@ -59,7 +59,9 @@ type home struct {
 
 var homes sync.Map
 
-func nativeMainEnabled() bool { return !verifyWindow && os.Getenv("YOUYU_NATIVE_UI") == "1" }
+// Keep the DOM-driven verification fixture and an explicit WebView fallback.
+func nativeMainEnabled() bool { return !verifyWindow && os.Getenv("YOUYU_NATIVE_UI") != "0" }
+
 func newNativeHome(d *biz.AppSnapshot, pro bool) *home {
 	registerMainFonts()
 	ctx, cancel := context.WithCancel(context.Background())
