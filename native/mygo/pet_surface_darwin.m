@@ -4,6 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ColorSync/ColorSync.h>
+#import <IOSurface/IOSurface.h>
 
 extern void YYPetInput(uintptr_t handle, char *op);
 
@@ -39,6 +40,7 @@ static void emitPetAt(NSWindow *panel, NSEvent *event, char *op) {
 
 @interface YYPetView : NSView
 @property(nonatomic, strong) NSTimer *pointerTimer;
+@property(nonatomic, strong) IOSurface *spare;
 @property(nonatomic) NSPoint lastPoint;
 @property(nonatomic) BOOL near;
 - (void)samplePointer;
@@ -191,28 +193,72 @@ void YYPetIgnore(uintptr_t handle, int ignore) {
     petPanel(handle).ignoresMouseEvents = ignore != 0;
 }
 
+double YYPetDoubleClickInterval(void) { return NSEvent.doubleClickInterval; }
+
 int YYPetReduceMotion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
-int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height) {
-    @autoreleasepool {
-        NSData *data = [[NSData alloc] initWithBytes:rgba length:(NSUInteger)width * height * 4];
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        if (!provider) return 0;
+static IOSurface *petBuffer(YYPetView *view, int width, int height) {
+    IOSurface *buffer = view.spare;
+    if (buffer.width != width || buffer.height != height || buffer.inUse) {
+        buffer = [[IOSurface alloc] initWithProperties:@{
+            IOSurfacePropertyKeyWidth: @(width), IOSurfacePropertyKeyHeight: @(height),
+            IOSurfacePropertyKeyBytesPerElement: @4, IOSurfacePropertyKeyPixelFormat: @((OSType)'BGRA')
+        }];
+        if (!buffer) return nil;
         CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
-            provider, NULL, false, kCGRenderingIntentDefault);
+        [buffer setAttachment:CFBridgingRelease(CGColorSpaceCopyPropertyList(colors))
+                       forKey:(__bridge NSString *)kIOSurfaceColorSpace];
         CGColorSpaceRelease(colors);
-        CGDataProviderRelease(provider);
-        if (!image) return 0;
+    }
+    return buffer;
+}
+
+static id petStill(const void *rgba, int width, int height) {
+    NSData *data = [[NSData alloc] initWithBytes:rgba length:(NSUInteger)width * height * 4];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) return nil;
+    CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+        provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return CFBridgingRelease(image);
+}
+
+static IOSurface *petAnimationFrame(YYPetView *view, const uint8_t *rgba, int width, int height) {
+    IOSurface *buffer = petBuffer(view, width, height);
+    if (!buffer || [buffer lockWithOptions:0 seed:NULL] != KERN_SUCCESS) return nil;
+    size_t stride = buffer.bytesPerRow;
+    uint8_t *base = buffer.baseAddress;
+    for (int y = 0; y < height; y++) {
+        uint8_t *dst = base + y * stride;
+        const uint8_t *src = rgba + y * width * 4;
+        for (int i = 0; i < width * 4; i += 4) {
+            dst[i] = src[i + 2];
+            dst[i + 1] = src[i + 1];
+            dst[i + 2] = src[i];
+            dst[i + 3] = src[i + 3];
+        }
+    }
+    return [buffer unlockWithOptions:0 seed:NULL] == KERN_SUCCESS ? buffer : nil;
+}
+
+int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height, int animated) {
+    @autoreleasepool {
         YYPetView *view = (YYPetView *)petPanel(handle).contentView;
+        // The first frame and still poses need no streaming buffers.
+        id previous = view.layer.contents;
+        IOSurface *next = animated && previous ? petAnimationFrame(view, rgba, width, height) : nil;
+        id contents = next ?: petStill(rgba, width, height);
+        if (!contents) return 0;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        view.layer.contents = (__bridge id)image;
+        view.spare = next && [previous isKindOfClass:IOSurface.class] ? previous : nil;
+        view.layer.contents = contents;
         [CATransaction commit];
-        CGImageRelease(image);
         return view.layer.contents != nil;
     }
 }

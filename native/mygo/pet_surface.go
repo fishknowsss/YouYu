@@ -18,7 +18,8 @@ import (
 // touches the native surface and forwards its low-frequency input events.
 type petWindow struct {
 	surface                       petSurface
-	hover                         mygo.Point
+	hover, clickPoint             mygo.Point
+	clickUntil                    time.Time
 	quick                         *mygo.Window // UI thread only
 	menuVisible                   atomic.Bool
 	menuSince                     time.Time
@@ -99,7 +100,11 @@ func (d *Desktop) createPetWindowLocked() *petWindow {
 	// WebP decoding never delays the main window or tray. A late result
 	// belongs only to this surface, not a subsequent re-open.
 	go func() {
-		art, loadErr := pet.Open(ctx, os.DirFS(filepath.Join(resourceDir, "web")), surfaceOrder)
+		open := pet.Open
+		if runtime.GOOS == "darwin" && nativeMainEnabled() {
+			open = pet.OpenNative
+		}
+		art, loadErr := open(ctx, os.DirFS(filepath.Join(resourceDir, "web")), surfaceOrder)
 		if ctx.Err() != nil {
 			return
 		}
@@ -237,6 +242,18 @@ func (d *Desktop) paintPose(name string, now time.Time) {
 	w.nextFrame = now
 }
 
+// Waving can uncover the exact pixel that received the first press.
+// Preserve just that gesture while AppKit determines the click count.
+func (w *petWindow) pointerHit(now time.Time) bool {
+	if !w.clickUntil.IsZero() {
+		if now.Before(w.clickUntil) && max(abs(w.hover.X-w.clickPoint.X), abs(w.hover.Y-w.clickPoint.Y)) <= 2 {
+			return true
+		}
+		w.clickUntil = time.Time{}
+	}
+	return w.art.Hit(w.hover.X, w.hover.Y)
+}
+
 func (d *Desktop) drawPet(now time.Time) bool {
 	w := d.pet
 	if d.screenLocked || w == nil || w.art == nil || d.fullscreen.suppressed {
@@ -252,12 +269,15 @@ func (d *Desktop) drawPet(now time.Time) bool {
 		}
 	}
 	if w.nextFrame.IsZero() || now.Before(w.nextFrame) {
+		if !w.clickUntil.IsZero() && !now.Before(w.clickUntil) && d.drag == nil {
+			d.setIgnoring(!w.pointerHit(now))
+		}
 		return true
 	}
 	frame, delay := w.art.Paint(w.name, now.Sub(w.since), w.dpi, w.reduced, w.focus)
 	var err error
 	mygo.RunOnMain(func() {
-		err = w.surface.present(frame)
+		err = w.surface.present(frame, delay > 0)
 	})
 	if err != nil {
 		log.Printf("绘制桌宠失败: %v", err)
@@ -265,7 +285,7 @@ func (d *Desktop) drawPet(now time.Time) bool {
 		return false
 	}
 	if runtime.GOOS == "darwin" && d.drag == nil {
-		d.setIgnoring(!w.art.Hit(w.hover.X, w.hover.Y))
+		d.setIgnoring(!w.pointerHit(now))
 	}
 	w.nextFrame = time.Time{}
 	if delay > 0 {
@@ -275,6 +295,9 @@ func (d *Desktop) drawPet(now time.Time) bool {
 }
 
 func (w *petWindow) nextPaint(interval time.Duration) time.Duration {
+	if !w.clickUntil.IsZero() {
+		interval = min(interval, time.Until(w.clickUntil))
+	}
 	if !w.nextFrame.IsZero() {
 		interval = min(interval, time.Until(w.nextFrame))
 	}

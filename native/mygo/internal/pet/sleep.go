@@ -53,13 +53,19 @@ func (a *Art) breathe(src *image.RGBA, m f64.Aff3) {
 			x := xs[i]
 			a, b := binary.LittleEndian.Uint32(p[x.lo:]), binary.LittleEndian.Uint32(p[x.hi:])
 			c, d := binary.LittleEndian.Uint32(q[x.lo:]), binary.LittleEndian.Uint32(q[x.hi:])
-			if a == b && a == c && a == d {
+			changed := (a ^ b) | (a ^ c) | (a ^ d)
+			if changed == 0 {
 				binary.LittleEndian.PutUint32(row[4*i:], a)
 				continue
 			}
-			for k := 0; k < 4; k++ {
-				row[4*i+k] = mixChannel(a, b, c, d, x.fraction, y.fraction)
-				a, b, c, d = a>>8, b>>8, c>>8, d>>8
+			pixel := row[4*i : 4*i+4]
+			pixel[0] = mixChannel(a, b, c, d, x.fraction, y.fraction)
+			pixel[1] = mixChannel(a>>8, b>>8, c>>8, d>>8, x.fraction, y.fraction)
+			pixel[2] = mixChannel(a>>16, b>>16, c>>16, d>>16, x.fraction, y.fraction)
+			if changed>>24 == 0 {
+				pixel[3] = byte(a >> 24)
+			} else {
+				pixel[3] = mixChannel(a>>24, b>>24, c>>24, d>>24, x.fraction, y.fraction)
 			}
 		}
 	}

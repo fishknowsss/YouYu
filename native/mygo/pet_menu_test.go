@@ -14,6 +14,13 @@ func samplePetMenu() traySnapshotView {
 	return traySnapshotView{Status: "running", Mode: "rule", Strategy: "manual", TUN: true, CurrentNode: name, CurrentDelay: 1293, FastestName: name, Nodes: []trayNodeView{{Name: name, Delay: 1293, Active: true}, {Name: "新加坡 02", Delay: 4567}}}
 }
 
+func testPetMenu(t *testing.T, m *petMenu, height int) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTester(m.view, petMenuWidth, float32(height))
+	t.Cleanup(tt.Close)
+	return tt
+}
+
 func TestPetMenuLayout(t *testing.T) {
 	for _, dpi := range []float32{1, 1.25, 1.5, 1.75, 2} {
 		for _, size := range []float32{1, 1.5, 2.25} {
@@ -25,7 +32,7 @@ func TestPetMenuLayout(t *testing.T) {
 					b := petMenuBounds(mygo.Rectangle{Width: 1280, Height: 720}, mygo.Point{}, h, scale)
 					width, height = b.Width, b.Height
 				}
-				tt := ui.NewTester(m.view, petMenuWidth, m.initialHeight())
+				tt := testPetMenu(t, m, m.initialHeight())
 				tt.SetScale(dpi)
 				tt.SetDark(size > 1)
 				tt.SetPreferences(ui.Preferences{TextScale: size})
@@ -35,11 +42,11 @@ func TestPetMenuLayout(t *testing.T) {
 						t.Fatalf("no menu height %d", height)
 					}
 					for range 3 {
-						tt.SetSize(width, height)
+						tt.Resize(float32(width), float32(height))
 						tt.Frame()
 					}
 					tt.Advance(time.Second)
-					if tt.FramePending() {
+					if tt.FrameRequested() {
 						t.Fatal("idle menu still requesting frames")
 					}
 					if got := tt.Image().Bounds().Dx(); abs(got-int(float32(width)*dpi)) > 1 {
@@ -94,7 +101,7 @@ func TestPetMenuNavigation(t *testing.T) {
 	m := newPetMenu(nil, samplePetMenu(), "light")
 	var choices []*mygo.MenuItem
 	m.done = func(i *mygo.MenuItem) { choices = append(choices, i) }
-	tt := ui.NewTester(m.view, petMenuWidth, 340)
+	tt := testPetMenu(t, m, 340)
 	tt.Frame()
 	key := func(k ui.Key) { tt.Key(0, k) }
 	key(ui.KeyDown)
@@ -174,9 +181,9 @@ func TestPetMenuKeepsFrame(t *testing.T) {
 		m.done = func(*mygo.MenuItem) { t.Fatal("unexpected command") }
 		var frame mygo.Rectangle
 		m.fit = func(h int, s float32) { frame = petMenuBounds(work, click, h, s) }
-		tt := ui.NewTester(m.view, petMenuWidth, m.initialHeight())
+		tt := testPetMenu(t, m, m.initialHeight())
 		tt.Frame()
-		tt.SetSize(frame.Width, frame.Height)
+		tt.Resize(float32(frame.Width), float32(frame.Height))
 		tt.Frame()
 		base := frame
 		if err := tt.Click(m.node); err != nil {
@@ -186,7 +193,7 @@ func TestPetMenuKeepsFrame(t *testing.T) {
 			t.Fatal("status opened a command")
 		}
 		r, _ := tt.Find("切换节点")
-		tt.Move(r.X+3, r.Y+3)
+		tt.MoveTo(ui.Point{X: r.X + 3, Y: r.Y + 3})
 		tt.Advance(time.Second)
 		if len(m.pages) != 1 {
 			t.Fatal("hover replaced controls")
@@ -201,7 +208,7 @@ func TestPetMenuKeepsFrame(t *testing.T) {
 			}
 			tt.Key(0, ui.KeyLeft)
 			tt.Advance(time.Second)
-			if !tt.Focused("切换节点") || len(m.pages) != 1 || frame != base || tt.FramePending() {
+			if !tt.Focused("切换节点") || len(m.pages) != 1 || frame != base || tt.FrameRequested() {
 				t.Fatal("interrupted back did not settle")
 			}
 		}
@@ -227,7 +234,7 @@ func TestPetMenuPointerTravel(t *testing.T) {
 
 		var choices int
 		m.done = func(*mygo.MenuItem) { choices++ }
-		tt := ui.NewTester(m.view, petMenuWidth, 320)
+		tt := testPetMenu(t, m, 320)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduced})
 		tt.Frame()
 		bounds := func(name string) ui.Rect {
@@ -241,7 +248,7 @@ func TestPetMenuPointerTravel(t *testing.T) {
 		hover := func(label string, wait time.Duration) {
 			t.Helper()
 			r := bounds(label)
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			tt.Advance(wait)
 		}
 		hover("切换节点", 190*time.Millisecond)
@@ -253,17 +260,41 @@ func TestPetMenuPointerTravel(t *testing.T) {
 			t.Fatal("node menu absent")
 		}
 		group := m.pages[1].items[3].Label
-		tt.Move(8, 200)
+		tt.MoveTo(ui.Point{X: 8, Y: 200})
 		tt.Advance(150 * time.Millisecond)
 		hover(group, time.Second)
 		if len(m.pages) != 2 || m.pages[1].title != "切换节点" {
 			t.Fatal("diagonal motion switched or drilled into the wrong menu")
 		}
+		back, label := bounds("返回切换节点"), bounds("返回")
 		if err := tt.Click(group); err != nil {
 			t.Fatal(err)
 		}
-		if !reduced && m.pages[1].exit.X >= 0 {
-			t.Fatal("group must leave towards the left")
+		offset := bounds("返回"+group).X - back.X
+		if reduced {
+			if offset != 0 {
+				t.Fatal("reduced motion slid a page", offset)
+			}
+		} else {
+			// Exiting rows no longer take input. Locate the old back label
+			// in the rendered frame, one viewport left of the new one.
+			if offset <= 0 || offset >= petMenuWidth {
+				t.Fatal("missing forward transition", offset)
+			}
+			frame := tt.Image()
+			left, top := int(label.X+offset-petMenuWidth), int(label.Y)
+			background := frame.RGBAAt(left, top)
+			ink := false
+			for y := range int(label.H) {
+				for x := range int(label.W) {
+					if frame.RGBAAt(left+x, top+y) != background {
+						ink = true
+					}
+				}
+			}
+			if !ink {
+				t.Fatal("group must leave towards the left")
+			}
 		}
 		tt.Advance(time.Second)
 		if len(m.pages) != 3 {
@@ -287,9 +318,9 @@ func TestPetMenuPointerTravel(t *testing.T) {
 			t.Fatal("Esc did not restore parent")
 		}
 		power := bounds("停止代理")
-		tt.Press(power.X+2, power.Y+2)
-		tt.Move(1, 1)
-		tt.Release(1, 1)
+		tt.Press(ui.Point{X: power.X + 2, Y: power.Y + 2}, 0)
+		tt.MoveTo(ui.Point{X: 1, Y: 1})
+		tt.Release(ui.Point{X: 1, Y: 1})
 		if choices != 0 {
 			t.Fatal("hover or cancelled press executed a command")
 		}
@@ -298,10 +329,10 @@ func TestPetMenuPointerTravel(t *testing.T) {
 
 func TestPetMenuSingleColumnAndPause(t *testing.T) {
 	m := newPetMenu(nil, samplePetMenu(), "dark")
-	tt := ui.NewTester(m.view, petMenuWidth, 340)
+	tt := testPetMenu(t, m, 340)
 	tt.Frame()
 	r, _ := tt.Find("切换节点")
-	tt.Move(r.X+3, r.Y+3)
+	tt.MoveTo(ui.Point{X: r.X + 3, Y: r.Y + 3})
 	tt.Advance(time.Second)
 	if len(m.pages) != 1 {
 		t.Fatal("narrow panel replaced the control under the pointer")
@@ -362,24 +393,24 @@ func TestPetRouteAndModeDrag(t *testing.T) {
 	}
 	var choices []string
 	m.done = func(it *mygo.MenuItem) { choices = append(choices, it.Label) }
-	tt := ui.NewTester(m.view, petMenuWidth, 360)
+	tt := testPetMenu(t, m, 360)
 	tt.Frame()
 	from, _ := tt.Find("规则")
 	to, _ := tt.Find("全局")
-	tt.Press(from.X+5, from.Y+5)
-	tt.Move(to.X+5, to.Y+5)
+	tt.Press(ui.Point{X: from.X + 5, Y: from.Y + 5}, 0)
+	tt.MoveTo(ui.Point{X: to.X + 5, Y: to.Y + 5})
 	tt.Advance(130 * time.Millisecond)
-	if len(choices) > 0 || m.preview == nil || m.preview.Label != "全局" {
-		t.Fatal("drag preview", m.preview, choices)
+	if len(choices) > 0 || m.preview.Peek() == nil || m.preview.Peek().Label != "全局" {
+		t.Fatal("drag preview", m.preview.Peek(), choices)
 	}
-	tt.Release(0, 0)
+	tt.Release(ui.Point{X: 0, Y: 0})
 	tt.Advance(time.Second)
-	if len(choices) > 0 || m.preview != nil {
+	if len(choices) > 0 || m.preview.Peek() != nil {
 		t.Fatal("cancelled drag changed mode")
 	}
-	tt.Press(from.X+5, from.Y+5)
-	tt.Move(to.X+5, to.Y+5)
-	tt.Release(to.X+5, to.Y+5)
+	tt.Press(ui.Point{X: from.X + 5, Y: from.Y + 5}, 0)
+	tt.MoveTo(ui.Point{X: to.X + 5, Y: to.Y + 5})
+	tt.Release(ui.Point{X: to.X + 5, Y: to.Y + 5})
 	if len(choices) != 1 || choices[0] != "全局" {
 		t.Fatal("drag did not commit exactly once", choices)
 	}
@@ -401,9 +432,9 @@ func TestPetSelectionReturnsInPlace(t *testing.T) {
 				t.Fatal("label decorations reached business call", op, args)
 			}
 			calls++
-			m.pending = it
+			m.pending.Set(it)
 		}
-		tt := ui.NewTester(m.view, petMenuWidth, m.initialHeight())
+		tt := testPetMenu(t, m, m.initialHeight())
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduced})
 		tt.Frame()
 		if err := tt.Click("切换节点"); err != nil {
@@ -425,12 +456,52 @@ func TestPetSelectionReturnsInPlace(t *testing.T) {
 		m.applied(nil, v)
 		tt.Frame()
 		tt.Advance(50 * time.Millisecond)
-		if !reduced && !tt.FramePending() {
+		if !reduced && !tt.FrameRequested() {
 			t.Fatal("selection returned without motion")
 		}
 		tt.Advance(time.Second)
-		if len(m.pages) != 1 || m.pages[0] != root || m.node != v.CurrentNode || m.delay != "4567 ms" || m.pending != nil || tt.FramePending() || !tt.Focused("切换节点") {
+		if len(m.pages) != 1 || m.pages[0] != root || m.node != v.CurrentNode || m.delay != "4567 ms" || m.pending.Peek() != nil || tt.FrameRequested() || !tt.Focused("切换节点") {
 			t.Fatal("return did not settle", tt.Texts())
+		}
+	}
+}
+
+func TestPetMenuModeAcknowledgment(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		v := samplePetMenu()
+		m := newPetMenu(nil, v, "system")
+		var calls []string
+		m.done = func(choice *mygo.MenuItem) {
+			calls = append(calls, choice.ID)
+			m.pending.Set(choice)
+		}
+		tt := testPetMenu(t, m, 360)
+		tt.SetReduceMotion(reduced)
+		tt.Frame()
+		for _, key := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyRight, ui.KeyEnter} {
+			tt.Key(0, key)
+		}
+		if len(calls) != 1 || calls[0] != "global" || !tt.Focused("全局") || !tt.Checked("规则") {
+			t.Fatal("mode committed before acknowledgement", calls)
+		}
+		before := m.position.Peek()
+		if reduced && before != 1 || !reduced && (before <= 0 || before >= 1) {
+			t.Fatal("unexpected thumb position while switching", before, reduced)
+		}
+		v.Mode = "global"
+		m.applied(nil, v)
+		tt.Frame()
+		if !reduced && (m.position.Peek() <= before || m.position.Peek() >= 1) {
+			t.Fatal("acknowledgement interrupted the thumb", before, m.position.Peek())
+		}
+		tt.Advance(time.Second)
+		if !tt.Focused("全局") || !tt.Checked("全局") || m.position.Peek() != 1 || tt.FrameRequested() {
+			t.Fatal("mode, keyboard focus or thumb did not settle")
+		}
+		tt.Key(0, ui.KeyRight)
+		tt.Key(0, ui.KeyEnter)
+		if len(calls) != 2 || calls[1] != "direct" {
+			t.Fatal("next activation left the mode picker", calls)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -113,25 +114,6 @@ func TestNormalizeWindowDPI(t *testing.T) {
 		if got := normalizeWindowDPI(tc.in); got != tc.want {
 			t.Fatalf("normalizeWindowDPI(%d) = %d, want %d", tc.in, got, tc.want)
 		}
-	}
-}
-
-func TestCalcMinFrameSize(t *testing.T) {
-	frame := mygo.Rectangle{X: 100, Y: 100, Width: 916, Height: 609}
-	content := mygo.Rectangle{X: 108, Y: 101, Width: 900, Height: 600}
-	w, h := calcMinFrameSize(380, 420, frame, content)
-	if w != 396 || h != 429 {
-		t.Fatalf("got (%d, %d), want (396, 429)", w, h)
-	}
-
-	// Negative frame/content delta must never shrink below requested minimum content size.
-	w, h = calcMinFrameSize(380, 420, mygo.Rectangle{Width: 300, Height: 300}, content)
-	if w != 380 || h != 420 {
-		t.Fatalf("negative border delta shrunk minimum: got (%d, %d), want (380, 420)", w, h)
-	}
-
-	if w, h := calcMinFrameSize(0, 420, frame, content); w != 0 || h != 0 {
-		t.Fatalf("invalid minimum should return 0, got (%d, %d)", w, h)
 	}
 }
 
@@ -269,5 +251,53 @@ func TestWindowsIconAssetInventory(t *testing.T) {
 	}
 	if d := int(offB>>8) - int(offR>>8); d < -16 || d > 16 {
 		t.Fatalf("disconnected tray tile should remain neutral gray, got rgb(%d,%d,%d)", offR>>8, offG>>8, offB>>8)
+	}
+}
+
+func TestNativeMovingButtonHit(t *testing.T) {
+	point := func(x, y int16) uintptr { return uintptr(uint16(x)) | uintptr(uint16(y))<<16 }
+	frames := []modeButtonFrame{
+		{1032, physicalRect{191, 108, 268, 136}},
+		{1016, physicalRect{152, 95, 229, 123}},
+	}
+	// A point sent at (172,101) went to HTTOPLEFT 29 ms later.
+	if !hitMovingButton(frames, 1003, 1032, point(172, 101)) ||
+		hitMovingButton(frames, 1017, 1032, point(172, 101)) ||
+		hitMovingButton(frames, 1003, 1032, point(150, 94)) ||
+		hitMovingButton(frames, 1003, 1100, point(172, 101)) {
+		t.Fatal("wrong button or resize target")
+	}
+	// The WM_NCLBUTTONDOWN observed on the hosted VM was stamped as the
+	// frame changed. The press was still inside the prior button padding.
+	vm := []modeButtonFrame{{486828, movingButtonBounds(physicalRect{168, 93, 856, 621}, 1)}}
+	if !hitMovingButton(vm, 486828, 486828, point(181, 104)) || hitMovingButton(vm, 486828, 486828, point(167, 104)) {
+		t.Fatal("moving target diverged from the native button bounds")
+	}
+	second := []modeButtonFrame{{2, physicalRect{-500, -120, -346, -64}}}
+	if !hitMovingButton(second, ^uint32(0)-9, 6, point(-401, -79)) {
+		t.Fatal("negative display coordinates or tick rollover")
+	}
+}
+
+func TestNativeButtonArrival(t *testing.T) {
+	var a buttonArrival
+	m := &frameMotion{}
+	box := movingButtonBounds(physicalRect{134, 81, 890, 631}, 1)
+	start := petPoint{117, 83}
+	target := petPoint{189, 107}
+	now := time.Now()
+	if a.approach(m, start, box, now) || !a.approach(m, target, box, now) || !a.approach(m, target, box, now.Add(45*time.Millisecond)) || a.approach(m, petPoint{195, 107}, box, now.Add(61*time.Millisecond)) {
+		t.Fatal("pointer delivery interval extended or cut short")
+	}
+	if a.approach(m, target, physicalRect{221, 111, 331, 165}, now) || a.approach(m, target, box, now) || a.approach(&frameMotion{}, start, box, now) {
+		t.Fatal("window travel or a new spring was mistaken for pointer input")
+	}
+	from := mygo.Rectangle{X: 134, Y: 81, Width: 754, Height: 550}
+	to := mygo.Rectangle{X: 196, Y: 103, Width: 630, Height: 506}
+	for range 5 {
+		from = presentNativeFrame(from, to, true)
+		if from.X >= int(target.X)-8 || from.Y >= int(target.Y)-8 {
+			t.Fatal("pointer fell onto the sizing frame", from)
+		}
 	}
 }

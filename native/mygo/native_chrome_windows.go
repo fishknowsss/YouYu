@@ -11,6 +11,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -253,13 +254,6 @@ func initNativeAppearance(pref string) {
 	mygo.Theme.SetSource(themeSourceForPreference(pref))
 }
 
-func calcMinFrameSize(minContentW, minContentH int, frame, content mygo.Rectangle) (int, int) {
-	if minContentW <= 0 || minContentH <= 0 {
-		return 0, 0
-	}
-	return minContentW + max(0, frame.Width-content.Width), minContentH + max(0, frame.Height-content.Height)
-}
-
 // Adjust only dimensions on a DPI transition so cross-monitor dragging never
 // yanks the window out from under the cursor while straddling a screen edge.
 func calcDPICorrectedContentBounds(content mygo.Rectangle, minContentW, minContentH int, workArea mygo.Rectangle) mygo.Rectangle {
@@ -349,6 +343,9 @@ func applyNativeWindowAppearance(w *mygo.Window, pref string) {
 }
 
 var (
+	getMessageTime       = desktopUser32.NewProc("GetMessageTime")
+	getPointerPosition   = desktopUser32.NewProc("GetCursorPos")
+	getQueueStatus       = desktopUser32.NewProc("GetQueueStatus")
 	isWindowArranged     = desktopUser32.NewProc("IsWindowArranged")
 	mainComctl           = windows.NewLazySystemDLL("comctl32.dll")
 	setWindowSubclass    = mainComctl.NewProc("SetWindowSubclass")
@@ -356,6 +353,104 @@ var (
 	removeWindowSubclass = mainComctl.NewProc("RemoveWindowSubclass")
 	mainSubclass         = windows.NewCallback(mainWindowProc)
 )
+
+// Windows can hit-test a queued title-bar press against a newer, smaller
+// frame. Only recover a press over the button at its original timestamp.
+type modeButtonFrame struct {
+	until uint32
+	box   physicalRect
+}
+
+// Main window thread only, cleared on WM_NCDESTROY.
+var modeTrail struct {
+	hwnd    uintptr
+	home    *home
+	frames  [8]modeButtonFrame
+	arrival buttonArrival
+}
+
+func movingButtonBounds(client physicalRect, scale float64) physicalRect {
+	// During motion the whole ButtonBase accepts a press, including its padding.
+	return physicalRect{
+		client.Left, client.Top,
+		client.Left + int32(math.Round(modeTargetWidth*scale)),
+		client.Top + int32(math.Round(float64(titleBarHeight)*scale)),
+	}
+}
+
+func rememberModeButton(hwnd uintptr, h *home, client physicalRect, scale float64) {
+	if modeTrail.hwnd != hwnd {
+		modeTrail.frames = [8]modeButtonFrame{}
+	}
+	modeTrail.hwnd, modeTrail.home = hwnd, h
+	frames := modeTrail.frames[:]
+	copy(frames[1:], frames)
+	frames[0] = modeButtonFrame{
+		until: uint32(windows.DurationSinceBoot().Milliseconds()),
+		box:   movingButtonBounds(client, scale),
+	}
+}
+
+func hitMovingButton(frames []modeButtonFrame, when, now uint32, lp uintptr) bool {
+	if now-when > 80 {
+		return false
+	}
+	x, y := int32(int16(lp)), int32(int16(lp>>16))
+	for _, f := range frames {
+		if f.box.Right <= f.box.Left || now-f.until > 80 || int32(f.until-when) < 0 {
+			break
+		}
+		if x >= f.box.Left && x < f.box.Right && y >= f.box.Top && y < f.box.Bottom {
+			return true
+		}
+	}
+	return false
+}
+
+// A fast shrink can move more than half a button while Windows is still
+// dispatching the mouse move ahead of the press. Keep moving during the
+// delivery window, with smaller steps. Never capture input outside the app.
+type buttonArrival struct {
+	last   petPoint
+	motion *frameMotion
+	until  time.Time
+}
+
+func (a *buttonArrival) approach(m *frameMotion, point petPoint, box physicalRect, now time.Time) bool {
+	inside := point.X >= box.Left && point.X < box.Right && point.Y >= box.Top && point.Y < box.Bottom
+	if a.motion != m || !inside {
+		a.until = time.Time{}
+	} else if point != a.last && a.until.IsZero() {
+		// A pointer can move between two points inside a travelling target.
+		// Do not extend the interval on every subsequent mouse move.
+		a.until = now.Add(60 * time.Millisecond)
+	}
+	a.last, a.motion = point, m
+	return now.Before(a.until)
+}
+
+func nativeInputPending(w *mygo.Window, m *frameMotion) bool {
+	m.approaching = false
+	const mouseButton = 0x0004
+	hwnd := w.NativeHandle()
+	if hwnd == 0 || uintptr(windows.GetForegroundWindow()) != hwnd {
+		return false
+	}
+	pending, _, _ := getQueueStatus.Call(mouseButton)
+	if pending>>16&mouseButton != 0 {
+		return true
+	}
+	client, ok := clientPixels(hwnd)
+	if !ok {
+		return false
+	}
+	var point petPoint
+	if read, _, _ := getPointerPosition.Call(uintptr(unsafe.Pointer(&point))); read == 0 {
+		return false
+	}
+	m.approaching = modeTrail.arrival.approach(m, point, movingButtonBounds(client, float64(windowDPI(hwnd))/96), time.Now())
+	return false
+}
 
 func mainWindowSnapped(w *mygo.Window) bool {
 	if isWindowArranged.Find() != nil {
@@ -371,6 +466,8 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 	const (
 		wmSysCommand      = 0x0112
 		scMaximize        = 0xf030
+		wmNCLButtonDown   = 0x00a1
+		htTopLeft         = 13
 		wmNCLButtonDblClk = 0x00a3
 		htCaption         = 2
 		wmSettingChange   = 0x001a
@@ -378,6 +475,19 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 	)
 	if (msg == wmSysCommand && wp&0xfff0 == scMaximize) || (msg == wmNCLButtonDblClk && wp == htCaption) {
 		return 0
+	}
+	if msg == wmNCLButtonDown && wp == htTopLeft && modeTrail.hwnd == hwnd {
+		when, _, _ := getMessageTime.Call()
+		h := modeTrail.home
+		now := uint32(windows.DurationSinceBoot().Milliseconds())
+		if h != nil && h.moving.Peek() >= 0 && !h.aim && hitMovingButton(modeTrail.frames[:], uint32(when), now, lp) {
+			h.post(func() {
+				if h.moving.Peek() >= 0 && !h.aim {
+					h.toggle()
+				}
+			})
+			return 0
+		}
 	}
 	// Taskbar changes need not produce WM_DISPLAYCHANGE.
 	if msg == wmSettingChange && wp == spiSetWorkArea {
@@ -388,6 +498,10 @@ func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr 
 		})
 	}
 	if msg == 0x0082 {
+		if modeTrail.hwnd == hwnd {
+			modeTrail.hwnd, modeTrail.home = 0, nil
+			modeTrail.arrival = buttonArrival{}
+		}
 		removeWindowSubclass.Call(hwnd, data, id)
 	} // WM_NCDESTROY
 	result, _, _ := defSubclassProc.Call(hwnd, uintptr(msg), wp, lp)
@@ -491,15 +605,9 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		}
 		mainChromeMu.Unlock()
 
-		applyMin := func() {
-			if minW > 0 && minH > 0 {
-				minFrameW, minFrameH := calcMinFrameSize(minW, minH, w.Bounds(), w.ContentBounds())
-				if minFrameW > 0 && minFrameH > 0 {
-					w.SetMinimumSize(minFrameW, minFrameH)
-				}
-			}
+		if minW > 0 && minH > 0 {
+			w.SetMinimumSize(minW, minH)
 		}
-		applyMin()
 
 		if prevDPI == 0 || prevDPI == dpi {
 			return
@@ -513,7 +621,6 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		corrected := calcDPICorrectedContentBounds(content, minW, minH, screen.WorkArea)
 		if corrected != content {
 			setMainContentBounds(w, corrected)
-			applyMin()
 		}
 	})
 }
@@ -531,12 +638,8 @@ func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 		if w.IsDestroyed() {
 			return
 		}
-		// MyGo passes this size directly to Win32's minimum tracking frame.
-		// Include the invisible resize borders around the WebView client.
-		minFrameW, minFrameH := calcMinFrameSize(width, height, w.Bounds(), w.ContentBounds())
-		if minFrameW > 0 && minFrameH > 0 {
-			w.SetMinimumSize(minFrameW, minFrameH)
-		}
+		// With UseContentSize MyGo adds the live non-client borders at the window's DPI.
+		w.SetMinimumSize(width, height)
 		dpi := windowDPI(w.NativeHandle())
 		mainChromeMu.Lock()
 		if s := mainChromeStates[w]; s != nil && s.lastDPI == 0 {

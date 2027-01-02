@@ -22,12 +22,17 @@ func (s springAxis) step(target, dt float64) springAxis {
 }
 
 type frameMotion struct {
-	axes   [4]springAxis
-	target mygo.Rectangle
-	frame  mygo.Rectangle
-	last   time.Time
-	mode   string
-	done   chan bool
+	axes        [4]springAxis
+	target      mygo.Rectangle
+	frame       mygo.Rectangle
+	last        time.Time
+	mode        string
+	approaching bool
+	catchingUp  bool
+	pointer     mygo.Point
+	pointerSet  bool
+	arrival     time.Time
+	done        chan bool
 }
 
 func frameEdges(b mygo.Rectangle) [4]int {
@@ -41,6 +46,14 @@ func newFrameMotion(from, to mygo.Rectangle, now time.Time) *frameMotion {
 	}
 	return m
 }
+func (m *frameMotion) retarget(current, area mygo.Rectangle) bool {
+	if area.Width <= 0 || area.Height <= 0 || current.X >= area.X+area.Width || current.Y >= area.Y+area.Height || current.X+current.Width <= area.X || current.Y+current.Height <= area.Y {
+		return false
+	}
+	m.target = centeredFrame(m.target, m.target.Width, m.target.Height, area)
+	return true
+}
+
 func (m *frameMotion) step(now time.Time) (mygo.Rectangle, bool) {
 	dt := now.Sub(m.last).Seconds()
 	m.last = now
@@ -59,6 +72,46 @@ func (m *frameMotion) step(now time.Time) (mygo.Rectangle, bool) {
 	}
 	return mygo.Rectangle{X: values[0], Y: values[1], Width: values[2] - values[0], Height: values[3] - values[1]}, false
 }
+
+// A delayed SetWindowPos can otherwise skip over the title-bar button
+// before Windows delivers a press. Bound only the presented frame, so the
+// spring and its velocity continue on the same clock through a reversal.
+func presentNativeFrame(from, to mygo.Rectangle, approaching bool) mygo.Rectangle {
+	a, b := frameEdges(from), frameEdges(to)
+	fraction := 1.0
+	for i, end := range b {
+		limit := modeButtonWidth / 4
+		if i%2 != 0 {
+			limit = modeButtonHeight / 4
+		}
+		if approaching {
+			limit = (limit + 3) / 4
+		}
+		if distance := abs(end - a[i]); distance > limit {
+			fraction = min(fraction, float64(limit)/float64(distance))
+		}
+	}
+	if fraction == 1 {
+		return to
+	}
+	for i := range a {
+		a[i] += int(math.Round(float64(b[i]-a[i]) * fraction))
+	}
+	return mygo.Rectangle{X: a[0], Y: a[1], Width: a[2] - a[0], Height: a[3] - a[1]}
+}
+
+// The spring keeps its velocity while a pointer approaches. Bound the
+// remaining distance after the pointer leaves, too: otherwise the first
+// unguarded frame can move the button past the next click.
+func (m *frameMotion) followButton(target mygo.Rectangle) mygo.Rectangle {
+	if !m.approaching && !m.catchingUp {
+		return target
+	}
+	b := presentNativeFrame(m.frame, target, m.approaching)
+	m.catchingUp = b != target
+	return b
+}
+
 func centeredFrame(current mygo.Rectangle, width, height int, area mygo.Rectangle) mygo.Rectangle {
 	width = min(width, area.Width)
 	height = min(height, area.Height)
@@ -89,9 +142,12 @@ func (d *Desktop) rememberAdvancedSize(b mygo.Rectangle) {
 // the current movement. A stale request returns false without committing UI.
 func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (bool, error) {
 	w := mygo.CallerWindow(ctx)
-	if w == nil || d.roleOf(w) != "main" || mygo.CallerPage(ctx) != w.Page() {
+	if w == nil || w.Page() == nil || d.roleOf(w) != "main" || mygo.CallerPage(ctx) != w.Page() {
 		return false, errors.New("window mode permission denied")
 	}
+	return d.resizeMainWindow(ctx, w, mode, animated)
+}
+func (d *Desktop) resizeMainWindow(ctx context.Context, w *mygo.Window, mode string, animated bool) (bool, error) {
 	if mode != "easy" && mode != "advanced" {
 		return false, errors.New("invalid window mode")
 	}
@@ -100,18 +156,7 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		if d.main == nil || d.main != w {
 			return DesktopReply{}, errors.New("main window unavailable")
 		}
-		if d.frame != nil {
-			d.frame.done <- false
-		}
-		previous := d.mode
-		d.mode = mode
-		if mainWindowSnapped(w) {
-			// Changing the frame would detach the window from its Snap group.
-			d.frame = nil
-			d.finishMode(mode, mainContentBounds(w))
-		} else {
-			done = d.applyWindowMode(w, previous, animated)
-		}
+		done = d.beginMainResize(w, mode, animated)
 		return DesktopReply{}, nil
 	})
 	if err != nil || done == nil {
@@ -125,6 +170,22 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	case <-d.stop:
 		return false, errors.New("desktop stopped")
 	}
+}
+
+func (d *Desktop) beginMainResize(w *mygo.Window, mode string, animated bool) chan bool {
+	if d.frame != nil {
+		d.frame.done <- false
+	}
+	previous := d.mode
+	d.mode = mode
+	if mainWindowSnapped(w) {
+		// Changing the frame would detach the window from its Snap group.
+		d.frame = nil
+		d.finishMode(mode, mainContentBounds(w))
+	} else {
+		return d.applyWindowMode(w, previous, animated)
+	}
+	return nil
 }
 
 func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool) chan bool {
@@ -188,13 +249,33 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 	if d.frame.frame != b {
 		// A user can snap the window in the middle of the spring.
 		w := d.main
-		var snapped bool
+		native := !settled && w.Page() == nil
+		watchPress := native && (d.frame.mode == "easy" || runtime.GOOS == "darwin")
+		var snapped, pending bool
 		mygo.RunOnMain(func() {
+			// Let a queued press land before the moving title bar slips
+			// out from under it. The spring keeps advancing in real time.
+			if watchPress && nativeInputPending(w, d.frame) {
+				pending = true
+				return
+			}
+			if native && runtime.GOOS == "windows" {
+				b = presentNativeFrame(d.frame.frame, b, d.frame.approaching)
+			} else if runtime.GOOS == "darwin" && (native || d.frame.catchingUp) {
+				if settled {
+					d.frame.approaching = false
+				}
+				b = d.frame.followButton(b)
+				settled = settled && !d.frame.catchingUp
+			}
 			snapped = mainWindowSnapped(w)
 			if !snapped {
 				setMainContentBounds(w, b)
 			}
 		})
+		if pending {
+			return
+		}
 		if snapped {
 			d.finishMode(d.mode, mainContentBounds(w))
 			d.frame.done <- true
@@ -274,7 +355,7 @@ func (d *Desktop) emitShortcut(shortcut string) {
 	}
 	d.action(func() {
 		if d.main != nil && d.mainReady && d.main.IsVisible() {
-			_ = ShortcutTriggered.Emit(d.main, shortcut)
+			_ = emitMainShortcut(d.main, shortcut)
 			return
 		}
 		if strings.HasPrefix(shortcut, "page:") {
@@ -284,19 +365,19 @@ func (d *Desktop) emitShortcut(shortcut string) {
 			return
 		}
 		if d.main != nil && d.mainReady {
-			_ = ShortcutTriggered.Emit(d.main, shortcut)
+			_ = emitMainShortcut(d.main, shortcut)
 		}
 	})
 }
 
 func (d *Desktop) deliverSettings() {
 	if d.main != nil && d.mainReady && d.settingsPending {
-		if settingsRequested.Emit(d.main, true) == nil {
+		if emitMainShortcut(d.main, "settings") == nil {
 			d.settingsPending = false
 		}
 	}
 	if d.main != nil && d.mainReady && d.shortcutPending != "" {
-		if ShortcutTriggered.Emit(d.main, d.shortcutPending) == nil {
+		if emitMainShortcut(d.main, d.shortcutPending) == nil {
 			d.shortcutPending = ""
 		}
 	}

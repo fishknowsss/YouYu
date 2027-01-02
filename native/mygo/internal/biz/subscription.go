@@ -1603,3 +1603,10 @@ func (m *MihomoProcess) profileChanged(id string) bool {
 	defer m.mu.Unlock()
 	return m.loadedProfileID != "" && m.loadedProfileID != id
 }
+
+func ValidateSubscriptionAddress(address string, local bool) error {
+	if local {
+		return validateLocalSubscriptionAddress(address)
+	}
+	return validateSubscriptionAddress(address, false)
+}

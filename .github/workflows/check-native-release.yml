@@ -1,0 +1,52 @@
+name: Verify 2.6.0 default main window on clean desktops
+on:
+  push:
+    branches: [feature/yy260-smoke]
+permissions:
+  contents: read
+env:
+  GOTELEMETRY: 'off'
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+        host: [1]
+    if: github.repository == 'fishknowsss/YouYu' && github.actor == github.repository_owner
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        id: golang
+        with:
+          go-version-file: native/mygo/go.mod
+          cache: false
+      - name: Restore validated Mihomo runtime
+        id: runtime
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: native/mygo/.cache/runtime
+          key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.golang.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
+      - name: Verify release defaults, app actions and WebView fallback
+        env:
+          HOST_INDEX: ${{ matrix.host }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: bash scripts/yy4/build.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: styles-${{ runner.os }}-${{ matrix.host }}
+          path: ${{ runner.temp }}/frames
+          retention-days: 3

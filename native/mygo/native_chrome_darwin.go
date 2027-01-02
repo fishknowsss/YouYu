@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -197,6 +198,33 @@ func mainContentBounds(w *mygo.Window) mygo.Rectangle                  { return 
 func setMainContentBounds(w *mygo.Window, b mygo.Rectangle)            { w.SetContentBounds(b) }
 func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
 func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }
+
+func (m *frameMotion) trackButton(p mygo.Point, now time.Time) {
+	x, y := m.frame.X+m.frame.Width-p.X, p.Y-m.frame.Y
+	if x <= 0 || x > modeTargetWidth || y < 0 || y >= int(titleBarHeight) {
+		m.arrival = time.Time{}
+	} else if m.pointerSet && m.pointer != p && m.arrival.IsZero() {
+		m.arrival = now.Add(60 * time.Millisecond)
+	}
+	m.pointer, m.pointerSet, m.approaching = p, true, now.Before(m.arrival)
+}
+
+func nativeInputPending(w *mygo.Window, m *frameMotion) bool {
+	m.approaching = false
+	sel := objc.RegisterName
+	app := objc.ID(objc.GetClass("NSApplication")).Send(sel("sharedApplication"))
+	key := app.Send(sel("keyWindow"))
+	if key == 0 || key != objc.ID(w.NativeHandle()) {
+		return false
+	}
+	m.trackButton(mygo.Screen.CursorScreenPoint(), time.Now())
+	// The user may already have released a short click by the time
+	// AppKit delivers the down event. Peek without consuming either event.
+	past := objc.ID(objc.GetClass("NSDate")).Send(sel("distantPast"))
+	mode := objc.ID(objc.GetClass("NSString")).Send(selStringWithUTF8, "kCFRunLoopDefaultMode")
+	event := app.Send(sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), uint64(1<<1), past, mode, uintptr(0))
+	return event != 0 && event.Send(sel("window")) == key
+}
 
 func mainWindowSnapped(*mygo.Window) bool { return false }
 

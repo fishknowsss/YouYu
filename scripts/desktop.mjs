@@ -231,6 +231,12 @@ switch (action) {
   }
   case 'check':
   case 'hibernate':
+    if (ciWindow && !built) {
+      script('native-theme', '--check');
+      script('native-vectors', '--check');
+      script('native-terrain', '--check');
+      script('native-sprites', '--check');
+    }
     if (ciWindow && process.env.GITHUB_ACTIONS !== 'true')
       await goTest(
         ['-run', 'Migrat|LegacyHiddenPet|Settings', './internal/biz'],

@@ -3,7 +3,7 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework ColorSync
+#cgo LDFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework ColorSync -framework IOSurface
 #include <stdint.h>
 void YYPetMenuCorners(uintptr_t handle);
 void YYPetDisplayID(uint32_t display, char *out, int size);
@@ -12,13 +12,15 @@ void YYPetClose(uintptr_t handle);
 void YYPetShow(uintptr_t handle, int visible);
 void YYPetMove(uintptr_t handle, int x, int y, int width, int height);
 void YYPetIgnore(uintptr_t handle, int ignore);
+double YYPetDoubleClickInterval(void);
 int YYPetReduceMotion(void);
-int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height);
+int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height, int animated);
 */
 import "C"
 import (
 	"errors"
 	"image"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -52,6 +54,10 @@ func (s *petSurface) close() {
 	s.handle = 0
 }
 
+func petDoubleClickInterval() time.Duration {
+	return time.Duration(float64(C.YYPetDoubleClickInterval()) * float64(time.Second))
+}
+
 func (s *petSurface) reducedMotion() bool { return C.YYPetReduceMotion() != 0 }
 
 func panelFlag(v bool) C.int {
@@ -79,8 +85,8 @@ func pointerScreen(p mygo.Point, screens []mygo.Display, _ mygo.Display) mygo.Di
 	return mygo.Screen.DisplayNearestPoint(p)
 }
 
-func (s *petSurface) present(frame *image.RGBA) error {
-	if C.YYPetPresent(C.uintptr_t(s.handle), unsafe.Pointer(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy())) == 0 {
+func (s *petSurface) present(frame *image.RGBA, animated bool) error {
+	if C.YYPetPresent(C.uintptr_t(s.handle), unsafe.Pointer(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy()), panelFlag(animated)) == 0 {
 		return errors.New("无法更新桌宠画面")
 	}
 	return nil

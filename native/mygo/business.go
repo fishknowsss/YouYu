@@ -58,12 +58,20 @@ func (s *Business) start() error {
 		OnSnapshot:      desktop.rememberTraySnapshot,
 		OnUpdateReady:   updateChecks.networkReady,
 		OnNodeTests: func(ctx context.Context, progress biz.NodeTestProgress) {
+			if h, ok := ctx.Value(nativeCaller{}).(*home); ok {
+				h.post(func() { h.nodeProgress(progress) })
+				return
+			}
 			w := mygo.CallerWindow(ctx)
 			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {
 				_ = NodeTestsUpdated.Emit(w, progress)
 			}
 		},
 		OnConnectivity: func(ctx context.Context, progress biz.ConnectivityProgress) {
+			if h, ok := ctx.Value(nativeCaller{}).(*home); ok {
+				h.post(func() { h.connectivityProgress(progress) })
+				return
+			}
 			w := mygo.CallerWindow(ctx)
 			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {
 				_ = ConnectivityUpdated.Emit(w, progress)
@@ -133,9 +141,12 @@ type diagnosticResult struct {
 
 func (s *Business) Invoke(ctx context.Context, method string, arguments json.RawMessage, nodesRevision uint64) (any, error) {
 	w := mygo.CallerWindow(ctx)
-	if w == nil || !desktop.isMainWindow(w) || mygo.CallerPage(ctx) != w.Page() {
+	if w == nil || w.Page() == nil || !desktop.isMainWindow(w) || mygo.CallerPage(ctx) != w.Page() {
 		return nil, errors.New("没有业务操作权限")
 	}
+	return s.invokeWindow(ctx, w, method, arguments, nodesRevision)
+}
+func (s *Business) invokeWindow(ctx context.Context, w *mygo.Window, method string, arguments json.RawMessage, nodesRevision uint64) (any, error) {
 	args, err := biz.ParseWindowRequest(method, arguments)
 	if err != nil {
 		return nil, err

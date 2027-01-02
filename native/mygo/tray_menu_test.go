@@ -473,3 +473,24 @@ func BenchmarkTrayRefresh(b *testing.B) {
 		})
 	}
 }
+
+func TestNativeTrayDetails(t *testing.T) {
+	v := traySnapshotView{Status: "running", Mode: "rule", CurrentNode: "香港 01", MenuBarDisplay: "speed"}
+	stats := biz.RuntimeStats{DownloadPerSecond: 1258291, UploadPerSecond: 512}
+	if got := trayDetail(v, stats); got != "\n下载 1.2 MB/s　上传 512 B/s" {
+		t.Fatal(got)
+	}
+	v.MenuBarDisplay = "region"
+	if got := trayDetail(v, stats); got != "\nHK" {
+		t.Fatal(got)
+	}
+	v.Status = "stopped"
+	if trayDetail(v, stats) != "" {
+		t.Fatal("stale region")
+	}
+	v.Status = "running"
+	v.MenuBarDisplay = "icon"
+	if trayDetail(v, stats) != "" {
+		t.Fatal("unexpected detail")
+	}
+}

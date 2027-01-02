@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
 func TestStartupMessage(t *testing.T) {
@@ -49,6 +53,166 @@ func TestDesktopPermissions(t *testing.T) {
 	d := &Desktop{}
 	if _, err := d.Invoke(context.Background(), "role", DesktopInput{}); err == nil {
 		t.Fatal("accepted a call without a native caller")
+	}
+}
+
+func TestInitialLoginPublication(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &Desktop{}
+		release := make(chan struct{})
+		d.readInitialLogin(func() bool { <-release; return true })
+		synctest.Wait()
+		select {
+		case <-d.initialLogin:
+			t.Error("login state published before the read finished")
+		default:
+		}
+		close(release)
+		<-d.initialLogin
+		if !d.loginEnabled.Load() {
+			t.Fatal("menu built with stale login state")
+		}
+	})
+}
+
+func TestInitialLoginMenu(t *testing.T) {
+	for _, mode := range []string{"on", "off", "exit", "write", "already known"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := &Desktop{requests: make(chan desktopRequest, 4), stop: make(chan struct{})}
+				release := make(chan struct{})
+				d.readInitialLogin(func() bool { <-release; return mode != "off" })
+				if mode == "already known" {
+					close(release)
+					<-d.initialLogin
+				}
+				d.prepareLoginItem()
+				d.renderedTray.OpenAtLogin = !d.loginPending && d.loginEnabled.Load()
+				d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
+				login := d.menu.ItemByID("login")
+				if mode == "already known" {
+					if !login.IsEnabled() || !login.IsChecked() {
+						t.Fatal("lost known state")
+					}
+					return
+				}
+				if login.IsEnabled() || login.IsChecked() || !d.menu.ItemByID("open").IsEnabled() {
+					t.Fatal("unexpected startup menu state")
+				}
+				d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
+				login = d.menu.ItemByID("login")
+				d.refreshLoginItem()
+				writes := 0
+				if mode == "exit" || mode == "write" {
+					go func() {
+						if err := d.writeLoginItem(func() (bool, string) { writes++; return false, "" }); err != nil {
+							t.Error(err)
+						}
+					}()
+					synctest.Wait()
+					if writes != 0 || !d.changingLogin.Load() {
+						t.Fatal("write raced the initial read")
+					}
+				}
+				if mode == "exit" {
+					d.shutdown()
+				}
+				close(release)
+				synctest.Wait()
+				if mode == "exit" {
+					if len(d.requests) != 0 || writes != 0 || d.loginEnabled.Load() {
+						t.Fatal("work published after exit")
+					}
+					return
+				}
+				for len(d.requests) > 0 {
+					r := <-d.requests
+					reply, err := r.fn()
+					r.result <- desktopResult{reply, err}
+				}
+				if d.loginPending || !login.IsEnabled() || login.IsChecked() != (mode == "on") || d.renderedTray.OpenAtLogin != login.IsChecked() || (writes == 1) != (mode == "write") {
+					t.Fatalf("unexpected final state: %t writes: %d", login.IsChecked(), writes)
+				}
+			})
+		})
+	}
+}
+
+func TestLoginRefreshDuringReopen(t *testing.T) {
+	for _, mode := range []string{"refresh", "write", "exit"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			slow := make(chan struct{})
+			start := make(chan struct{})
+			d := &Desktop{requests: make(chan desktopRequest, 1), stop: make(chan struct{})}
+			d.readInitialLogin(func() bool {
+				if calls.Add(1) == 1 {
+					return false
+				}
+				close(start)
+				<-slow
+				return true
+			})
+			<-d.initialLogin
+			d.menu = &mygo.Menu{}
+			d.refreshLoginItem()
+			<-start
+			d.refreshLoginItem()
+			if calls.Load() != 2 {
+				t.Fatal("duplicate focus read")
+			}
+			switch mode {
+			case "refresh":
+				close(slow)
+				select {
+				case req := <-d.requests:
+					if !d.loginEnabled.Load() {
+						t.Fatal("login value not updated")
+					}
+					req.result <- desktopResult{}
+				case <-time.After(time.Second):
+					t.Fatal("menu was not refreshed")
+				}
+			case "exit":
+				d.shutdown()
+				close(slow)
+				d.loginReadMu.Lock()
+				defer d.loginReadMu.Unlock()
+				if d.loginEnabled.Load() || len(d.requests) > 0 {
+					t.Fatal("published after exit")
+				}
+			case "write":
+				done := make(chan error, 1)
+				go func() { done <- d.writeLoginItem(func() (bool, string) { return false, "failed" }) }()
+				until := time.Now().Add(time.Second)
+				for !d.changingLogin.Load() && time.Now().Before(until) {
+					runtime.Gosched()
+				}
+				waiting := d.changingLogin.Load()
+				close(slow)
+				if err := <-done; !waiting || err == nil || err.Error() != "failed" || d.loginEnabled.Load() {
+					t.Fatal("old value defeated readback", err)
+				}
+				d.shutdown()
+			}
+		})
+	}
+}
+
+func TestDesktopInstanceIntent(t *testing.T) {
+	before := quitAppFn
+	t.Cleanup(func() { quitAppFn = before })
+	quits := 0
+	quitAppFn = func() { quits++ }
+	d := &Desktop{requests: make(chan desktopRequest, 1)}
+	if !d.handleInstance([]string{"--mygo-opened-at-login"}) || len(d.requests) != 0 || quits != 0 {
+		t.Fatal("login handoff activated the main window or quit")
+	}
+	if !d.handleInstance([]string{install.QuitArgument}) || len(d.requests) != 0 || quits != 1 {
+		t.Fatal("setup quit must not reveal the window")
+	}
+	if !d.handleInstance(nil) || len(d.requests) != 1 {
+		t.Fatal("foreground launch not delivered")
 	}
 }
 

@@ -757,8 +757,11 @@ func checkProductWindow() error {
 	if err := check("mode button", `document.querySelector('.mac-mode-button').click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector('.advanced-shell')&&!document.documentElement.dataset.youyuTransition;`); err != nil {
-		state, _ := nativeEval(w, `return {mode:document.documentElement.dataset.youyuMode,transition:document.documentElement.dataset.youyuTransition,visibility:document.visibilityState,size:[innerWidth,innerHeight],advanced:!!document.querySelector('.advanced-shell'),errors:window.__youyuSmokeErrors};`)
+	// Reduced motion skips the ink animation, but fitting the workspace
+	// still waits for the final browser resize before sampling the header.
+	if err := until(`const d=document.documentElement.dataset;
+return !!document.querySelector('.advanced-shell') && !d.youyuTransition && !('youyuResizing' in d);`); err != nil {
+		state, _ := nativeEval(w, `return {mode:document.documentElement.dataset.youyuMode,transition:document.documentElement.dataset.youyuTransition,resizing:'youyuResizing' in document.documentElement.dataset,visibility:document.visibilityState,size:[innerWidth,innerHeight],advanced:!!document.querySelector('.advanced-shell'),errors:window.__youyuSmokeErrors};`)
 		return fmt.Errorf("professional layout did not settle: %v (native bounds %+v)", state, w.ContentBounds())
 	}
 	if runtime.GOOS == "darwin" {

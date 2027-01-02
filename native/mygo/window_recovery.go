@@ -20,6 +20,9 @@ func (d *Desktop) cancelProbe() {
 // React normally signals readiness itself. Probe only a slow or lost
 // notification, off the desktop thread, never polling a healthy renderer.
 func (d *Desktop) watchRenderer(last bool) {
+	if d.main != nil && d.main.Page() == nil {
+		return
+	}
 	d.cancelProbe()
 	w, gen := d.main, d.mainGen
 	delay := 1500 * time.Millisecond
@@ -98,6 +101,9 @@ func (d *Desktop) rendererReady(mounted bool) {
 		}
 	}
 	if mounted {
+		if !verifyWindow && d.main != nil && d.main.Page() != nil && dataDir != "" {
+			d.importNodeViewOnce.Do(func() { go d.importNodeView(d.main, dataDir) })
+		}
 		if pending := d.pendingSnapshot; pending != nil {
 			d.pendingSnapshot = nil
 			d.notifySnapshot(*pending)

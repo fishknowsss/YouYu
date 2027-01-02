@@ -37,23 +37,25 @@ func shouldQuitOnMainClose() bool {
 }
 
 func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
-	w.Page().OnRenderProcessGone(func(reason string) {
-		if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
-			d.action(func() { d.recoverWindow(w, reason == "browser-exited") })
-		}
-	})
-	w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
-	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
-		if runtime.GOOS == "windows" {
-			e.PreventDefault()
-			return
-		}
-		u, err := url.Parse(e.URL)
-		if err != nil || u.User != nil || u.Scheme != "mygo" || u.Host != "localhost" {
-			e.PreventDefault()
-		}
-	})
-	w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+	if w.Page() != nil {
+		w.Page().OnRenderProcessGone(func(reason string) {
+			if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
+				d.action(func() { d.recoverWindow(w, reason == "browser-exited") })
+			}
+		})
+		w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
+		w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if runtime.GOOS == "windows" {
+				e.PreventDefault()
+				return
+			}
+			u, err := url.Parse(e.URL)
+			if err != nil || u.User != nil || u.Scheme != "mygo" || u.Host != "localhost" {
+				e.PreventDefault()
+			}
+		})
+		w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+	}
 	w.OnClose(func(e *mygo.CloseEvent) {
 		requested := time.Now()
 		if verifyWindow && runtime.GOOS == "windows" && role == "main" {
@@ -102,7 +104,14 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	syncMainWindowDPI(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
-	w.OnFocus(func() { d.action(d.refreshLoginItem) })
+	initialFocus := d.mainGen == 0 && w.Page() == nil && d.initialLogin != nil
+	w.OnFocus(func() {
+		if initialFocus {
+			initialFocus = false
+			return
+		}
+		d.action(d.refreshLoginItem)
+	})
 	d.mainReady = false
 	d.mainGen++
 	return w
@@ -181,6 +190,11 @@ func (d *Desktop) refreshMainDisplay() {
 	}
 	target := current
 	if f := d.frame; f != nil {
+		// A Dock or menu-bar work-area change during launch must not
+		// finish the live spring. A detached display still needs immediate placement.
+		if runtime.GOOS == "darwin" && w.Page() == nil && f.retarget(current, area) {
+			return
+		}
 		target = f.target
 		d.frame = nil
 		defer func() { f.done <- true }()
@@ -256,8 +270,18 @@ func (d *Desktop) hibernateMainLocked() {
 		d.mainHibernateAt = time.Now().Add(100 * time.Millisecond)
 		return
 	}
+	afterUI := runtime.GOOS == "windows" && windowHome(d.main) != nil
 	d.retireMain()
-	go debug.FreeOSMemory()
+	go releaseMainMemory(afterUI)
+}
+
+func releaseMainMemory(afterUI bool) {
+	if afterUI {
+		// beta.20 posts the shared text atlas release during Destroy. Queue
+		// behind it from this worker, without delaying the desktop or UI thread.
+		mygo.RunOnMain(func() {})
+	}
+	debug.FreeOSMemory()
 }
 
 func (d *Desktop) hidePetLocked(persist bool) {

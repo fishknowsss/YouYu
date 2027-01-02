@@ -82,10 +82,15 @@ type Desktop struct {
 	pendingTray          atomic.Pointer[trayRefresh]
 	trayRefresh          chan struct{}
 	autoConnectOnce      sync.Once
+	importNodeViewOnce   sync.Once
 	screenLocked         bool
 	openedAtLogin        bool
 	changingLogin        atomic.Bool
 	loginEnabled         atomic.Bool
+	initialLogin         <-chan struct{}
+	loginPending         bool
+	loginReadMu          sync.Mutex
+	loginRead            func() bool
 	state                string
 	drag                 *dragStart
 	hit                  mygo.Rectangle
@@ -213,7 +218,7 @@ func allowedDesktop(role, op string) bool {
 func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (DesktopReply, error) {
 	w := mygo.CallerWindow(ctx)
 	role := d.roleOf(w)
-	if w == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
+	if w == nil || w.Page() == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
 		return DesktopReply{}, fmt.Errorf("desktop permission denied: %s for %s", op, role)
 	}
 	return d.perform(ctx, func() (DesktopReply, error) {
@@ -382,6 +387,19 @@ func (d *Desktop) autoConnectOnStartup() {
 	}
 }
 
+// A user write waits for this read so the first result cannot replace it.
+func (d *Desktop) readInitialLogin(read func() bool) {
+	done := make(chan struct{})
+	d.initialLogin = done
+	d.loginRead = read
+	go func() {
+		if enabled := read(); !d.stopping.Load() {
+			d.loginEnabled.Store(enabled)
+		}
+		close(done)
+	}()
+}
+
 func initDesktop(d *Desktop) error {
 	screens := desktopDisplays()
 	if len(screens) == 0 {
@@ -407,6 +425,11 @@ func initDesktop(d *Desktop) error {
 	d.mainMetrics = m
 	initNativeAppearance(currentThemePreference())
 	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
+	if runtime.GOOS == "darwin" && nativeMainEnabled() && !d.openedAtLogin && !acceptingInstallation {
+		if reader, ok := any(mygo.App).(interface{ ReadDesktopLoginItem() bool }); ok {
+			d.readInitialLogin(reader.ReadDesktopLoginItem)
+		}
+	}
 	// A login item can own just the tray. Creating even a hidden primary
 	// window starts a full browser process tree.
 	d.petDisplay = primary
@@ -423,6 +446,41 @@ func initDesktop(d *Desktop) error {
 		}
 	}
 	configureMacMenu()
+	beforeQuit := func(e *mygo.QuitEvent) {
+		if core.beforeQuit(e) {
+			captureBrowserShutdown()
+			d.shutdown()
+		}
+	}
+	// The normal rendererReady notification waits for d.run. A new Mac
+	// window can already have its first native frame, guards and menu.
+	early := false
+	if runtime.GOOS == "darwin" && d.mainShowPending && !acceptingInstallation {
+		h := windowHome(d.main)
+		early = h != nil && h.painted.Load()
+	}
+	if early {
+		// A Cmd-Q or quit-on-close during startup must not race ownership of
+		// the tray. Replay it once on return, even if tray creation failed.
+		// Both callbacks run on the application thread.
+		var ready, pending bool
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			if !ready {
+				e.PreventDefault()
+				pending = true
+				return
+			}
+			beforeQuit(e)
+		})
+		defer mygo.RunOnMain(func() {
+			ready = true
+			if pending {
+				mygo.App.Quit()
+			}
+		})
+		d.mainShowPending = false
+		mygo.RunOnMain(d.presentMainLocked)
+	}
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
 	prefs, readErr := d.petSettings.Load(dataDir)
 	d.petPreference = petPreference(identifyScreen(primary), b)
@@ -452,13 +510,13 @@ func initDesktop(d *Desktop) error {
 	if hasInitialSettings {
 		menuBarDisplay = initialSettings.MenuBarDisplay
 	}
-	d.loginEnabled.Store(!verifyWindow && mygo.App.OpenAtLogin())
+	d.prepareLoginItem()
 	d.renderedTray = traySnapshotView{
 		Status:         "stopped",
 		Mode:           "rule",
 		Strategy:       "auto",
 		MenuBarDisplay: menuBarDisplay,
-		OpenAtLogin:    d.loginEnabled.Load(),
+		OpenAtLogin:    !d.loginPending && d.loginEnabled.Load(),
 	}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
 	initialIcon, initialIconSize := trayIconWithSize(false)
@@ -491,12 +549,9 @@ func initDesktop(d *Desktop) error {
 			})
 		}
 	})
-	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if core.beforeQuit(e) {
-			captureBrowserShutdown()
-			d.shutdown()
-		}
-	})
+	if !early {
+		mygo.App.OnBeforeQuit(beforeQuit)
+	}
 	d.watchPower()
 	mygo.Screen.OnDisplaysChanged(func() {
 		d.action(func() {
@@ -512,6 +567,9 @@ func initDesktop(d *Desktop) error {
 // A fully hidden WKWebView suspends animation frames. Let it paint at
 // zero opacity without activation, then reveal the completed first frame.
 func (d *Desktop) loadMain() error {
+	if d.main.Page() == nil {
+		return nil
+	}
 	if runtime.GOOS == "darwin" && d.mainShowPending {
 		d.main.SetOpacity(0)
 		d.main.ShowInactive()
@@ -555,7 +613,7 @@ func (d *Desktop) notifySnapshot(revision uint64) {
 		return
 	}
 	if d.mainReady {
-		_ = SnapshotChanged.Emit(d.main, revision)
+		notifyMainSnapshot(d.main, revision)
 		return
 	}
 	// A tray change (zero) requires a read even if the initial snapshot
@@ -615,6 +673,12 @@ func (d *Desktop) run() {
 		if d.frame != nil {
 			// Match ProMotion 120Hz display refresh during active mode-switch spring.
 			interval = 8 * time.Millisecond
+			// SetWindowPos can synchronously draw on Windows. Charge that
+			// work to the expanding frame. During contraction leave the
+			// input queue a full turn before moving the left corner again.
+			if runtime.GOOS == "windows" && d.frame.mode == "advanced" && d.main != nil && windowHome(d.main) != nil {
+				interval = max(time.Millisecond, interval-time.Since(d.frame.last))
+			}
 		} else if !paused && (d.drag != nil || d.drop != nil) {
 			interval = 16 * time.Millisecond
 		}
@@ -644,16 +708,30 @@ func (d *Desktop) run() {
 			d.handlePetInput(event)
 		case <-updateChanged:
 			if d.main != nil && !d.stopping.Load() {
-				_ = updateEvent.Emit(d.main, updateState())
+				if h := windowHome(d.main); h != nil {
+					v := updateState()
+					h.post(func() { h.setUpdate(v) })
+				} else {
+					_ = updateEvent.Emit(d.main, updateState())
+				}
 			}
 		case rate := <-rates:
 			d.trayRates = rate
 			d.syncTrayDisplayLocked()
 		case stats := <-samples:
+			if runtime.GOOS == "windows" && !d.screenLocked && d.renderedTray.Status == "running" && d.renderedTray.MenuBarDisplay == "speed" && nativeMainEnabled() {
+				d.trayRates = stats
+				d.syncTrayDisplayLocked()
+			}
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				usage, scoped, id := engine.UsageBySubscription()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
-				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, SubscriptionTraffic: scoped, ActiveSubscriptionID: id, Runtime: stats})
+				patch := usagePatch{Traffic: usage, SubscriptionTraffic: scoped, ActiveSubscriptionID: id, Runtime: stats}
+				if h := windowHome(d.main); h != nil {
+					h.post(func() { h.setUsage(patch) })
+				} else {
+					_ = UsageUpdated.Emit(d.main, patch)
+				}
 			} else {
 				d.updateTrayUsage(engine.TodayUsage())
 			}

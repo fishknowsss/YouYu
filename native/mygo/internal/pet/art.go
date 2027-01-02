@@ -70,6 +70,12 @@ type Art struct {
 // Open runs on a worker only while a pet has been requested. The manifest
 // is generated alongside the React assets, after their names are hashed.
 func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
+	return openArt(ctx, web, order, nil)
+}
+
+type sheetReader func(fs.FS, string) (*image.NRGBA, func())
+
+func openArt(ctx context.Context, web fs.FS, order PixelOrder, read sheetReader) (*Art, error) {
 	data, err := fs.ReadFile(web, "assets/pet.json")
 	if err != nil {
 		return nil, err
@@ -80,12 +86,19 @@ func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 	}
 	var wg sync.WaitGroup
 	var images [2]image.Image
+	var release [2]func()
 	var errs [2]error
 	for i, key := range []string{"main", "extra"} {
 		wg.Go(func() {
 			if err := ctx.Err(); err != nil {
 				errs[i] = err
 				return
+			}
+			if read != nil {
+				if img, free := read(web, a.Images[key]); img != nil {
+					images[i], release[i] = img, free
+					return
+				}
 			}
 			f, err := web.Open(a.Images[key])
 			if err != nil {
@@ -97,6 +110,11 @@ func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 		})
 	}
 	wg.Wait()
+	for _, free := range release {
+		if free != nil {
+			defer free()
+		}
+	}
 	if err := errors.Join(errs[:]...); err != nil {
 		return nil, err
 	}

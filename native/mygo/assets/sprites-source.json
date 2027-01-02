@@ -1,0 +1,17 @@
+{
+  "source": "db00d2307a017b76e1b3ba950b30f2d3ab621adf044a33ac38edf18aa7d5f7fe",
+  "preview-frames.json": "fcbc6ca386f9860bc0fb7bef6e0754f56cc2637f5f2125dc66bec26bf056a2df",
+  "preview-main-1.png": "e20fb0838f8526313416eb89075fe986bb6787b4479f0593f90c82c5b0999478",
+  "preview-extra-1.png": "623fe0297b3de79862c1c3fb8b04818365620497968dbe4de0715d501cf0fe82",
+  "flags": "a989b36519a706ec404ae8a10ccbc95e889d10f694a775702ec496ec59f30cdd",
+  "flags-1x.bin": "008399c1b377dd0aba8d5e95dfa451bb4e771fd4b54e8eeea6446495faff908e",
+  "navigation": "ddb3053f9c0f523d2e91097e6d958ead09346c67d8ea7d3b036141c5200fe54b",
+  "navigation-1x.bin": "6e412768a2eec4d5994ad2fab34cc3a2aa5e3d1cd08b998652017851fbb1b78f",
+  "idle-light-1.png": "c580e6d98707b96a755c8fa6d97a140086d52b6e3b2376f01b3026341812d31a",
+  "idle-picker-light-1.png": "add83fb34f79a565d9985ddabf6bc1449fb2d3915c1077348ea99d70b1dafb52",
+  "idle-quick-light-1.png": "2ef83cbee169d5968abb4632c6b3abd2dee436ca8aff6b1d35cb4ea95dcae2c4",
+  "idle-dark-1.png": "a185593ec11e830223f8f8f0a2d8f190104672f5037dacb2ca499f30ff7da865",
+  "idle-picker-dark-1.png": "730cd21e01740712432d6247c3a0db6f11254e424aaa4936e823e79ec87b90e1",
+  "idle-quick-dark-1.png": "d942fda463d63d7a441ea9e0906ed02666e06315fd268134cf9538cea48fe30b",
+  "title-1.png": "743010e6c27013def703b4b67275e110ad8ad8a92d50cf2f15b85024b1c5ce05"
+}

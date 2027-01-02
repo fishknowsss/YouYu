@@ -512,7 +512,7 @@ func quickMenuActions(d *Desktop, v traySnapshotView, pet, lazyNodes bool) []*my
 		items = append(items, &mygo.MenuItem{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.showPetLocked(true) }) }})
 	}
 	items = append(items,
-		&mygo.MenuItem{ID: "login", Label: "登录时启动", Type: mygo.MenuItemCheckbox, Checked: v.OpenAtLogin, Click: func(item *mygo.MenuItem, _ *mygo.Window) { d.changeLoginItem(item.IsChecked()) }},
+		&mygo.MenuItem{ID: "login", Label: "登录时启动", Type: mygo.MenuItemCheckbox, Disabled: d.loginPending, Checked: !d.loginPending && v.OpenAtLogin, Click: func(item *mygo.MenuItem, _ *mygo.Window) { d.changeLoginItem(item.IsChecked()) }},
 		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }},
 		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
 		&mygo.MenuItem{ID: "repair", Label: "网络修复…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.repairFromTray() }})
@@ -740,10 +740,55 @@ func backgroundRequest(args []string) bool {
 	return runtime.GOOS == "windows" && (slices.Contains(args, "--hidden") || slices.Contains(args, "--startup"))
 }
 
+// A slow ServiceManagement reply must not hold up the desktop loop.
+// Keep only the login item disabled, even if the menu is rebuilt.
+func (d *Desktop) prepareLoginItem() {
+	if d.initialLogin == nil {
+		d.loginEnabled.Store(!verifyWindow && mygo.App.OpenAtLogin())
+		return
+	}
+	select {
+	case <-d.initialLogin:
+		if d.loginEnabled.Load() {
+			d.notifySnapshot(0)
+		}
+	default:
+		d.loginPending = true
+		go func() {
+			select {
+			case <-d.stop:
+				return
+			case <-d.initialLogin:
+				d.action(func() {
+					d.loginPending = false
+					d.syncLoginItem()
+				})
+			}
+		}()
+	}
+}
+
 // Login status crosses the UI thread and may query the registry. Recheck
 // on focus, menu access and writes, never on traffic or node snapshots.
 func (d *Desktop) refreshLoginItem() {
-	if verifyWindow || d.stopping.Load() || d.changingLogin.Load() || d.menu == nil {
+	if verifyWindow || d.stopping.Load() || d.loginPending || d.changingLogin.Load() || d.menu == nil {
+		return
+	}
+	if d.loginRead != nil {
+		// Activation and focus can arrive together. ServiceManagement can
+		// take hundreds of milliseconds on a cold reopen.
+		if d.loginReadMu.TryLock() {
+			go func() {
+				defer d.loginReadMu.Unlock()
+				if d.stopping.Load() || d.changingLogin.Load() {
+					return
+				}
+				enabled := d.loginRead()
+				if !d.stopping.Load() && !d.changingLogin.Load() && d.loginEnabled.Swap(enabled) != enabled {
+					d.action(d.syncLoginItem)
+				}
+			}()
+		}
 		return
 	}
 	previous := d.loginEnabled.Load()
@@ -754,16 +799,25 @@ func (d *Desktop) refreshLoginItem() {
 }
 
 func (d *Desktop) syncLoginItem() {
-	if d.menu == nil || d.stopping.Load() {
+	if d.menu == nil || d.loginPending || d.stopping.Load() {
+		return
+	}
+	item := d.menu.ItemByID("login")
+	if item == nil {
 		return
 	}
 	enabled := d.loginEnabled.Load()
-	item := d.menu.ItemByID("login")
-	if item == nil || enabled == d.renderedTray.OpenAtLogin && enabled == item.IsChecked() {
+	changed := enabled != d.renderedTray.OpenAtLogin || enabled != item.IsChecked()
+	if changed {
+		d.renderedTray.OpenAtLogin = enabled
+		item.SetChecked(enabled)
+	}
+	if !item.IsEnabled() {
+		item.SetEnabled(true)
+	}
+	if !changed {
 		return
 	}
-	d.renderedTray.OpenAtLogin = enabled
-	item.SetChecked(enabled)
 	if runtime.GOOS == "windows" && d.tray != nil {
 		d.tray.SetMenu(d.menu)
 	}
@@ -771,6 +825,13 @@ func (d *Desktop) syncLoginItem() {
 }
 
 func (d *Desktop) setLoginItem(wanted bool) error {
+	return d.writeLoginItem(func() (bool, string) {
+		message := applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
+		return mygo.App.OpenAtLogin(), message
+	})
+}
+
+func (d *Desktop) writeLoginItem(write func() (bool, string)) error {
 	if verifyWindow || d.stopping.Load() {
 		return nil
 	}
@@ -778,8 +839,16 @@ func (d *Desktop) setLoginItem(wanted bool) error {
 		return errors.New("正在设置登录项")
 	}
 	defer d.changingLogin.Store(false)
-	message := applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
-	d.loginEnabled.Store(mygo.App.OpenAtLogin())
+	if d.initialLogin != nil {
+		<-d.initialLogin
+		d.loginReadMu.Lock()
+		defer d.loginReadMu.Unlock()
+		if d.stopping.Load() {
+			return nil
+		}
+	}
+	enabled, message := write()
+	d.loginEnabled.Store(enabled)
 	d.action(d.syncLoginItem)
 	if message != "" {
 		return errors.New(message)
@@ -798,14 +867,33 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 	}()
 }
 
+// Windows has no text beside the tray icon. Use the existing usage
+// samples in its tooltip, without starting another rate subscription.
+func trayDetail(v traySnapshotView, stats biz.RuntimeStats) string {
+	if v.Status != "running" {
+		return ""
+	}
+	switch v.MenuBarDisplay {
+	case "speed":
+		return "\n下载 " + fullSpeedLabel(formatCompactSpeed(stats.DownloadPerSecond)) + "　上传 " + fullSpeedLabel(formatCompactSpeed(stats.UploadPerSecond))
+	case "region":
+		if region := resolveExitRegionCode(v); region != "" {
+			return "\n" + region
+		}
+	}
+	return ""
+}
 func (d *Desktop) syncTrayDisplayLocked() {
 	if d.tray == nil {
 		return
 	}
 	v := d.renderedTray
 	next := menuBarContent(runtime.GOOS, v, d.trayRates)
+	windowsTip := runtime.GOOS == "windows" && nativeMainEnabled()
 	if next.down == "" {
-		d.trayRates = biz.RuntimeStats{}
+		if !windowsTip || v.Status != "running" || v.MenuBarDisplay != "speed" {
+			d.trayRates = biz.RuntimeStats{}
+		}
 		d.syncTrayIconLocked(v.Status == "running")
 	} else if d.trayDisplay != next {
 		icon := menuBarSpeedIcon(next.down, next.up)
@@ -821,7 +909,9 @@ func (d *Desktop) syncTrayDisplayLocked() {
 	}
 	d.trayDisplay = next
 	tip := formatTrayTooltip(v)
-	if next.down != "" {
+	if windowsTip {
+		tip = trayTooltipText(tip, trayDetail(v, d.trayRates))
+	} else if next.down != "" {
 		tip += "\n下载 " + fullSpeedLabel(next.down) + "　上传 " + fullSpeedLabel(next.up)
 	}
 	if tip != d.trayTooltip {
