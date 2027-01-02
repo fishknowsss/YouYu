@@ -68,11 +68,13 @@ func usageNumber(n int64, x, y, w, height, size float32, ink s.Color) {
 	})
 }
 func usagePair(b usageBar, x, y float32) {
-	ui.Row().Style(at(x, y, 227, 27), s.Align(s.Center), s.Justify(s.End), s.Gap(6)).Children(func() {
+	ui.Row().Style(at(x, y, 227, 27), s.Align(s.Center), s.Justify(s.End), s.Gap(usagePairGap)).Children(func() {
 		for i, n := range []int64{b.down, b.up} {
-			ui.Box().Style(s.Size(8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[i]))
-			label([]string{"下载", "上传"}[i], 12, 500, dim)
-			label(dashboardBytes(n), 12, 600, txt)
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Box().Style(s.Size(8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[i]))
+				label([]string{"下载", "上传"}[i], 12, 500, dim)
+				label(dashboardBytes(n), 12, 600, txt)
+			})
 		}
 	})
 }
@@ -85,7 +87,7 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 	hourly := q.date(data.Today) != ""
 	summary := usageTotal(data.Apps)
 	caption := usageTick(bars[0].first) + " – " + usageTick(bars[len(bars)-1].last)
-	summaryTop := float32(70)
+	summaryTop := float32(70.5)
 	if hourly || q.from != "" {
 		summaryTop = 80
 	}
@@ -105,32 +107,32 @@ func (p *usagePage) chart(data *biz.ProxyUsage, q usageSelection) {
 				title = usageTick(b.first) + " – " + usageTick(b.last)
 			}
 		}
-		textAt(title, 18, summaryTop, 157, 18, 12, 500, dim)
+		textAt(title, 18, summaryTop+.5, 144, 17, 12, 500, dim)
 		value := dashboardBytes(b.up + b.down)
 		size := float32(usageTotalSize)
 		if len(value) > 7 {
 			size = 22
 		}
-		ui.Row().Style(at(18, summaryTop+23, 159, usageTotalLine), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(at(18, summaryTop+22, 144, usageTotalLine), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
 			ui.Text(value).Style(s.FontSize(size), s.FontWeight(usageTotalWeight), s.LineHeight(usageTotalLine/size), s.LetterSpacing(usageTotalSpacing*size), s.TextColor(txt), s.NoShrink(true))
 		})
 		for k, n := range []int64{b.down, b.up} {
-			y := summaryTop + 62 + float32(k)*25
-			ui.Box().Style(at(18, y+9, 8, 8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[k]))
-			textAt([]string{"下载", "上传"}[k], 32, y, 38, 26, 12, 600, dim)
-			usageNumber(n, 70, y, 83, 26, 13, txt)
+			y := summaryTop + 65 + float32(k)*(usageLabelLine+usageLabelGap)
+			ui.Box().Style(at(18, y+(usageLabelLine-8)/2, 8, 8), s.Radius(3), s.Background([]s.Color{downloadColor, uploadColor}[k]))
+			textAt([]string{"下载", "上传"}[k], 32, y+.5, 38, usageLabelLine, usageLabelSize, 500, dim)
+			usageNumber(n, 70, y+.5, 83, usageLabelLine, usageLabelSize, txt)
 		}
 	})
-	top := summaryTop + 1
+	top := summaryTop + .5
 	const left, width, bottom = float32(234), float32(465), float32(168)
 	height := bottom - top
 	dx := width / float32(len(bars))
 	for i, v := range []int64{int64(peak), int64(peak / 2), 0} {
-		title := netAmount(v)
+		title := strings.Replace(dashboardBytes(v), ".0", "", 1)
 		if v == 0 {
 			title = "0"
 		}
-		ui.Row().Style(at(161, top+float32(i)*height/2-9, 63, 18), s.Align(s.Center), s.Justify(s.End)).Children(func() { label(title, 12, 500, dim) })
+		ui.Row().Style(at(161, top+float32(i)*height/2-8.5, 63, 18), s.Align(s.Center), s.Justify(s.End)).Children(func() { label(title, 12, 500, dim) })
 	}
 	colors := []s.Color{downloadColor, uploadColor}
 	ordinate := func(b usageBar, k int) float32 {

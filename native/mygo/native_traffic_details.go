@@ -25,7 +25,7 @@ const (
 
 func (p *usagePage) breakdown() {
 	surface(0, 220, 719, workspaceHeight()-220, 16).Children(func() {
-		textAt("应用", 16, 0, 48, 46, 14, 650, txt)
+		textAt("应用", 8+usageAppInset, 0, 48, 46, 14, 650, txt)
 		ui.Box().Style(at(usageAppsWidth-1, 0, 1, workspaceHeight()-222), s.Background(edge))
 		apps := ui.NewMemoFunc(func() []biz.UsagePoint {
 			if r := p.current.Get(); r != nil && r.data != nil {
@@ -35,7 +35,7 @@ func (p *usagePage) breakdown() {
 		}, slices.Equal[[]biz.UsagePoint])
 		ui.DynamicOn(func() bool { return len(apps.Get()) > 6 || p.search.Get() != "" }, func(show bool) {
 			if show {
-				ui.TextInput(p.search).Label("搜索应用").Placeholder("搜索应用").Style(at(108, 10, 132, 27), s.Padding(0, 7), s.FontSize(12), s.FontWeight(500), s.Radius(6), s.Background(inset), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
+				ui.TextInput(p.search).Label("搜索应用").Placeholder("搜索应用").Style(at(usageAppsWidth-18-132, 9.5, 132, 27), desktopField(), s.Padding(0, 7), s.FontSize(12), s.FontWeight(650), s.Radius(6), s.Background(inset), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
 			} else {
 				ui.Text(func() string { return fmt.Sprintf("%d 个", len(apps.Get())) }).Style(at(202, 14, 46, 22), s.FontSize(12), s.TextColor(dim))
 			}
@@ -86,7 +86,7 @@ func (p *usagePage) breakdown() {
 				if current() {
 					ink = tint
 				}
-				ui.Text(a.Label).Style(at(43, (usageAppHeight-usageBottom-20)/2, 115, 20), s.FontSize(usageAppSize), s.FontWeight(usageAppWeight), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(a.Label).Style(at(43, (usageAppHeight-usageBottom-18)/2-1, 115, 18), s.FontSize(usageAppSize), s.FontWeight(usageAppWeight), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
 				usageNumber(total, 158, 8, 73, 20, 13, ink)
 				ui.Box().Style(at(43, 33, 188, 3), s.Radius(2), s.Background(txt.Alpha(.08)))
 				ui.Box().Style(at(43, 33, 188, 3), s.Width(func() float32 { return max(usageShareMin, float32(total)*188/float32(amount.Get())) }), s.Radius(2), s.Background(downloadColor))
@@ -122,11 +122,11 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 	if share >= 1 {
 		percent = fmt.Sprintf("%d%%", int(math.Round(share)))
 	}
-	ui.Row().Style(at(274, 0, 185, 46), s.Align(s.Center), s.Gap(7)).Children(func() {
+	ui.Row().Style(at(usageLeft, 0, 185, 46), s.Align(s.Center), s.Gap(7)).Children(func() {
 		ui.Text(a.Label).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(14), s.FontWeight(650), s.TextColor(txt))
-		label(percent, 12, 500, dim)
+		ui.Text(percent).Style(s.FontSize(12), s.FontWeight(500), s.Y(.5), s.TextColor(dim), s.NoShrink(true))
 	})
-	usagePair(usageBar{down: a.Download, up: a.Upload}, 474, 9)
+	usagePair(usageBar{down: a.Download, up: a.Upload}, usageLeft+usageTableWidth-227, 9.5)
 	for i, name := range []string{"域名", "节点", "下载", "上传"} {
 		x := []float32{0, usageNodeX, usageDownloadX, usageUploadX}[i]
 		align := s.Start
@@ -135,18 +135,18 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 		}
 		ui.Row().Style(at(usageLeft+x, 46, usageColumn, 29), s.Align(s.Center), s.Justify(align)).Children(func() { label(name, 12, 500, dim) })
 	}
-	netLineAt(usageLeft, 74, usageTableWidth)
+	ui.Box().Style(at(usageLeft, 74, usageTableWidth, 1), s.Background(edge))
 	height := workspaceHeight() - 302
 	data, offset := r.data, r.selection.offset
 	if data.DestinationCount > 50 || offset > 0 {
 		height -= 31
 		page := func(n int) { q := p.selection.Peek(); q.offset = n; q.app = a.Label; p.selection.Set(q) }
-		footer := workspaceHeight() - 257
+		footer := workspaceHeight() - 258
 		pager := func(labelText string, x float32, disabled bool, act func()) {
-			ui.ButtonBase().Label(labelText).FocusRing(false).Disabled(disabled).OnClick(act).Style(at(x, footer, 49, 27), s.Radius(6), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() { label(labelText, 12, 500, softInk) })
+			ui.ButtonBase().Label(labelText).FocusRing(false).Disabled(disabled).OnClick(act).Style(at(x, footer, 49, 27), s.Radius(6), s.Disabled(s.Opacity(.5)), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() { label(labelText, 12, 500, softInk) })
 		}
 		pager("上一页", 526, offset == 0, func() { page(max(0, offset-50)) })
-		ui.Row().Style(at(575, footer, 77, 27), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(at(575, footer+1, 77, 27), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 			label(fmt.Sprintf("%d–%d / %d", min(offset+1, offset+len(data.Destinations)), offset+len(data.Destinations), data.DestinationCount), 12, 500, dim)
 		})
 		pager("下一页", 652, offset+50 >= data.DestinationCount, func() { page(offset + 50) })
@@ -160,7 +160,7 @@ func (p *usagePage) targets(r *usageResponse, a biz.UsagePoint, amount int64) {
 			x := usageDownloadX + float32(i)*(usageColumn+usageGap)
 			ui.Row().Style(at(x, 0, usageColumn, usageRow), s.Align(s.Center), s.Justify(s.End), s.Overflow(s.Clip)).Children(func() { label(dashboardBytes(n), 13, 500, txt) })
 		}
-		netLineAt(0, usageRow-1, usageTableWidth)
+		ui.Box().Style(at(0, usageRow-1, usageTableWidth, 1), s.Background(edge))
 	}).RowHeight(usageRow).Style(at(usageLeft, 75, usageTableWidth+9, height)).Label("流量去向")
 	overlayScroll(destinations.Element)
 }

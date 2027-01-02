@@ -96,7 +96,11 @@ if (process.argv[2] === '--render') {
     for (const [i, theme] of themes.entries()) {
       const html = join(tmp, theme + '.html');
       writeFileSync(html, input[i]);
-      execFileSync(binary, [html, file('map-' + theme)], { stdio: 'inherit', timeout: 30000 });
+      execFileSync(
+        binary,
+        [html, file('map-' + theme), String(Math.round(width)), String(Math.round(height)), 'opaque'],
+        { stdio: 'inherit', timeout: 30000 }
+      );
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });

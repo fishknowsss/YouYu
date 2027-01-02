@@ -183,6 +183,11 @@ func (d *Desktop) refreshMainDisplay() {
 	}
 	target := current
 	if f := d.frame; f != nil {
+		// A Dock or menu-bar work-area change during launch must not
+		// finish the live spring. A detached display still needs immediate placement.
+		if runtime.GOOS == "darwin" && w.Page() == nil && f.retarget(current, area) {
+			return
+		}
 		target = f.target
 		d.frame = nil
 		defer func() { f.done <- true }()

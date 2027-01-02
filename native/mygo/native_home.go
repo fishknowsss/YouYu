@@ -27,7 +27,10 @@ type home struct {
 	data                           *ui.Signal[*biz.AppSnapshot]
 	rates                          *ui.Signal[[]biz.RateSample]
 	draft, filter, notice, busy    *ui.Signal[string]
-	press, colorMix                *ui.Animated
+	press, colorMix, picker        *ui.Animated
+	message                        *ui.Signal[easyMessage]
+	messageRequest                 uint64
+	portSeen                       *ui.Signal[int64]
 	hovered                        *ui.Signal[bool]
 	pro, all, visible, connected   *ui.Signal[bool]
 	page                           *ui.Signal[int]
@@ -143,6 +146,10 @@ func (h *home) setUsage(v usagePatch) {
 func (h *home) request(method string, done func(any, error), args ...any) {
 	h.serial++
 	seq := h.serial
+	if h.message != nil && !h.pro.Peek() && easyAction(method) {
+		h.messageRequest = seq
+		h.message.Set(easyMessage{})
+	}
 	if args == nil {
 		args = []any{}
 	}
@@ -170,6 +177,9 @@ func (h *home) request(method string, done func(any, error), args ...any) {
 			done(v, err)
 		} else if err != nil {
 			h.notify(err.Error())
+		}
+		if h.messageRequest == seq {
+			h.actionMessage(method, v, err)
 		}
 	}
 	if h.dispatch != nil {
@@ -289,6 +299,12 @@ func (h *home) openPro(i int) {
 	}
 }
 func (h *home) openPage(i int) {
+	if !h.pro.Peek() && (i == 1 || i == 6) {
+		if h.data.Peek().Status == "failed" {
+			return
+		}
+		h.message.Set(easyMessage{})
+	}
 	if i >= 2 && i <= 5 {
 		h.openPro(i)
 		return

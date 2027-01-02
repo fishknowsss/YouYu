@@ -18,6 +18,9 @@ var capsuleHoverShadow = controlHoverShadow.raisedBy(s.BoxShadow{Y: 5, Blur: 10,
 var easyDown = ui.MustParseSVG([]byte(downSVG))
 
 func (h *home) view() {
+	if css, ok := any(ui.Current()).(interface{ UseDesktopCSS() }); ok {
+		css.UseDesktopCSS()
+	}
 	ui.OnCleanup(func() { h.marks = marks{} })
 	h.data = ui.NewSignal(h.initial)
 	h.initial = nil
@@ -26,6 +29,11 @@ func (h *home) view() {
 	h.filter = ui.NewSignal("")
 	h.busy = ui.NewSignal("")
 	h.notice = ui.NewSignal("")
+	h.message = ui.NewSignal(easyMessage{})
+	h.portSeen = ui.NewSignal(acknowledgedPort.Load())
+	for i := range h.dialogs {
+		h.dialogs[i] = ui.NewSignal[*nativeDialog](nil)
+	}
 	h.visible = ui.NewSignal(true)
 	h.page = ui.NewSignal(0)
 	h.pro = ui.NewSignal(h.aim)
@@ -33,6 +41,19 @@ func (h *home) view() {
 	h.initMotion()
 	h.hovered = ui.NewSignal(false)
 	h.press = ui.NewAnimated(1, ui.Animation{Duration: 100 * time.Millisecond})
+	h.picker = ui.NewAnimated(0, ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(.2, .78, .18, 1)})
+	ui.Effect(func() {
+		if !h.pro.Get() && h.page.Get() == 1 {
+			h.picker.Set(1)
+		} else {
+			h.picker.Set(0)
+		}
+	})
+	ui.Effect(func() {
+		if !h.pro.Get() && h.data.Get().Status == "failed" && h.page.Get() != 0 {
+			h.page.Set(0)
+		}
+	})
 	h.colorMix = ui.NewAnimated(0, ui.Animation{Duration: 120 * time.Millisecond})
 	h.preferences()
 
@@ -42,7 +63,7 @@ func (h *home) view() {
 	ui.Watch(func() bool { return h.data.Get().Status == "running" }, func(active, _ bool) {
 		if active && !running {
 			h.connected.Set(true)
-			ui.OnCleanup(c.After(900*time.Millisecond, func() { h.connected.Set(false) }))
+			ui.OnCleanup(c.After(powerHoldMS*time.Millisecond, func() { h.connected.Set(false) }))
 		} else {
 			h.connected.Set(false)
 		}
@@ -107,19 +128,26 @@ func (h *home) view() {
 				}
 				var layer ui.Element
 				ui.Box().Ref(&layer).Style(s.Position(s.Absolute), s.Size(s.Fill)).PassThrough(true).Draw(h.paint)
-				appearance := ui.NewMemo(func() [2]bool {
+				appearance := ui.NewMemo(func() [3]bool {
 					d := h.data.Get()
-					return [2]bool{d.Status == "running", hasNativeSource(d) || d.Status == "failed"}
+					return [3]bool{d.Status == "running", hasNativeSource(d), d.Status == "failed"}
 				})
 				ui.Effect(func() {
 					h.moving.Get()
 					h.page.Get()
 					appearance.Get()
+					h.picker.Get()
+					h.busy.Get()
 					h.press.Get()
 					h.colorMix.Get()
 					layer.Repaint()
 				})
-				ui.DynamicOn(h.notice.Get, func(msg string) {
+				ui.DynamicOn(func() string {
+					if !pro && (h.easyHasNotice() || h.data.Get().Status == "failed") {
+						return ""
+					}
+					return h.notice.Get()
+				}, func(msg string) {
 					if msg != "" {
 						x, y, w, ht := float32(18), height-58, float32(344), float32(44)
 						if pro {
@@ -132,6 +160,10 @@ func (h *home) view() {
 						})
 					}
 				})
+				if !pro {
+					h.easyNotice()
+				}
+				h.portNotice(width, height)
 			})
 		})
 		h.modeButton(c)
@@ -181,18 +213,27 @@ func (h *home) view() {
 }
 
 func (h *home) easy() {
+	previousPanel := 0
 	ui.Box().DragWindow().Style(at(0, 0, 380, titleBarHeight))
 	ui.Box().Style(at(0, 0, 380, 420), ui.LiveOpacity(h.fading(205))).Children(func() {
-		ui.DynamicOn(h.page.Get, func(page int) {
+		ui.DynamicOn(func() int {
+			if h.data.Get().Status == "failed" {
+				return -1
+			}
+			return h.page.Get()
+		}, func(page int) {
+			returnTo := previousPanel
+			previousPanel = page
 			switch page {
+			case -1:
+				h.easyRecovery()
 			case 1, 6:
 				ease := ui.CubicBezier(.2, .78, .18, 1)
 				reveal := ui.NewAnimated(0, ui.Animation{Duration: 300 * time.Millisecond, Ease: ease})
 				reveal.Set(1)
 				ui.Box().Style(at(0, 0, 380, 420), ui.LiveOpacity(reveal)).Children(func() {
 					if page == 1 {
-						h.nodeList(false)
-						action("返回", 280, 51, 74, 28, 8, false, func() { h.openPage(0) })
+						h.easyNodes()
 					} else {
 						h.easySettings()
 					}
@@ -213,12 +254,16 @@ func (h *home) easy() {
 						return
 					}
 					h.easyPower()
-					h.easyUpdate()
+					ui.DynamicOn(h.easyHasNotice, func(shown bool) {
+						if !shown {
+							h.easyUpdate()
+						}
+					})
 					width := ui.NewMemo(func() float32 {
 						d := h.data.Get()
 						name, flag := petRoute(nodeName(d))
 						measure := func(text string, size, weight int) float32 {
-							return ui.ShapeText(text, s.Of(desktopTypography(), s.FontSize(size), s.FontWeight(weight), s.SingleLine(true)), 0).Width
+							return ui.ShapeText(text, s.Of(desktopTypography(), s.FontSize(size), s.LineHeight(float32(easyLine)/float32(size)), s.FontWeight(weight), s.SingleLine(true)), 0).Width
 						}
 						w := float32(15+13+14+easyGap) + measure(name, easyNodeSize, 600)
 						if flag != nil {
@@ -233,7 +278,12 @@ func (h *home) easy() {
 						return min(324, float32(math.Ceil(float64(w))))
 					})
 					capsuleHover := ui.NewSignal(false)
-					button("选择节点", 71, 298, 238, easyHeight, easyRadius, false, func() { h.openPage(1) }).OnHover(capsuleHover.Set).
+					capsule := button("选择节点", 71, 298, 238, easyHeight, easyRadius, false, func() { h.openPage(1) })
+					if returnTo == 1 {
+						capsule.AutoFocus(ui.FocusOptions{PreventScroll: true})
+						returnTo = 0
+					}
+					capsule.OnHover(capsuleHover.Set).
 						Disabled(func() bool { return h.phase() == "starting" || h.phase() == "stopping" }).
 						Style(s.Width(width.Get), s.Left(func() float32 { return (380 - width.Get()) / 2 }), s.Padding(0, 10, 0, 14), s.Gap(easyGap), s.Justify(s.Start), s.TextColor(txt), s.BorderColor(dual("#c8c3d1", "#51495f")), capsuleShadow.when(capsuleHover.Get, &capsuleHoverShadow), s.Hover(s.Background(controlFill), s.BorderColor(dim))).Children(func() {
 						ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
@@ -257,12 +307,12 @@ func (h *home) easy() {
 						})
 						ui.Icon(easyDown).Style(s.Size(14), s.FontSize(14), s.NoShrink(true), s.TextColor(txt))
 					})
-					ui.DynamicOn(func() bool { return h.data.Get().Status == "failed" }, func(failed bool) {
-						if failed {
-							action("重试恢复", 125, 350, 130, 32, 9, true, h.power)
-						}
-					})
-					ui.ButtonBase().Label("设置").Style(at(330, 370, 36, 36), s.Radius(12), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(easyGear).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
+					gear := ui.ButtonBase().Label("设置")
+					if returnTo == 6 {
+						gear.AutoFocus(ui.FocusOptions{PreventScroll: true})
+						returnTo = 0
+					}
+					gear.Style(at(330, 370, 36, 36), s.Radius(12), s.Hover(s.Background(fill))).OnClick(func() { h.openPage(6) }).Children(func() { ui.Icon(easyGear).Style(s.Size(20), s.FontSize(20), s.TextColor(dim)) })
 				})
 			}
 		})

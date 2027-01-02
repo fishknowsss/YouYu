@@ -28,24 +28,30 @@ func settingsIssue(d biz.AppDiagnostics) string {
 	return "运行异常，导出日志"
 }
 func (h *home) settingsDiagnostics() {
-	settingsStatus(426, func() {
-		settingsText(func() string { return settingsIssue(h.data.Get().Diagnostics) }, 12, 0, 263, 32, 13, 600, txt)
-		settingsText(func() string {
-			d := h.data.Get().Diagnostics
-			if d.LastError != "" {
-				return fmt.Sprintf("错误 %d 条", d.ErrorCount)
-			}
-			return fmt.Sprintf("历史错误 %d 条", d.ErrorCount)
-		}, 303, 0, 114, 32, 12, 400, dim)
+	const repairWidth, exportWidth, toolsWidth = 58, 78, 84
+	const exportX = 697 - exportWidth
+	const repairX = exportX - 6 - repairWidth
+	const toolsX = repairX - 6 - toolsWidth
+	settingsStatus(toolsX-20-10, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 12), s.Gap(12)).Children(func() {
+			ui.Text(func() string { return settingsIssue(h.data.Get().Diagnostics) }).Style(s.MinWidth(0), s.Grow(1), s.FontSize(13), s.FontWeight(500), s.TextColor(softInk), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(func() string {
+				d := h.data.Get().Diagnostics
+				if d.LastError != "" {
+					return fmt.Sprintf("错误 %d 条", d.ErrorCount)
+				}
+				return fmt.Sprintf("历史错误 %d 条", d.ErrorCount)
+			}).Style(s.NoShrink(true), s.FontSize(12), s.FontWeight(500), s.TextColor(dim))
+		})
 	})
-	settingsAction("日志与规则", 456, 464, 92, false, func() { h.kernelTools("logs") }).Disabled(h.settingLocked)
-	settingsAction("修复", 555, 464, 58, false, h.settingsRepair).Disabled(func() bool { return h.busy.Get() != "" })
+	settingsFooter("日志与规则", toolsX, toolsWidth, false, func() { h.kernelTools("logs") }).Disabled(h.settingLocked)
+	settingsFooter("修复", repairX, repairWidth, false, h.settingsRepair).Style(s.Background(dangerFill), s.TextColor(dangerInk), s.BorderColor(dangerEdge), s.Hover(s.Background(dangerHover))).Disabled(func() bool { return h.busy.Get() != "" })
 	ui.DynamicOn(func() bool { return h.data.Get().Diagnostics.RecordingUntil > 0 }, func(recording bool) {
 		name := "导出诊断"
 		if recording {
 			name = "记录中"
 		}
-		settingsAction(name, 620, 464, 77, false, h.diagnosticExport).Disabled(func() bool { return h.busy.Get() != "" })
+		settingsFooter(name, exportX, exportWidth, false, h.diagnosticExport).Style(s.TextColor(txt)).Disabled(func() bool { return h.busy.Get() != "" })
 	})
 }
 
@@ -89,17 +95,18 @@ func (h *home) diagnosticsPopover(anchor ui.Element) {
 		return "运行正常"
 	})
 	anchor.OnClick(func() { open.Set(!open.Peek()) }).FocusRing(false).Checked(open).Style(s.Checked(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(tint))).Children(func() {
-		ui.Box().Style(at(12, 11, 14, 14)).Draw(func(p *ui.Painter, r ui.Rect) {
-			var path ui.Path
-			path.MoveTo(r.X+1, r.Y+7)
-			path.LineTo(r.X+4, r.Y+7)
-			path.LineTo(r.X+5, r.Y+4)
-			path.LineTo(r.X+7, r.Y+10)
-			path.LineTo(r.X+9, r.Y+6)
-			path.LineTo(r.X+10, r.Y+7)
-			path.LineTo(r.X+13, r.Y+7)
-			p.StrokePath(&path, 1.4, txt)
-		})
+		ui.Icon(diagnosis).Style(at(13, 11, 14, 14), s.FontSize(14), s.TextColor(func() s.Color {
+			if open.Get() {
+				return tint
+			}
+			if issue() {
+				return settingsDanger
+			}
+			if data := h.data.Get(); data.Status == "running" && data.NodeHealth.RouteWarning != "" {
+				return netWarning
+			}
+			return txt
+		}))
 		textAt("诊断", 34, 0, 32, 36, panelTitleSize, panelTitleWeight, txt)
 		ui.DynamicOn(issue, func(warning bool) {
 			color := dim
@@ -111,18 +118,12 @@ func (h *home) diagnosticsPopover(anchor ui.Element) {
 				ui.Text(count).Style(s.TextColor(color), s.FontSize(12), s.FontWeight(500), s.MaxLines(1), s.Ellipsis("…"))
 			})
 		})
-		ui.Box().Style(at(261, 12, 12, 12), s.Rotate(func() float32 {
+		ui.Icon(utilityChevron).Style(at(268, 12, 12, 12), s.FontSize(12), s.TextColor(dim), s.Rotate(func() float32 {
 			if open.Get() {
 				return 180
 			}
 			return 0
-		}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}})).Draw(func(p *ui.Painter, r ui.Rect) {
-			var arrow ui.Path
-			arrow.MoveTo(r.X+2.6, r.Y+7.6)
-			arrow.LineTo(r.X+6, r.Y+4.2)
-			arrow.LineTo(r.X+9.4, r.Y+7.6)
-			p.StrokePath(&arrow, 1.5, dim)
-		})
+		}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}))
 	})
 	ui.Popover(anchor, open, func(panel ui.Element) {
 		lines := ui.NewMemoFunc(func() []string {
@@ -274,7 +275,11 @@ func (h *home) settingsRepair() {
 		complete.Set(true)
 	})
 	id := h.operationID
-	h.modal("网络修复", 488, 330, func() {
+	width, height := float32(344), float32(330)
+	if !h.pro.Peek() {
+		width, height = 324, 248
+	}
+	h.modal("网络修复", width, height, func() {
 		canceling := ui.NewSignal(false)
 		cancel := func() {
 			if !canceling.Peek() && !complete.Peek() && id != "" && h.operationID == id {
@@ -296,7 +301,7 @@ func (h *home) settingsRepair() {
 		})
 		ui.DynamicOn(complete.Get, func(done bool) {
 			if done {
-				settingsAction("完成", 378, 288, 110, true, h.dismiss)
+				settingsAction("完成", width-78, height-42, 78, true, h.dismiss)
 				return
 			}
 			pending := false
@@ -317,7 +322,7 @@ func (h *home) settingsRepair() {
 				if stopping {
 					name = "取消中"
 				}
-				settingsAction(name, 378, 288, 110, false, cancel).Disabled(canceling)
+				settingsAction(name, width-78, height-42, 78, false, cancel).Disabled(canceling)
 			})
 		})
 		ui.Text(func() string {
@@ -325,8 +330,8 @@ func (h *home) settingsRepair() {
 				return report.Get().Summary
 			}
 			return report.Get().Stage
-		}).Style(at(0, 0, 486, 48), s.FontSize(14), s.FontWeight(600), s.TextColor(txt))
-		ui.ScrollView().Style(at(0, 53, 488, 218)).Children(func() {
+		}).Style(at(0, 0, width, 48), s.FontSize(14), s.FontWeight(600), s.TextColor(txt))
+		ui.ScrollView().Style(at(0, 53, width, height-112)).Children(func() {
 			ui.Text(func() string { return strings.Join(report.Get().Checks, "\n\n") }).Style(s.Width(s.Fill), s.TextColor(dim), s.FontSize(13))
 		})
 	})

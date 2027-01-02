@@ -5,18 +5,25 @@ import (
 	_ "embed"
 	"log"
 	"sync"
+	"unsafe"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 //go:embed assets/InterVariable.ttf
-var nativeInter []byte
+var nativeInter string
+
+// MyGo reads registered fonts in place for the life of the process.
+// Embedding a string keeps the font in the read-only image on Windows.
+func registerEmbeddedFont(data, family string) {
+	if err := ui.RegisterFont(unsafe.Slice(unsafe.StringData(data), len(data)), family); err != nil {
+		log.Printf("%s: %v", family, err)
+	}
+}
 
 var registerMainFonts = sync.OnceFunc(func() {
-	if err := ui.RegisterFont(nativeInter, "Inter"); err != nil {
-		log.Printf("Inter: %v", err)
-	}
+	registerEmbeddedFont(nativeInter, "Inter")
 	registerPlatformFont()
 })
 

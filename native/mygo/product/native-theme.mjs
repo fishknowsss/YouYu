@@ -24,6 +24,7 @@ const out = [
   'import s "github.com/egoist/mygo/style"'
 ];
 const names = {
+  testRowActive: 'row-active',
   mapOcean: 'map-ocean',
   mapLand: 'map-land',
   mapShore: 'map-land-stroke',
@@ -34,6 +35,7 @@ const names = {
   paper: 'mac-compact-background',
   nav: 'mac-chrome',
   card: 'mac-panel-surface',
+  floatingSurface: 'mac-floating-surface',
   txt: 'ink',
   softInk: 'ink-soft',
   dim: 'muted',
@@ -89,6 +91,8 @@ const shadows = {
 };
 const color = (value) => {
   if (/^#[0-9a-f]{6}$/i.test(value)) return 's.Hex("' + value + '")';
+  const mixed = value.match(/^color-mix\(in oklab, (#[0-9a-f]{6}) ([.\d]+)%, transparent\)$/i);
+  if (mixed) return color(mixed[1]) + '.Alpha(' + Number(mixed[2]) / 100 + ')';
   const rgb = value.match(/^rgb\((\d+) (\d+) (\d+) \/ ([.\d]+)%\)$/);
   assert(rgb, value);
   return 's.RGBA(' + rgb.slice(1, 4).join(',') + ',' + Number((Number(rgb[4]) / 100).toFixed(5)) + ')';
@@ -219,7 +223,62 @@ function lineAlpha(sheet, selector, property) {
   assert(part, selector);
   return Number(part[1]) / 100;
 }
+// A translucent CSS background is quantised to premultiplied bytes by
+// WebKit before it is composited over the solid chrome.
+function flatten(base, overlay, opacity) {
+  const channel = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const a = Math.round(opacity * 255);
+  const rgb = [0, 1, 2].map(
+    (i) => Math.round(channel(overlay, i) * opacity) + Math.round((channel(base, i) * (255 - a)) / 255)
+  );
+  return color('#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join(''));
+}
+const chip = declaration(controls, '.version-chip', 'background').match(/var\(--accent\) (\d+)%/);
+assert(chip);
+const chipFill = flatten(light('mac-chrome'), light('accent'), Number(chip[1]) / 100);
+const darkChip = color(declaration(css('desktop/dark.css'), '& .version-chip', 'background'));
+out.push('var versionFill=s.LightDark(' + chipFill + ',' + darkChip + ')');
+function strokeOverride(selector) {
+  const value = nodes.nodes.find((node) => node.selector === selector)?.nodes.find((n) => n.prop === 'stroke-width');
+  assert(value, selector);
+  return Number(value.value);
+}
+const duration = (selector) => Number(declaration(nodes, selector, 'animation').match(/ (\d+)ms/)[1]);
+const arc = declaration(nodes, '.power-spinner-arc', 'stroke-dasharray').split(' ').map(Number);
+const spring = declaration(tokens, ':root', '--ease-spring')
+  .match(/cubic-bezier\((.*)\)/)[1]
+  .split(',')
+  .map(Number);
+assert.equal(spring.length, 4);
+out.push('var powerEase= [...]float32{' + spring.join(',') + '}');
+out.push('var powerRunning=' + color(declaration(nodes, '.power-button.running', 'background')));
+out.push('var powerRunningLine=' + color(declaration(nodes, '.power-button.running', 'border-color')));
+out.push(
+  'var powerRunningHover=' +
+    color(declaration(nodes, ".power-button.running:hover:not([aria-disabled='true'])", 'background'))
+);
 const rules = {
+  powerSpinMS: duration('.power-spinner-arc'),
+  powerSweepMS: duration('.power-button:is(.starting, .stopping)::after'),
+  powerFeedbackMS: duration('.power-button.just-connected'),
+  powerCheckMS: duration('.power-check path'),
+  powerTrack: number(nodes, '.power-spinner-track', 'opacity', ''),
+  powerArcWidth: strokeOverride('.power-spinner-arc'),
+  powerArcLength: arc[0],
+  powerCheckWidth: strokeOverride('.power-check path'),
+  easySummaryGap: number(easy, '.easy-summary', 'gap'),
+  easyRowHeight: number(easy, '.easy-group > div', 'height'),
+  easySettingsGap: number(easy, '.easy-settings', 'gap'),
+  easyFullGap: number(easy, '.easy-full-settings', 'gap'),
+  testTitleSize: number(tests, '.test-workspace .header-actions :is(.wide-button, .test-copy-button)', 'font-size'),
+  testRowLine: number(tests, '.route-test-row', 'line-height'),
+  testFilterWidth: number(tests, '.test-filter-tabs', 'width'),
+  settingsTerminalWidth: number(settings, '.settings-inline-terminal-copy', 'min-width'),
+  usageAppInset: number(traffic, '.usage-apps h2', 'padding-inline'),
+  usagePairGap: number(traffic, '.usage-selected .usage-pair', 'gap'),
+  usageLabelSize: number(traffic, '.usage-summary .usage-pair', 'font-size'),
+  usageLabelGap: number(traffic, '.usage-summary .usage-pair', 'gap'),
+  usageLabelLine: number(traffic, '.usage-pair > span', 'line-height'),
   easyLine: number(easy, '.easy-status-capsule', 'line-height'),
   easyGap: number(easy, '.easy-status-capsule', 'gap'),
   easyHeight: number(easy, '.easy-status-capsule', 'height'),
@@ -311,6 +370,10 @@ const rules = {
   railPressed: number(controls, '.scroll-rail.dragging > div::before', 'opacity', ''),
   railFadeInMS: Number(declaration(controls, shown, 'transition-duration').match(/^(\d+)ms/)[1]),
   railFadeOutMS: Number(declaration(controls, rail, 'transition').match(/opacity\s+(\d+)ms/)[1]),
+  mapCodeSpacing: number(home, '.route-pin-code', 'letter-spacing'),
+  mapCodeWeight: number(home, '.route-pin-code', 'font-weight', ''),
+  powerGap: number(home, '.connection-actions .power-button', 'gap'),
+  telemetryWeight: number(home, '.telemetry-chart-frame', 'font-weight', ''),
   panelTitleSize: number(home, '.panel-kicker', 'font-size'),
   panelTitleWeight: Number(light('font-weight-bold')),
   nodeUsageSize: number(home, '.node-usage-name', 'font-size'),

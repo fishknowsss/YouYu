@@ -218,12 +218,14 @@ func (h *home) routeMap() {
 			matrix := routeTransform(ui.Rect{W: 413, H: 179})
 			pin := func(code string, q ui.Point, offset float32) {
 				x, y := q.X*matrix.A+matrix.X, q.Y*matrix.D+matrix.Y
-				ui.Row().Style(at(max(0, min(367, x-23)), max(0, min(160, y+offset)), 46, 18), s.Justify(s.Center), s.Align(s.Center)).Children(func() { label(code, 12, 700, txt) })
+				ui.Row().Style(at(max(0, min(367, x-23)), max(0, min(160, y+offset)), 46, 18), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+					ui.Text(code).Style(s.FontSize(12), s.FontWeight(mapCodeWeight), s.LetterSpacing(mapCodeSpacing), s.TextColor(txt))
+				})
 			}
-			pin("CHN", projectMap(115.6, 32.2), 8)
+			pin("CHN", projectMap(115.6, 32.2), 9)
 			for _, a := range arcs {
 				x, y := a.b.X*matrix.A+matrix.X, a.b.Y*matrix.D+matrix.Y
-				off := float32(7)
+				off := float32(9)
 				if y < 95 && x > 122 && x < 189 {
 					off = -25
 				}

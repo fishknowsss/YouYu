@@ -3,7 +3,6 @@ package main
 
 import (
 	"encoding/base64"
-	"fmt"
 	"strings"
 	"time"
 
@@ -12,10 +11,21 @@ import (
 )
 
 var (
-	netBlue = dual("#275da4", "#91c7ff")
-	netSoft = dual("#eee6fc", "#463459")
-	netLine = dual("#ebe8f2", "#433d4e")
+	connectionProxyEdge = s.LightDark(s.Hex("#e2dfe9").MixOklab(nodeAccent, .3), s.RGBA(203, 166, 255, .3))
+	netSoft             = dual("#eee6fc", "#463459")
+	netLine             = dual("#ebe8f2", "#433d4e")
 )
+
+// WebKit rounds premultiplied components and opacity independently before
+// applying the coverage mask. Resolve both colors against the current theme.
+func desktopRuleColor(ink, bg s.Color, opacity, coverage float32) s.Color {
+	mask := int(255 * max(0, min(coverage, 1)))
+	mul := func(x, y int) int { return (x*y + 127) / 255 }
+	source := func(v uint8) int { return mul(int(float32(v)*opacity+.5), mask) }
+	inv := 255 - source(255)
+	channel := func(fg, base uint8) uint8 { return uint8(min(255, source(fg)+mul(int(base), inv))) }
+	return s.RGB(channel(ink.R, bg.R), channel(ink.G, bg.G), channel(ink.B, bg.B))
+}
 
 func netLineAt(x, y, w float32) { ui.Box().Style(at(x, y, w, 1), s.Background(netLine)) }
 
@@ -39,7 +49,7 @@ func netCell(v string, x, y, w, height float32, weight int, c s.Color) {
 }
 
 func netSearch(signal *ui.Signal[string], name, placeholder string, x, y, w float32) {
-	ui.TextInput(signal).Placeholder(placeholder).Label(name).Style(at(x, y, w, 32), s.FontSize(13), s.Padding(0, 27, 0, 10), s.Radius(8), s.Background(controlFill), s.BorderWidth(1), s.BorderColor(edge), s.FocusVisible(s.BorderColor(tint)))
+	ui.TextInput(signal).Placeholder(placeholder).Label(name).Style(at(x, y, w, 32), desktopField(), s.FontSize(13), s.FontWeight(400), s.Padding(0, 27, 0, 10), s.Radius(8), s.Background(card), s.BorderWidth(1), s.BorderColor(strongLine), s.Focused(s.BorderColor(focusInk)))
 	ui.DynamicOn(func() bool { return signal.Get() != "" }, func(show bool) {
 		if show {
 			ui.ButtonBase().Label("清除"+name).OnClick(func() { signal.Set("") }).FocusRing(false).Style(at(x+w-26, y+4, 23, 24), s.Radius(6), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() { label("×", 15, 600, dim) })
@@ -48,6 +58,9 @@ func netSearch(signal *ui.Signal[string], name, placeholder string, x, y, w floa
 }
 
 func netTabs(x, y, w, height float32, labels []string, selected func() int, pick func(int), disabled bool, count ...func(int) string) {
+	netTabsStyled(x, y, w, height, labels, selected, pick, disabled, nil, count...)
+}
+func netTabsStyled(x, y, w, height float32, labels []string, selected func() int, pick func(int), disabled bool, activeInk []s.Color, count ...func(int) string) {
 	unit := (w - 6) / float32(len(labels))
 	group, item := ui.RoleRadioGroup, ui.RoleRadio
 	if len(count) > 0 {
@@ -78,6 +91,9 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 			}).Style(at(2+float32(i)*unit, 2, unit, height-6), s.BorderWidth(1), s.BorderColor(s.Transparent), s.FocusVisible(s.BorderColor(tint)), s.Radius(6), s.Pressed(s.Scale(.975)))
 			items[i].Children(func() {
 				color := func() s.Color {
+					if selected() == i && i < len(activeInk) {
+						return activeInk[i]
+					}
 					if selected() == i {
 						return tint
 					}
@@ -98,20 +114,39 @@ func netTabs(x, y, w, height float32, labels []string, selected func() int, pick
 				}
 				ui.Row().Style(s.MaxWidth(unit-6), s.Align(s.Center), s.Gap(6)).Children(func() {
 					ui.Text(title).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600), s.TextColor(color))
-					ui.Row().Style(s.MinWidth(26), s.Height(18), s.Padding(0, 4), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color {
+					ui.Row().Style(s.MinWidth(26), s.Height(18), s.Padding(0, 2), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color {
 						if selected() == i {
-							return tintButton
+							return accentSoft
 						}
 						return raised
 					}), s.BorderWidth(1), s.BorderColor(func() s.Color {
 						if selected() == i {
-							return tintButtonLine
+							return connectionProxyEdge
 						}
 						return edge
 					})).Children(func() {
-						ui.Text(func() string { return count[0](i) }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(func() string { return count[0](i) }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color {
+							if selected() == i {
+								return tint
+							}
+							return dim
+						}), s.SingleLine(true), s.Ellipsis("…"))
 					})
 				})
+			})
+		}
+	})
+}
+
+func connectionEmpty(top float32, title, note, actionName string, fn func()) {
+	ui.Column().Style(at(0, top, 717, workspaceHeight()-2-top), s.Justify(s.Center), s.Align(s.Center), s.Gap(6)).Children(func() {
+		label(title, 14, 600, dim)
+		if note != "" {
+			label(note, 13, 500, dim)
+		}
+		if fn != nil {
+			ui.Row().Style(s.Padding(6, 0, 0, 0)).Children(func() {
+				ui.ButtonBase().Label(actionName).FocusRing(false).OnClick(fn).Style(s.Padding(0, 12), s.Height(30), s.Radius(8), s.Background(controlFill), s.BorderWidth(1), s.BorderColor(controlEdge), controlShadow.style(), s.Hover(s.Background(controlHover)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() { label(actionName, 13, 600, softInk) })
 			})
 		}
 	})
@@ -170,10 +205,7 @@ func netAmount(v int64) string {
 	if v < 0 {
 		return "—"
 	}
-	if v >= 1<<40 {
-		return fmt.Sprintf("%.1fTB", float64(v)/(1<<40))
-	}
-	return bytesLabel(v)
+	return dashboardBytes(v)
 }
 
 func netDisplay(v string) string {

@@ -45,6 +45,14 @@ func newFrameMotion(from, to mygo.Rectangle, now time.Time) *frameMotion {
 	}
 	return m
 }
+func (m *frameMotion) retarget(current, area mygo.Rectangle) bool {
+	if area.Width <= 0 || area.Height <= 0 || current.X >= area.X+area.Width || current.Y >= area.Y+area.Height || current.X+current.Width <= area.X || current.Y+current.Height <= area.Y {
+		return false
+	}
+	m.target = centeredFrame(m.target, m.target.Width, m.target.Height, area)
+	return true
+}
+
 func (m *frameMotion) step(now time.Time) (mygo.Rectangle, bool) {
 	dt := now.Sub(m.last).Seconds()
 	m.last = now

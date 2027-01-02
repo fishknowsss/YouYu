@@ -22,13 +22,13 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "Trial.tsx": {
-    "file": "assets/Trial-CznhXLzI.js",
+    "file": "assets/Trial-Co349Yz3.js",
     "name": "Trial",
     "src": "Trial.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-3zaDq1Qn.js",
-      "_index-xjQoSaqW.js",
+      "_index-DJ9pRIsi.js",
       "pet.tsx",
       "_pet-sprite-CiRSVdBS.js",
       "_motion-B_z8HbCM.js"
@@ -37,12 +37,8 @@
       "assets/Trial-DBXyoB21.css"
     ]
   },
-  "_index-DeaDBc-3.css": {
-    "file": "assets/index-DeaDBc-3.css",
-    "src": "_index-DeaDBc-3.css"
-  },
-  "_index-xjQoSaqW.js": {
-    "file": "assets/index-xjQoSaqW.js",
+  "_index-DJ9pRIsi.js": {
+    "file": "assets/index-DJ9pRIsi.js",
     "name": "index",
     "imports": [
       "_react-3zaDq1Qn.js",
@@ -54,12 +50,16 @@
       "Trial.tsx"
     ],
     "css": [
-      "assets/index-DeaDBc-3.css"
+      "assets/index-Dba8cqzT.css"
     ],
     "assets": [
       "assets/youyu-icon-Bj1kyXHr.png",
       "assets/InterVariable-DiVDrmQJ.woff2"
     ]
+  },
+  "_index-Dba8cqzT.css": {
+    "file": "assets/index-Dba8cqzT.css",
+    "src": "_index-Dba8cqzT.css"
   },
   "_motion-B_z8HbCM.js": {
     "file": "assets/motion-B_z8HbCM.js",

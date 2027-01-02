@@ -73,3 +73,31 @@ func TestNativeFrameUnderDelayedDraw(t *testing.T) {
 		}
 	}
 }
+
+func TestFrameMotionWorkAreaDuringExpansion(t *testing.T) {
+	area := mygo.Rectangle{X: 0, Y: 25, Width: 1024, Height: 705}
+	from := mygo.Rectangle{X: 322, Y: 210, Width: 380, Height: 420}
+	target := centeredFrame(from, 900, 600, area)
+	now := time.Now()
+	m := newFrameMotion(from, target, now)
+	m.frame, _ = m.step(now.Add(24 * time.Millisecond))
+	axes, frame, last := m.axes, m.frame, m.last
+	if !m.retarget(frame, area) || m.target != target {
+		t.Fatal("duplicate display event changed the destination")
+	}
+	area.Height -= 52
+	if !m.retarget(frame, area) || m.target.Y+m.target.Height > area.Y+area.Height || m.axes != axes || m.last != last || m.frame != frame {
+		t.Fatal("lost the motion during a change of work area")
+	}
+	next, done := m.step(now.Add(32 * time.Millisecond))
+	if done || next.Width <= frame.Width || next.Width >= m.target.Width || len(m.done) != 0 {
+		t.Fatal("premature resize completion", next)
+	}
+	final, done := m.step(now.Add(time.Second))
+	if !done || final != m.target {
+		t.Fatal("spring did not reach the adjusted bounds", final)
+	}
+	if m.retarget(frame, mygo.Rectangle{X: -1800, Width: 1600, Height: 900}) || m.target != final {
+		t.Fatal("detached display needs immediate correction")
+	}
+}

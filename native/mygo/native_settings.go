@@ -189,7 +189,7 @@ func settingsStatus(width float32, body func()) {
 	ui.Row().Style(at(20, workspaceHeight()-52, width, 34), s.Background(fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style()).Children(body)
 }
 func settingsInput(x, y, w, height float32) s.Attr {
-	return s.Of(at(x, y, w, height), s.Radius(8), s.Background(inset), s.TextColor(txt), s.FontSize(13), s.Padding(0, 10), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
+	return s.Of(at(x, y, w, height), s.Radius(8), s.Background(card), desktopField(), s.FontSize(13), s.Padding(0, 10), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
 }
 
 func settingsSegments(name string, names []string, selected func() int, choose func(int), x, y, w, height float32, accent bool) ui.Element {
@@ -287,17 +287,17 @@ func settingsSegments(name string, names []string, selected func() int, choose f
 func settingsSwitch(name string, get func() bool, set func(bool), x, y float32) ui.Element {
 	btn := ui.ButtonBase().Role(ui.RoleSwitch).Checked(get).Label(name).FocusRing(false).OnClick(func() { set(!get()) }).Style(at(x, y, 42, 24), s.Radius(12), s.BorderWidth(1), s.BorderColor(trackLine), trackShadow.style(), s.Checked(s.BorderColor(primaryEdge)), s.Background(func() s.Color {
 		if get() {
-			return onTint
+			return nodeAccent
 		}
 		return fill
-	}), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 130 * time.Millisecond}}))
+	}), s.FocusVisible(s.BorderWidth(1), s.BorderColor(txt)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.CubicBezier(.25, .1, .25, 1)}}))
 	btn.Children(func() {
 		ui.Box().PassThrough(true).Style(at(2, 2, 18, 18), s.X(func() float32 {
 			if get() {
 				return 18
 			}
 			return 0
-		}), s.Radius(9), s.Background(s.Hex("#ffffff")), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(20, 12, 36, .22)}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}))
+		}), s.Radius(9), s.Background(s.Hex("#ffffff")), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(20, 12, 36, .22)}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.CubicBezier(.22, 1, .36, 1)}}))
 	})
 	return btn
 }
@@ -344,7 +344,10 @@ func settingsGroup(y, height float32, body func()) {
 func settingsRow(y, height float32, name string, detail func() string, controls func()) {
 	ui.Box().Style(at(0, y, 675, height)).Children(func() {
 		if y > 0 {
-			ui.Box().Style(at(0, -1, 675, 1), s.Background(edge.Alpha(settingsDivider)))
+			ui.Box().Style(at(0, -1, 675, 1), s.Background(func() s.Color {
+				t := ui.Current().Theme()
+				return desktopRuleColor(t.Resolve(edge), t.Resolve(raised), settingsDivider, 1)
+			}))
 		}
 		textAt(name, 14, (height-38)/2, 380, 18, 13, 600, txt)
 		if detail != nil {
@@ -435,19 +438,25 @@ func (h *home) settingsResult(ok string) func(any, error) {
 func (h *home) easySettings() {
 	ui.Box().Style(at(0, 0, 380, 420), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond, Delay: 85 * time.Millisecond}, ExitDuration: 160 * time.Millisecond, Pose: true, Opacity: true}), s.Enter(s.Y(12), s.Opacity(0)), s.Exit(s.Y(12), s.Opacity(0))).Children(h.easyControls)
 }
+
+var easyFull = ui.MustParseSVG([]byte(easyFullSVG))
+
 func (h *home) easyControls() {
 	d := h.data
 	x, y := float32(94), float32(13)
 	ui.Image(h.logos().idle).Style(at(x, y, 24, 24))
 	textAt("设置", x+30, 0, 56, titleBarHeight, 14, 700, txt)
-	line := 58 - titleBarHeight/2
-	ui.Row().Style(at(23, titleBarHeight, 338, line), s.Align(s.Center), s.Gap(7)).Children(func() {
+	// Both flexible rows share the space left by the two bordered groups.
+	const line = (420 - titleBarHeight - 16 - 6*easyRowHeight - 4 - 3*easySettingsGap + 4) / 2
+	ui.Row().Style(at(23, titleBarHeight-.5, 338, line), s.Align(s.Center), s.Gap(easySummaryGap)).Children(func() {
 		ui.DynamicOn(func() string { return nodeName(d.Get()) }, func(node string) {
 			name, flag := petRoute(node)
-			if flag != nil {
-				smallNodeFlag(flag)
-			}
-			ui.Text(name).Style(s.MinWidth(0), s.FontWeight(600), s.MaxLines(1), s.Ellipsis("…"), s.TextColor(txt), s.FontSize(13)).TooltipTruncated()
+			ui.Row().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(flagGap)).Children(func() {
+				if flag != nil {
+					smallNodeFlag(flag)
+				}
+				ui.Text(name).Style(s.MinWidth(0), s.FontWeight(600), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(txt), s.FontSize(easyNodeSize), s.LineHeight(float32(easyLine)/easyNodeSize)).TooltipTruncated()
+			})
 		})
 		ui.Text(func() string {
 			d := h.data.Get()
@@ -468,7 +477,7 @@ func (h *home) easyControls() {
 				return "已连接"
 			}
 			return "未连接"
-		}).Style(s.TextColor(dim), s.FontSize(12), s.FontWeight(500), s.NoShrink(true))
+		}).Style(s.TextColor(dim), s.FontSize(easySmallSize), s.LineHeight(float32(easyLine)/easySmallSize), s.FontWeight(500), s.NoShrink(true))
 		ui.Box().Style(s.Grow(1))
 		ui.DynamicOn(func() string {
 			switch h.powerAction() {
@@ -489,20 +498,20 @@ func (h *home) easyControls() {
 			ui.ButtonBase().Label(name).FocusRing(false).OnClick(h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Height(28), s.NoShrink(true), s.Padding(0, 12), s.Radius(8), s.BorderColor(controlEdge), s.BorderWidth(1), s.Background(controlFill), controlShadow.style(), s.Hover(s.Background(controlHover)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() { label(name, 12, 600, softInk) })
 		})
 	})
-	y = titleBarHeight + line + 13
+	y = titleBarHeight + line + easySettingsGap + 1
 	for i, r := range []struct{ key, name string }{{"mode", "代理模式"}, {"refresh", "当前订阅"}, {"openAtLogin", "开机自启"}, {"autoConnectOnLaunch", "启动时自动连接"}, {"desktopPetEnabled", "桌面宠物"}, {"themePreference", "外观"}} {
 		if i == 2 {
-			y += 14
+			y += easySettingsGap + 2
 		}
 		switch i {
 		case 0:
-			surface(16, y-1, 348, 86, 13)
+			surface(16, y-1, 348, 2*easyRowHeight+2, 13)
 		case 2:
-			surface(16, y-1, 348, 170, 13)
+			surface(16, y-1, 348, 4*easyRowHeight+2, 13)
 		default:
-			ui.Box().Style(at(29, y, 322, 1), s.Background(edge.Alpha(easyDivider)))
+			ui.Box().Style(at(29, y, 322, 1), s.Background(edge.MixOklab(card, 1-easyDivider)))
 		}
-		textAt(r.name, 29, y, 117, 42, 13, 500, txt)
+		textAt(r.name, 29, y, 117, easyRowHeight, 13, 500, txt)
 		switch r.key {
 		case "mode":
 			h.settingsChoices(r.key, r.name, []string{"规则", "全局", "直连"}, []any{"rule", "global", "direct"}, 171, y+5, 180)
@@ -520,8 +529,11 @@ func (h *home) easyControls() {
 		default:
 			h.settingsToggle(r.key, r.name, 309, y+9)
 		}
-		y += 42
+		y += easyRowHeight
 	}
 	action("完成", 299, 369, 65, 32, 8, true, func() { h.openPage(0) })
-	ui.ButtonBase().FocusRing(false).Label("完整设置").OnClick(func() { h.settingsTab("general"); h.openPro(6) }).Style(at(16, 404-line, 78, line), s.Radius(9), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(txt), s.BorderWidth(1))).Children(func() { label("完整设置", 12, 600, txt); petIcon("next", dim) })
+	ui.ButtonBase().FocusRing(false).Label("完整设置").OnClick(func() { h.settingsTab("general"); h.openPro(6) }).Style(at(16, 403.5-line, 78, line), s.Gap(easyFullGap), s.Radius(9), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(focusInk), s.BorderWidth(1))).Children(func() {
+		ui.Text("完整设置").Style(s.FontSize(12), s.FontWeight(600), s.LineHeight(float32(easyLine)/12), s.TextColor(softInk))
+		ui.Icon(easyFull).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk))
+	})
 }

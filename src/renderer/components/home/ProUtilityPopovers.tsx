@@ -154,10 +154,10 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           <span className="pro-utility-left">
             <svg className="pro-utility-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
               <path
-                d="M2.5 5.5h8.2m0 0L8.4 3.2m2.3 2.3L8.4 7.8M13.5 10.5H5.3m0 0l2.3-2.3m-2.3 2.3l2.3 2.3"
+                d="M2 5h12m-3-3 3 3-3 3M14 11H2m3 3-3-3 3-3"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.45"
+                strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -198,12 +198,12 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           onClick={() => setActivePopover((prev) => (prev === 'diagnostics' ? null : 'diagnostics'))}
         >
           <span className="pro-utility-left">
-            <svg className="pro-utility-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <svg className="pro-utility-icon" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
               <path
-                d="M2 8.2h2.4l1.5-3.4l2.4 6.4l1.7-3.8l1.2 0.8H14"
+                d="M1 7h3l1-3 2 6 2-4 1 1h3"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.45"
+                strokeWidth="1.4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />

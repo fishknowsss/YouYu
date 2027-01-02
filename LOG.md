@@ -1,8 +1,8 @@
 # YouYu 开发与交接
 
-当前公开版本为 [2.5.8](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.8)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
+当前公开版本为 [2.5.9](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.9)。开发入口见 [README](README.md#日常迭代)，发布流程见[打包与发布](docs/release-packaging.md)。
 
-## 2.5.8 之后的 macOS 性能候选（未发布）
+## 从 2.5.8 起的性能和全原生主窗试验
 - 桌宠在原生面板内跟踪指针，只向播放器发送改变后的局部坐标，逐帧复核透明像素。贴边动作按眨眼、入睡和掉落的时间唤醒，关闭面板时撤销采样。AppKit 直接显示帧图像。试过为图集读取增加缓冲，本机交替测量无收益，已撤回。主窗和菜单并行准备，挂载期间预读首份状态。保留图标解码、绘制回调和专业视图首屏资源，激活和显窗在同一轮主线程调用内完成。隐藏、最小化和关窗回收策略未改。
 - [正常动画四版对照](https://github.com/fishknowsss/YouYu/actions/runs/53073018814)的三个 compare 任务在各自托管 Mac 上轮换正式包、仅桌宠、仅启动和合并版 865446f9。关主窗贴边 CPU 三机中位数 0.974% → 0.440%，88 秒含睡姿和掉落 3.583% → 2.834%（单核 100%）。空配置预热后启动，合并版同机同轮配对的 WebContent 创建、主窗可见、输入框聚焦分别提前 104、23、9 毫秒。宿主波动大，勿外推到真实订阅、Windows 或官网倍数。 [逐帧对照](https://github.com/fishknowsss/YouYu/actions/runs/53073141506)确认托管机默认开启减弱动态效果。此时 2.5.8 和候选均直接到达目标尺寸，简洁视图图标可见断言在两版同时报错。正常动画原断言两版通过。保留终点判断和时间限制。首次补测发现延迟处理鼠标按下会缩短拖动距离，e915cfe3 改为读取事件坐标。[三机复测](https://github.com/fishknowsss/YouYu/actions/runs/53075922634)四版 96 次首切、右键开关与 216×180 点落点均正确。批测中重开主窗曾等待首帧超时，[同一提交复测](https://github.com/fishknowsss/YouYu/actions/runs/53076859819)实窗预检通过。
 
@@ -58,6 +58,13 @@
 - [四机跟踪](https://github.com/fishknowsss/YouYu/actions/runs/53187175151)定位到最后一个 MyGo 窗口关闭后切片仍持有尾指针。清尾并按视图释放品牌位图。[另四机](https://github.com/fishknowsss/YouYu/actions/runs/53189287284)关窗留桌宠，88 秒私有内存中位 76.10 → 73.46 MiB，四台存活 Go 堆各少约 1.64 MiB，首次重开 120 → 96 毫秒。销毁文字系统仅多省 0.26 MiB，重开回到 129 毫秒，未采用。仍有 GDI 与后台 CPU 差距。
 - [3f330cf6 分帧准备字形](https://github.com/fishknowsss/YouYu/actions/runs/53192732526)与 d6453276 在双端各 600 帧及本机暗色分数倍率 900 帧一致。首现间隔缩短，但全程最长间隔中位数 Mac 35.75 → 40.57、Windows 35.20 → 37.22 毫秒，未采用。保留 d6453276 的产品代码。仍需处理 Mac 首次点击与长帧、Windows 字重、图层、桌宠、实体高刷及混合 DPI。
 - 本地完整 12 项、竞态、载荷、回环通过。最初托管回环误读常规包，改用验收包后双端通过。默认 WebView 批量重开曾三次等首绘超时。[另两台 Mac 换序](https://github.com/fishknowsss/YouYu/actions/runs/53194463246)保持原 3 秒时限，保留版综合和休眠 4/4，08a947a3 为 3/4，同一阶段超时。两版均保留慢样本。 交接见本树 output/perf-stage8-raster，compare.html 保留原图与 DOM，sources.csv 和 regions.csv 支持回查，README.md 说明版本、取舍、时间和待验项，evidence.zip 保存采样及失败。
+
+### 第九阶段，以正式 2.5.9 为参照
+- [2.5.9](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.9) 的 WebView 客户端 e2a8a07f 已正式发布，bb15a69b 完成切换。仅带两个首页图标、已验收的 Mac 启动和桌宠调整、双端睡姿行列复用、Mihomo 1.19.28 元数据缓存和虚拟列表验收定位。公开包验收先后遇到回环取消断管、选源探测后续传被计为两次请求。保留原条件，[同一次双端验收](https://github.com/fishknowsss/YouYu/actions/runs/53241148773)、[三源](https://github.com/fishknowsss/YouYu/actions/runs/53242821150)和[官网实下载](https://github.com/fishknowsss/YouYu/actions/runs/53242823394)全部通过。正式包未替换。
+- 本工作树原生主窗仍需 YOUYU_NATIVE_UI=1，保留默认 WebView、休眠与包版本。2.5.9 Mac WebView 为唯一参照，Mac 右上、Windows 左上，Windows 托盘及网络操作说明仍用真实系统文案。核对页和逐场景源码见 output/perf-stage9 的 compare.html、sources.csv 与 README.md。构建时提取 SVG、颜色、阴影、字号、状态与动画参数。修正分数基线、等宽数字空格、字重、图层合成及透明素材。新增连接预览、简洁节点键盘和防误触、端口确认和错误恢复。
+- [四机交叉与双端实窗](https://github.com/fishknowsss/YouYu/actions/runs/53242771406)同口径 15 个场景全图 8.62289% → 5.24430%，只交换按钮框 4.87453%。120 组各自的差异像素数和最大通道差总量均降低。另测简洁选节点和原地预览。[再校准](https://github.com/fishknowsss/YouYu/actions/runs/53243977132)原 CSS 浮层颜色、按钮和禁用态。[Windows 排版复核](https://github.com/fishknowsss/YouYu/actions/runs/53244213828)修正连接页空态一像素回退。计入 17 项后全图 6.00978%，仅交换按钮 5.62700%。桌宠边缘、文字、阴影与动画仍未完全一致。
+- [同机交叉](https://github.com/fishknowsss/YouYu/actions/runs/53240374989)原生各九对，Mac 首输入 648 → 720 毫秒、Windows 212 → 198 毫秒，收拢反向 12/12、36/36。关窗留宠 Windows 第 88 秒私有内存 73.10 → 65.86 MiB，单核 0.749% → 0.599%。[四机隔离字体](https://github.com/fishknowsss/YouYu/actions/runs/53239448717)只读映像令原生中位节省 5.73 MiB，首重开慢约 20 毫秒。分批预备字形与合并窗口查询未见稳定收益，均不采用。
+- [窗口轨迹](https://github.com/fishknowsss/YouYu/actions/runs/53243364006)里 18 次首切有 11 次收到显示变更，立即完成弹簧，最重一步跳过 520px。只忽略相同显示信息无效。Mac 原生改为仍在可见区时保留速度、时间和当前位置，只重算终点。[三机](https://github.com/fishknowsss/YouYu/actions/runs/53244594457)新路径 9/9，3 次显示事件后继续插值，反向 12/12。对照有一次超时后达到目标，保留记录和[同包复测](https://github.com/fishknowsss/YouYu/actions/runs/53245606272)。首次显现间隔中位 30.91 → 28.44 毫秒，最慢 147.30 毫秒仍待查。简洁视图两种面板关闭后的焦点另有本机回归。12 项、竞态和载荷通过，原生实验未合并、未发布。
 
 ## 2.5.8 客户端改动
 - 侧栏依次为首页、节点、测试、流量、连接、桌宠、设置。保留旧六项快捷键，新增 7，首页明细直达。流量页上方时段和上下行曲线联动，下方左选应用、右看域名和节点。订阅出站按建立时订阅、实际叶节点、应用、域名、北京时间小时累计，使用与内核同版本的 bbolt，本机保存且不做按天淘汰。点「代理流量」标题切换本机汇总，单独保留旧版和直连数据。已用回环验证短连接终值和直连别名排除。
@@ -120,15 +127,11 @@
 
 - 2.5.6 发布后只读对照。Apple Silicon 上两轮交换顺序、每轮独立编译缓存，托管 Mac TUN 的非特权准备段平均 77.63 → 70.39 秒。四份内核和对应源码分别同摘要。2.5.3–2.5.5 直达 2.5.6 的双端更新回放三轮中位数 15.41 → 12.46 秒，七个补丁逐字节一致。保留正式构建原有的增量生成方式，预先单独编译工具两轮都更慢。
 - 同一封存包只读下载一次对照为 158.95 → 136.16 秒，网络会波动。4 MiB 分段实测 219.16 秒，保留 1 MiB，剩余少量慢段时才用空闲连接复取。[原发布](https://github.com/fishknowsss/YouYu/actions/runs/52906848681)的双端安装已通过，仅镜像超时。按回执回放只需补验镜像，原并行复验 162 秒中有 133 秒在等待重复安装。此差值按原运行时间戳计算，未重发或计时整个线上流程。
-
 - [发布流程](docs/release-packaging.md#从客户端提交连续执行)支持从精确客户端提交自动衔接和按回执恢复。并行取回封存文件和托管重建补丁，正式归档再独立重建。托管双端保留连续两轮三源验收，公开后补验安装与回退，官网就绪后核对真实 Chrome 下载。正式执行时将同一客户端提交号传给托管 Mac TUN，工作流核对主干和验证结果。
 - [2.5.3 只读演练](https://github.com/fishknowsss/YouYu/actions/runs/52754099208)全部 12 项通过。对照包含两端无缓存构建、历史七个补丁、公开包升级、1 MiB 续传、Windows 卸载和官网四个入口。并行实现首版在 Windows 误用 MSYS tar，调整 PATH 又影响 shell，最终由 Node 使用原生工具启动。没有重签、写生产或重新发布。
 - [同场构建对照](https://github.com/fishknowsss/YouYu/actions/runs/52754840024)使用相同客户端和三基底。带内核本机全检关闭工具缓存从 56.61 秒到 46.40 秒。755 条 Go 通过与 12 条条件跳过逐名相同，原 485 条 Vitest 全保留，另增 4 条。原主干一次热测重绑端口提示占用，单项 15 轮和原全量两轮复测通过，未确认占用来源。
-
 - 2.5.1 未公开。预部署时 [开发依赖检查](https://github.com/fishknowsss/YouYu/actions/runs/52734015360) 两次拦下 minimatch 11.0.13。保留原标签，撤回预部署补丁，更新 ESLint 依赖链后以 2.5.2 重新构建和签名。
-
 - 按场景整理旧版回归，保留测试名称与索引。窗口接口按 Go 语法树和 TS 类型核对，规则直接比对客户端生成结果与下载服务。Windows 本地交叉检查另编译并检查注入浏览器事件的正式变体。
-
 - 新工作树运行 `npm run dev:setup`。日常用 `check:changed` 选择检查，提交前用 `check:fast`，提交后用 `check:merge` 核对可快进的候选。局部结果不能代替全量验证。
 - 本机无打包内核的三轮热缓存对照中，完整检查中位数从 18.48 秒降至 11.11 秒。带内核的 Go 单次对照从 60.48 秒降至 40.93 秒。有内核时两种调度均通过 726 条、按条件跳过 12 条，逐名一致。
 - 连接页测试曾跨过 1.2 秒轮询周期，把已经断开的模拟连接重新显示。现在分别核对即时移除和下一次无旧游标的完整刷新。Windows 线路恢复从第三次失败起计时，新请求和旧连接末段都须在 3 秒内完成。
@@ -137,11 +140,9 @@
 
 ## 最近发布
 - [2.5.8](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.8) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52965397695)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52968560033)。
-
 - [2.5.7](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.7)（2026-12-31，`801a3b2b`）通过[双端构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52928380622)。从同批封存文件[独立重建](https://github.com/fishknowsss/YouYu/actions/runs/52929125734) 7 份补丁，`7055c718` 预部署期间公开入口保持 2.5.6。[双端预部署验收](https://github.com/fishknowsss/YouYu/actions/runs/52930578709)对官网、下载加速源和 GitHub Pages 的 21 份补丁连续两轮核对完整下载和非零断点续传，504 次请求全部通过。
 - [公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52930742265)通过。七项公开资产与封存原件逐字节一致并已归档。双端验证 2.5.4–2.5.6 直达 2.5.7、错误基底回退整包、安装失败回滚、普通下载、1 MiB 处中断续传、仅加速源及仅 GitHub 恢复。Windows 普通用户图形卸载和旧版残留清理通过。
 - `072e86c1` 正式切换官网和更新描述，保留 2.5.6 与 2.5.7 共 14 份补丁。[双端三源完整与续传](https://github.com/fishknowsss/YouYu/actions/runs/52931993722)连续两轮通过。[官网与下载验收](https://github.com/fishknowsss/YouYu/actions/runs/52931995901)核对两端签名描述、旧版 Mac 兼容入口、演示和官网交互。Mac 与 Windows 的 Chrome 分别从首屏和下载区实际点击，四次落盘文件的长度和 SHA-256 均与原件一致。
-
 - [2.5.6](https://github.com/fishknowsss/YouYu/releases/tag/v2.5.6) 通过[构建与签名](https://github.com/fishknowsss/YouYu/actions/runs/52905248108)和[公开包验收](https://github.com/fishknowsss/YouYu/actions/runs/52907657138)。
 
 ## 历史入口

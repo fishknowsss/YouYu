@@ -85,7 +85,101 @@ func (p *nativeNetworkState) probes(filter int) ([]probeRow, probeSummary) {
 	return rows, summary
 }
 
-var testRetry = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.2-3.2M11.8 2.3v2.5H9.3"/></svg>`))
+var testRetry = ui.MustParseSVG([]byte(testRetrySVG))
+var probeProgress = ui.MustParseSVG([]byte(probeProgressSVG))
+
+// CSS flex distributes the available content height equally, excluding
+// the last row's absent border. WebKit keeps 1/64 DIP in each flex item.
+func testRowPitch(height float32, count int) float32 {
+	return float32(math.Floor(float64(height+1)*64/float64(count)) / 64)
+}
+
+// MyGo snaps every rectangle to whole device pixels. Preserve partial
+// coverage on each side of a fractional rule, even at nonintegral DPI.
+func testRowDivider(p *ui.Painter, r ui.Rect, active bool, cutoff float32) {
+	ink, bg := p.Theme().Resolve(edge), p.Theme().Resolve(card)
+	if active {
+		c := p.Theme().Resolve(testRowActive)
+		bg = bg.Mix(c, float32(c.A)/255)
+	}
+	scale := p.Scale()
+	top, bottom := r.Y*scale, (r.Y+r.H)*scale
+	for y := float32(math.Floor(float64(top))); y < bottom; y++ {
+		coverage := min(y+1, bottom) - max(y, top)
+		if y >= cutoff*scale-.5 {
+			bg = p.Theme().Resolve(card)
+		}
+		p.Fill(ui.Rect{X: r.X, Y: y / scale, W: r.W, H: 1 / scale}, desktopRuleColor(ink, bg, testDivider, coverage), 0)
+	}
+}
+
+// Compact test.css grid: 697 DIP after padding, 7 gaps, 5 fixed columns.
+const (
+	probeUnit      = float32(697-7*6-48-54-62-60-48) / (1.08 + 1 + 1.12)
+	probeNameWidth = probeUnit * 1.08
+	probeTypeX     = 9 + probeNameWidth + 6
+	probeStatusX   = probeTypeX + 48 + 6
+	probeIPX       = probeStatusX + 54 + 6
+	probeRegionX   = probeIPX + probeUnit + 6
+	probeDurationX = probeRegionX + 62 + 6
+	probeChainX    = probeDurationX + 60 + 6
+)
+
+func (r probeRow) statusCell(height float32) {
+	status, ink := r.status()
+	bg, weight := s.Transparent, 500
+	switch {
+	case r.testing:
+		bg, weight = accentSoft, 600
+	case r.Status == "available":
+		bg, weight = dual("#e3f4ee", "#244638"), 600
+	case r.Status == "failed" || r.Status == "blocked" || r.Status == "timeout":
+		bg, weight = dual("#ffe7f0", "#442838"), 600
+	}
+	ui.Row().Style(at(probeStatusX, (height-18)/2, 54, 18), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Row().Style(s.MinWidth(50), s.NoShrink(true), s.Height(18), s.Padding(0, 6), s.Radius(9), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text(status).Style(s.FontSize(12), s.FontWeight(weight), s.LineHeight(1), s.Y(-.5), s.SingleLine(true), s.TextColor(ink))
+		})
+	})
+}
+
+func probeValue(value string, ink s.Color) (string, int, s.Color) {
+	if value == "" || value == "-" {
+		return "-", 500, dim
+	}
+	return value, 600, ink
+}
+
+func (r probeRow) resultCells(height float32) {
+	value, weight, ink := probeValue(r.IP, txt)
+	netCell(value, probeIPX, 0, probeUnit, height, weight, ink)
+	value, weight, ink = probeValue(r.Region, softInk)
+	netCell(value, probeRegionX, 0, 62, height, weight, ink)
+	value, weight, ink = probeValue(r.duration(), softInk)
+	rightText(value, probeDurationX, 0, 52, height, 12, weight, ink)
+	if len(r.Chains) == 0 {
+		netCell("-", probeChainX, 0, probeUnit*1.12, height, 500, dim)
+		return
+	}
+	ui.Row().Style(at(probeChainX, 0, probeUnit*1.12, height), s.Gap(3), s.Align(s.Center), s.Overflow(s.Clip)).Tooltip(strings.Join(r.Chains, " / ")).Children(func() {
+		for index, chain := range r.Chains {
+			if index > 0 {
+				label("/", 12, 600, dim)
+			}
+			probeRoute(chain, 12)
+		}
+	})
+}
+
+func probeRoute(node string, size float32) {
+	title, flag := petRoute(node)
+	ui.Row().Style(s.MinWidth(0), s.Gap(flagGap), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+		if flag != nil {
+			smallNodeFlag(flag)
+		}
+		ui.Text(title).Style(s.MinWidth(0), s.FontSize(size), s.FontWeight(600), s.TextColor(softInk), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
+	})
+}
 
 func (r probeRow) duration() string {
 	if ms := r.Timings.TotalMs; ms != nil && *ms > 0 {
@@ -153,31 +247,36 @@ func (h *home) testPage() {
 		_, sum := p.probes(0)
 		running := line[0] == "running"
 
-		if running {
-			netCell("当前线路", 0, 0, 59, 28, 530, dim)
-			netRoute(line[1], 62, 0, 240, 28, 620, txt)
-		} else {
-			netCell("开启代理后可测各站点连通状态", 0, 0, 325, 28, 600, softInk)
-		}
 		batch := p.runs[""]
+		if running {
+			ui.Row().Style(at(0, 0, 425, 28), s.Gap(6), s.Align(s.Center)).Children(func() {
+				label("当前线路", testTitleSize, 600, softInk)
+				probeRoute(line[1], testTitleSize)
+				if batch != nil {
+					label(fmt.Sprintf("已测 %d/%d", sum.tested, len(probeCatalog())), testTitleSize, 600, tint)
+				}
+			})
+		} else {
+			textAt("开启代理后可测各站点连通状态", 0, 0, 325, 28, testTitleSize, 600, softInk)
+		}
 		caption := "测全部"
 		if batch != nil {
 			caption = "停止"
 			if batch.stopping {
 				caption = "停止中"
 			}
-			netCell(fmt.Sprintf("已测 %d/%d", sum.tested, len(probeCatalog())), 309, 0, 99, 29, 600, tint)
+
 		}
 		title := "复制摘要"
 		if copied.Get() {
 			title = "已复制"
 		}
-		netButton(title, 557, 0, 80, 28, false, sum.tested == 0, func() {
+		button(title, 557, 0, 80, 28, 8, false, func() {
 			h.copyText(p.summaryText(h.data.Peek()))
 			copied.Set(true)
 			ui.Current().After(1800*time.Millisecond, func() { copied.Set(false) })
-		})
-		netButton(caption, 645, 0, 74, 28, true, !running || batch == nil && len(p.runs) > 0 || batch != nil && batch.stopping, func() { copied.Set(false); h.siteTest("") }).Tooltip(fmt.Sprintf("测试全部 %d 个站点", len(probeCatalog())))
+		}).Disabled(sum.tested == 0).Children(func() { label(title, testTitleSize, 500, softInk) })
+		button(caption, 645, 0, 74, 28, 8, true, func() { copied.Set(false); h.siteTest("") }).Disabled(!running || batch == nil && len(p.runs) > 0 || batch != nil && batch.stopping).Children(func() { label(caption, testTitleSize, 600, on) }).Tooltip(fmt.Sprintf("测试全部 %d 个站点", len(probeCatalog())))
 	})
 	type bandStatus struct {
 		title, tip string
@@ -193,14 +292,16 @@ func (h *home) testPage() {
 			if p.bandwidth != nil {
 				ui.Spinner().Style(s.Size(13), s.TextColor(tint))
 			} else {
-				ui.Icon(dashboardMeter).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk))
+				ui.Icon(dashboardMeter).Style(s.Size(16), s.FontSize(16), s.TextColor(softInk))
 			}
-			ui.Text(func() string { return h.bandwidthLabel("") }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(txt))
+			ui.Text(func() string { return h.bandwidthLabel("") }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(softInk))
 		})
 	})
 	bodyHeight := workspaceHeight() - 140
 	ui.Box().Style(at(0, 34, 719, workspaceHeight()-34)).Children(func() {
-		ui.Box().Style(at(0, 0, 497, 28), s.Background(raised), s.Radius(8))
+		const summaryWidth = 719 - testFilterWidth - 6
+		const summaryColumn = float32(summaryWidth) / 6.65
+		ui.Box().Style(at(0, 0, summaryWidth, 28), s.Background(raised), s.Radius(8))
 		ui.Dynamic(func() {
 			p.sitesChanged.Get()
 			_, sum := p.probes(0)
@@ -210,36 +311,45 @@ func (h *home) testPage() {
 			}
 			values := []string{fmt.Sprint(sum.available), fmt.Sprint(sum.blocked), fmt.Sprint(sum.timeout), fmt.Sprint(sum.failed), fmt.Sprint(sum.ips), avg}
 			for i, title := range []string{"可用", "受限", "超时", "失败", "出口", "平均"} {
-				x := float32(i) * 74.75
+				x := float32(i) * summaryColumn
 				col := txt
 				if i == 0 {
 					col = netGood
 				} else if i < 4 {
 					col = netBad
 				}
-				netCell(title, x+10, 0, 28, 28, 500, dim)
-				right := x + 65
+				netCell(title, x+10, 0, 28, 28, 600, dim)
+				right := x + summaryColumn - 10
 				if i == 5 {
-					right = 485
+					right = summaryWidth - 10
 				}
 				ui.Row().Style(at(x+36, 0, right-x-36, 28), s.Justify(s.End), s.Align(s.Center)).Children(func() { label(values[i], 12, 600, col) })
 				if i < 5 {
-					ui.Box().Style(at(x+74, 7, 1, 14), s.Background(edge))
+					ui.Box().Style(at(x+summaryColumn, 7, 1, 14), s.Background(strongLine))
 				}
 			}
 		})
-		netTabs(503, 0, 216, 28, []string{"全部", "AI", "专项", "国际", "异常"}, filter.Get, filter.Set, false)
+		netTabs(719-testFilterWidth, 0, testFilterWidth, 28, []string{"全部", "AI", "专项", "国际", "异常"}, filter.Get, filter.Set, false)
 		surface(0, 34, 719, bodyHeight+26, 16).Children(func() {
 			ui.Box().Style(at(0, 0, 717, 24), s.Background(raised))
 		})
 		for i, name := range []string{"网站", "类型", "状态", "出口 IP", "归属地", "耗时", "策略链"} {
-			netCell(name, []float32{11, 159, 216, 260, 386, 483, 520}[i], 35, 86, 24, 600, dim)
+			x := []float32{9, probeTypeX, probeStatusX, probeIPX, probeRegionX, probeDurationX, probeChainX}[i] + 2
+			switch i {
+			case 1, 2:
+				ui.Row().Style(at(x, 35, []float32{48, 54}[i-1], 24), s.Justify(s.Center), s.Align(s.Center)).Children(func() { label(name, 12, 600, dim) })
+			case 5:
+				rightText(name, x, 35, 52, 24, 12, 600, dim)
+			default:
+				netCell(name, x, 35, 86, 24, 600, dim)
+			}
 		}
-		netLineAt(1, 58, 717)
+		ui.Box().Style(at(1, 58, 717, 1), s.Background(edge))
 		ui.DynamicOn(filter.Get, func(f int) {
-			height := float32(32)
+			height, pitch := float32(32), float32(32)
 			if f == 0 {
 				height = bodyHeight / float32(len(probeCatalog()))
+				pitch = testRowPitch(bodyHeight, len(probeCatalog()))
 			}
 			rows := ui.NewMemoFunc(func() []probeRow { p.sitesChanged.Get(); r, _ := p.probes(f); return r }, nil)
 			selected := ui.NewMemo(func() string {
@@ -259,12 +369,12 @@ func (h *home) testPage() {
 				selectRow := func() { active.Set(r.Key) }
 				ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(func() s.Color {
 					if selected.Get() == r.Key {
-						return onTint.Alpha(.09)
+						return testRowActive
 					}
 					return s.Transparent
 				})).Children(func() {
 					ui.ButtonBase().Label("查看 "+r.Name).FocusRing(false).Role(ui.RoleRadio).Checked(func() bool { return selected.Get() == r.Key }).OnClick(selectRow).Style(at(0, 0, 658, height), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderColor(tint))).Children(func() {
-						color := dual("#305bb0", "#a7c5ff")
+						color := dual("#305bb0", "#a7c4ff")
 						cat := "国际"
 						switch r.Category {
 						case "ai":
@@ -272,26 +382,22 @@ func (h *home) testPage() {
 							color = tint
 						case "special":
 							cat = "专项"
-							color = dual("#9a4a13", "#ffc383")
+							color = dual("#9a4a13", "#f0bf90")
 						case "domestic":
 							cat = "国内"
-							color = netGood
+							color = dual("#107253", "#8fd6b8")
 						}
-						ui.Row().Style(at(9, 0, 129, height-2), s.Align(s.Center)).Children(func() {
-							ui.Text(r.Name).Style(s.FontSize(13), s.FontWeight(600), s.MaxLines(1), s.Ellipsis("…"), s.TextColor(func() s.Color {
+						ui.Row().Style(at(9, 0, probeNameWidth, height-2), s.Align(s.Center)).Children(func() {
+							ui.Text(r.Name).Style(s.FontSize(13), s.LineHeight(float32(testRowLine)/13), s.FontWeight(600), s.MaxLines(1), s.Ellipsis("…"), s.TextColor(func() s.Color {
 								if selected.Get() == r.Key {
 									return tint
 								}
 								return txt
 							}))
 						})
-						ui.Row().Style(at(144, 0, 48, height-2), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(cat, 12, 600, color) })
-						status, col := r.status()
-						ui.Row().Style(at(200, 0, 50, height-2), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() { ui.Text(status).Style(s.FontSize(12), s.FontWeight(500), s.MaxLines(1), s.TextColor(col)) })
-						netCell(cmp.Or(r.IP, "-"), 258, 0, 120, height-2, 500, dim)
-						netCell(cmp.Or(r.Region, "-"), 384, 0, 62, height-2, 520, dim)
-						rightText(r.duration(), 452, 0, 50, height-2, 12, 500, dim)
-						netRoute(cmp.Or(strings.Join(r.Chains, " / "), "-"), 518, 0, 134, height-2, 520, dim)
+						ui.Row().Style(at(probeTypeX, 0, 48, height-2), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label(cat, 12, 600, color) })
+						r.statusCell(height - 2)
+						r.resultCells(height - 2)
 					})
 					ui.DynamicOn(func() bool { p.sitesChanged.Get(); return p.runs[""] != nil }, func(batch bool) {
 						disabled := func() bool { return r.stopping || batch || header.Get()[0] != "running" }
@@ -302,22 +408,25 @@ func (h *home) testPage() {
 							} else {
 								tip = "取消测试 " + r.Name
 							}
-							ui.ButtonBase().Label(tip).Tooltip(tip).Disabled(disabled).OnClick(func() { h.siteTest(r.Key) }).FocusRing(false).Style(at(669, (height-22)/2, 29, 22), s.Radius(6), s.FocusVisible(s.Background(netSoft))).Children(func() {
-								ui.Spinner().Style(s.Size(14), s.TextColor(tint))
+							ui.ButtonBase().Label(tip).Tooltip(tip).Disabled(disabled).OnClick(func() { h.siteTest(r.Key) }).FocusRing(false).Style(at(671, (height-25)/2, 24, 24), s.Radius(6), s.FocusVisible(s.Background(netSoft))).Children(func() {
+								turn := ui.Loop(820*time.Millisecond, ui.Linear)
+								ui.Icon(probeProgress).Style(s.Size(14), s.FontSize(14), s.TextColor(tint), s.Rotate(func() float32 { return turn.Get() * 360 }))
 								if !batch {
-									ui.Box().Style(at(12, 8, 5, 5), s.Background(tint), s.Radius(1))
+									ui.Box().Style(at(9.375, 9.375, 5.25, 5.25), s.Background(tint), s.Radius(1))
 								}
 							})
 						} else {
 							ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(func() { copied.Set(false); selectRow(); h.siteTest(r.Key) }).Disabled(disabled).FocusRing(false).Style(at(671, (height-25)/2, 24, 24), s.Radius(6), s.TextColor(dual("#847d90", "#958fa7")), s.Disabled(s.Opacity(.36)), s.Hover(s.TextColor(tint)), s.Pressed(s.Scale(.91)), s.FocusVisible(s.Background(focusFill))).Children(func() { ui.Icon(testRetry).Style(s.Size(14), s.FontSize(14)) })
 						}
 					})
-					ui.Box().Style(at(0, height-1, 717, 1), s.Background(func() s.Color {
-						if row.Index()+1 >= len(rows.Get()) {
-							return s.Transparent
-						}
-						return edge.Alpha(testDivider)
-					}))
+				}).DrawOver(func(p *ui.Painter, box ui.Rect) {
+					if row.Index()+1 >= len(rows.Get()) {
+						return
+					}
+					bottom := box.Y + height
+					box.Y = bottom - 1 + float32(row.Index()+1)*(pitch-height)
+					box.H = 1
+					testRowDivider(p, box, selected.Get() == r.Key, bottom)
 				})
 			}).RowHeight(height).Label("网站分流测试").Style(at(1, 59, 717, bodyHeight))
 			ui.Dynamic(func() {
@@ -328,7 +437,7 @@ func (h *home) testPage() {
 					}
 					netEmpty(1, 59, 717, bodyHeight, title, "", "", nil)
 				}
-				ui.Box().Style(at(0, bodyHeight+66, 719, 40), s.Radius(8), s.Background(card), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+				ui.Box().Style(at(0, bodyHeight+66, 719, 40), s.Radius(8), s.Background(card), s.BorderWidth(1), s.BorderColor(edge), surfaceShadow.style()).Children(func() {
 					for _, r := range rows.Get() {
 						if r.Key != selected.Get() {
 							continue
@@ -345,13 +454,14 @@ func (h *home) testPage() {
 							color = netBad
 						}
 						for i, v := range [][2]string{{"选中", r.Name}, {"地址", cmp.Or(r.FinalURL, r.URL)}, {what, cmp.Or(r.Error, rule, "-")}, {"HTTP", status}} {
-							x, w := []float32{12, 98, 421, 655}[i], []float32{76, 312, 225, 58}[i]
+							const unit = float32(717-2*12-3*14-72-50) / 2.4
+							x, w := []float32{12, 98, 98 + 1.4*unit + 14, 655}[i], []float32{72, 1.4 * unit, unit, 50}[i]
 							ink := txt
 							if i == 2 {
 								ink = color
 							}
-							netCell(v[0], x, 1, w, 17, 500, dim)
-							netCell(v[1], x, 18, w, 18, 620, ink)
+							netCell(v[0], x, 4, w, 14, 600, dim)
+							netCell(v[1], x, 19, w, 15, 600, ink)
 						}
 						break
 					}

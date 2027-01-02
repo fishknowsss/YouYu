@@ -3,7 +3,7 @@ package main
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"image"
@@ -19,7 +19,32 @@ var brand []byte
 //go:embed assets/native-caption.png
 var caption []byte
 
-type marks struct{ idle, active, ink, small *ui.Bitmap }
+//go:embed assets/preview-*-1.png assets/idle-*-1.png
+var previewFiles embed.FS
+
+type marks struct {
+	idle, active, ink, small, compact *ui.Bitmap
+	dark                              bool
+}
+
+func (m *marks) rest(dark bool) *ui.Bitmap {
+	if m.compact == nil || m.dark != dark {
+		theme := "light"
+		if dark {
+			theme = "dark"
+		}
+		data, err := previewFiles.ReadFile("assets/idle-" + theme + "-1.png")
+		if err != nil {
+			panic(err)
+		}
+		m.compact, err = ui.DecodeBitmap(data)
+		if err != nil {
+			panic(err)
+		}
+		m.dark = dark
+	}
+	return m.compact
+}
 
 func (m *marks) title() *ui.Bitmap {
 	if m.small == nil {
@@ -158,8 +183,16 @@ func (h *home) mark(pro bool) pose {
 	if pro {
 		return pose{174.5, titleBarHeight / 2, 23, 23, 0}
 	}
-	if hasNativeSource(h.data.Peek()) || h.data.Peek().Status == "failed" || h.data.Peek().Status == "running" {
-		return pose{190, 170, 146, 146, 0}
+	d := h.data.Peek()
+	if d.Status == "failed" && h.busy.Peek() != "start" {
+		return pose{190, 170 - 43, 146 * .76, 146 * .76, 0}
+	}
+	if hasNativeSource(d) || d.Status == "failed" || d.Status == "running" {
+		home := pose{190, 170, 146, 146, 0}
+		if !h.pro.Peek() {
+			return mixPose(home, pose{190, 170 - 106, 146 * .438356, 146 * .438356, 0}, h.picker.Peek())
+		}
+		return home
 	}
 	return pose{190, 147.5, 108, 108, 0}
 }
@@ -314,7 +347,7 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 		return brands.idle
 	}
 	if t < 0 {
-		if h.page.Peek() != 0 {
+		if page := h.page.Peek(); page != 0 && page != 1 {
 			return
 		}
 		q := h.mark(false)
@@ -322,7 +355,11 @@ func (h *home) paint(p *ui.Painter, r ui.Rect) {
 		q.w *= k
 		q.h *= k
 		a := h.colorMix.Peek()
-		q.logo(p, brands.idle, 1-a)
+		idle := brands.idle
+		if p.Scale() == 1 && q.w == 146 && a < 1 {
+			idle = brands.rest(p.Theme().Dark)
+		}
+		q.logo(p, idle, 1-a)
 		q.logo(p, brands.active, a)
 		return
 	}

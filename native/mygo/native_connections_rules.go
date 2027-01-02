@@ -133,7 +133,7 @@ func (m *linkModel) status() {
 		undo := false
 		if msg == "" && n != nil {
 			msg = n.text
-			col = netGood
+			col = tint
 			if n.changed.Type != "" {
 				current := ruleAt(m.rules.Get(), n.changed)
 				undo = current != nil && current.Action == n.changed.Action
@@ -142,10 +142,20 @@ func (m *linkModel) status() {
 		if msg == "" {
 			return
 		}
-		surface(103, 465, 511, 40, 10).Children(func() {
-			netCell(msg, 14, 2, 408, 34, 600, col)
+		x, y, width := float32(12), workspaceHeight()-29, float32(693)
+		if m.tab.Get() == 1 {
+			x, y, width = 268, 5, 347
+			if len(m.rules.Get()) > 0 {
+				width -= 186
+			}
+		} else {
+			ui.Box().Style(at(0, y-4, 717, 31), s.Background(raised))
+			ui.Box().Style(at(0, y-4, 717, 1), s.Background(edge))
+		}
+		ui.Row().Role(ui.RoleStatus).Style(at(x, y, width, 26), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(msg).Style(s.MinWidth(0), s.FontSize(12), s.FontWeight(600), s.TextColor(col), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
 			if undo {
-				netButton("撤销", 427, 5, 71, 28, false, m.pending.Get() != "", func() {
+				ui.ButtonBase().Label("撤销").Disabled(m.pending.Get() != "").OnClick(func() {
 					current := ruleAt(m.h.data.Peek().UserRules, n.changed)
 					if current == nil || current.Action != n.changed.Action || m.flash.Peek() != n {
 						return
@@ -155,7 +165,7 @@ func (m *linkModel) status() {
 						return
 					}
 					m.persist(biz.UserRuleInput{Type: n.old.Type, Value: n.old.Value, Action: n.old.Action}, false, nil)
-				})
+				}).Style(s.NoShrink(true), s.Size(54, 20), s.Radius(6), s.Background(controlFill), s.BorderWidth(1), s.BorderColor(controlEdge), s.Hover(s.Background(controlHover))).Children(func() { label("撤销", 12, 600, tint) })
 			}
 		})
 	})
@@ -239,10 +249,32 @@ var linkGlyphs = sync.OnceValue(func() []*ui.SVG {
 	return icons
 })
 
-func netIconButton(i int, title, tip string, x, y, size float32, col s.Color, fn func()) ui.Element {
-	b := ui.ButtonBase().Label(title).Tooltip(tip).FocusRing(false).OnClick(fn).Style(at(x, y, size, size), s.Radius(6), s.Hover(s.Background(fill)), s.Pressed(s.Scale(.91)), s.BorderWidth(1), s.BorderColor(s.Transparent), s.FocusVisible(s.BorderColor(tint)))
-	b.Children(func() { ui.Icon(linkGlyphs()[i]).Style(s.Size(16), s.TextColor(col)) })
-	return b
+var (
+	connOK           = dual("#e8f6ef", "#1f3b30")
+	connOKBorder     = dual("#b7e2ce", "#346250")
+	connReject       = dual("#fbe8ef", "#442838")
+	connRejectBorder = s.LightDark(s.Hex("#e2dfe9").MixOklab(s.Hex("#b42857"), .32), s.RGBA(239, 162, 189, .3))
+)
+
+func linkActionColors(action string) (s.Color, s.Color, s.Color) {
+	switch action {
+	case "DIRECT":
+		return netGood, connOK, connOKBorder
+	case "PROXY":
+		return tint, accentSoft, connectionProxyEdge
+	default:
+		return netBad, connReject, connRejectBorder
+	}
+}
+
+func netIconButton(i int, title, tip, policy string, x float32, active bool, fn func()) ui.Element {
+	fg, bg, rim := linkActionColors(policy)
+	hi := s.Of(s.TextColor(fg), s.Background(bg), s.BorderColor(rim))
+	b := ui.ButtonBase().Label(title).Tooltip(tip).FocusRing(false).OnClick(fn).Style(at(x, 9.5, 24, 24), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Transparent), s.TextColor(dim), s.Hover(hi), s.Pressed(s.Scale(.93)), s.FocusVisible(s.BorderColor(focusInk)))
+	if active {
+		b.Style(hi)
+	}
+	return b.Children(func() { ui.Icon(linkGlyphs()[i]).Style(s.Size(14), s.FontSize(14)) })
 }
 
 func (m *linkModel) shortcuts(c liveLink, open func()) {
@@ -259,21 +291,17 @@ func (m *linkModel) shortcuts(c liveLink, open func()) {
 				input := in
 				input.Action = policy
 				title := "将 " + input.Value + " 设为" + linkPolicyNames[i]
-				b := netIconButton(i, title, scopeText(input)+" 设为"+linkPolicyNames[i]+"，右键选择范围", 587+float32(i)*29, 9, 26, []s.Color{netGood, tint, netBad}[i], func() { m.persist(input, true, nil) })
+				b := netIconButton(i, title, scopeText(input)+" 设为"+linkPolicyNames[i]+"，右键选择范围", policy, 607+float32(i)*25, current == policy, func() { m.persist(input, true, nil) })
 				b.ContextMenu(func(*ui.Menu) { ui.Current().Post(open) }).Disabled(func() bool { return m.pending.Get() != "" || current == policy })
-				if current == policy {
-					b.Style(s.Background(netSoft))
-				}
 			}
 		})
 	}
-	netIconButton(3, "断开 "+c.target(), "断开连接", 676, 9, 26, dim, func() { m.disconnect(c.ID) }).Disabled(func() bool { return m.closing.Get() || m.pollMsg.Get() != "" })
+	netIconButton(3, "断开 "+c.target(), "断开连接", "CLOSE", 683, false, func() { m.disconnect(c.ID) }).Disabled(func() bool { return m.closing.Get() || m.pollMsg.Get() != "" })
 }
 
 func (m *linkModel) customRules(rules *ui.Memo[[]biz.UserRule]) {
-	netSearch(m.ruleSearch, "筛选规则", "搜索域名、网段或进程", 350, 13, 255)
-	action("规则测试", 613, 13, 91, 32, 8, false, func() { m.h.kernelTools("rules") })
-	netLineAt(1, 56, 715)
+	ui.Show(func() bool { return len(m.rules.Get()) > 0 }, func() { netSearch(m.ruleSearch, "筛选规则", "搜索域名、网段或进程", 441, 5, 180) })
+	button("规则测试", 627, 5, 78, 32, 8, false, func() { m.h.kernelTools("rules") }).Children(func() { label("规则测试", 13, 600, softInk) })
 	typ := ui.NewSignal(linkRuleTypes[0])
 	draft := ui.NewSignal("")
 	feedback := ui.NewSignal("")
@@ -296,33 +324,28 @@ func (m *linkModel) customRules(rules *ui.Memo[[]biz.UserRule]) {
 		})
 	}
 	clearFeedback := func() { feedback.Set("") }
-	ui.SelectNamed(typ, linkRuleTypes, matchLabel).OnChange(clearFeedback).Label("规则类型").Disabled(saving).Style(at(14, 68, 124, 33), s.FontSize(12), s.Radius(8))
-	field = ui.TextInput(draft).Placeholder(func() string { return linkHelp[typ.Get()][0] }).OnSubmit(save).OnChange(clearFeedback).Label("规则匹配值").Disabled(saving).Style(at(146, 68, 329, 33), s.FontSize(12), s.Radius(8), s.Background(inset), s.BorderWidth(1), s.BorderColor(func() s.Color {
+	choiceMenu(typ, linkRuleTypes, matchLabel, 12, 53, 120, 32, 6).OnChange(clearFeedback).Label("规则类型").Disabled(saving)
+	field = ui.TextInput(draft).Placeholder(func() string { return linkHelp[typ.Get()][0] }).OnSubmit(save).OnChange(clearFeedback).Label("规则匹配值").Disabled(saving).Style(at(140, 53, 345, 32), desktopField(), s.Padding(0, 10), s.FontSize(13), s.FontWeight(500), s.Radius(8), s.Background(card), s.BorderWidth(1), s.BorderColor(func() s.Color {
 		if feedback.Get() != "" {
 			return netBad
 		}
-		return edge
-	}), s.FocusVisible(s.BorderColor(tint)))
+		return controlEdge
+	}), s.FocusVisible(s.BorderColor(focusInk)))
 	ui.DynamicOn(saving, func(pending bool) {
-		netTabs(483, 68, 142, 33, linkPolicyNames, policy.Get, policy.Set, pending)
+		netTabsStyled(493, 53, 132, 32, linkPolicyNames, policy.Get, policy.Set, pending, []s.Color{netGood, tint, netBad})
 		name := "添加"
 		if pending && m.pending.Peek() == "saving" {
 			name = "添加中"
 		}
-		netButton(name, 633, 68, 71, 33, true, pending, save)
+		button(name, 633, 53, 72, 32, 8, true, save).Disabled(pending).Children(func() { label(name, 13, 600, on) })
 	})
-	ui.Text(func() string { return cmp.Or(feedback.Get(), linkHelp[typ.Get()][1]) }).Style(at(15, 108, 653, 23), s.FontSize(12), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(func() s.Color {
+	ui.Text(func() string { return cmp.Or(feedback.Get(), linkHelp[typ.Get()][1]) }).Style(at(140, 90, 565, 16), s.FontSize(12), s.FontWeight(500), s.LineHeight(16./12.), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(func() s.Color {
 		if feedback.Get() != "" {
 			return netBad
 		}
 		return dim
 	})).TooltipTruncated()
-	ui.Box().Style(at(1, 135, 715, 30), s.Background(inset))
-	for i, name := range []string{"动作", "规则类型", "匹配值"} {
-		netCell(name, []float32{18, 111, 245}[i], 135, 115, 30, 620, dim)
-	}
-	netLineAt(1, 134, 715)
-	netLineAt(1, 165, 715)
+	ui.Box().Style(at(0, 116, 717, 1), s.Background(edge))
 	confirming := ui.NewSignal("")
 	ui.DynamicOn(func() int {
 		if len(m.rules.Get()) == 0 {
@@ -335,31 +358,34 @@ func (m *linkModel) customRules(rules *ui.Memo[[]biz.UserRule]) {
 	}, func(state int) {
 		switch state {
 		case 1:
-			netEmpty(0, 166, 719, 337, "暂无自定义规则", "可在上方添加域名或进程规则，也可从活动连接一键设置", "查看活动连接", func() { m.tab.Set(0) })
+			connectionEmpty(117, "暂无自定义规则", "可在上方手动添加域名或进程规则，或切换到「活动连接」一键设置", "查看活动连接", func() { m.tab.Set(0) })
 		case 2:
-			netEmpty(0, 166, 719, 337, "没有匹配的规则", "", "清除筛选", func() { m.ruleSearch.Set("") })
+			connectionEmpty(117, "没有匹配的规则", "", "清除筛选", func() { m.ruleSearch.Set("") })
 		case 0:
-			ui.List(rules.Get, func(v biz.UserRule) string { return v.ID }, func(rule biz.UserRule, _ ui.ListRow) {
-				ui.Box().Style(s.Height(41), s.Width(s.Fill), s.Hover(s.Background(inset))).Children(func() {
-					color := tint
-					if rule.Action == "DIRECT" {
-						color = netGood
-					} else if rule.Action == "REJECT" {
-						color = netBad
-					}
-					netCell(matchLabel(rule.Action), 18, 0, 81, 40, 620, color)
-					netCell(matchLabel(rule.Type), 111, 0, 127, 40, 540, dim)
-					netCell(rule.Value, 245, 0, 306, 40, 560, txt)
-					netLineAt(14, 40, 690)
+			connectionHeader(117)
+			for i, name := range []string{"动作", "规则类型", "匹配值"} {
+				netCell(name, []float32{12, 88, 236}[i], 117, 115, 29, 600, dim)
+			}
+			ui.List(rules.Get, func(v biz.UserRule) string { return v.ID }, func(rule biz.UserRule, row ui.ListRow) {
+				ui.Box().Style(s.Height(44), s.Width(s.Fill), s.Hover(s.Background(inset))).Children(func() {
+					ink, bg, rim := linkActionColors(rule.Action)
+					ui.Row().Style(at(12, 10.5, 44, 22), s.Align(s.Center), s.Justify(s.Center), s.Radius(11), s.Background(bg), s.BorderWidth(1), s.BorderColor(rim)).Children(func() { label(matchLabel(rule.Action), 12, 600, ink) })
+					netCell(matchLabel(rule.Type), 88, 6, 136, 15, 500, txt)
+					netCell(rule.Type, 88, 22, 136, 15, 500, dim)
+					settingsText(settingHint(rule.Value), 236, 12.5, 327, 18, 13, 600, txt).Tooltip(rule.Value)
+					ui.Show(func() bool { return row.Index()+1 < len(rules.Get()) }, connectionDivider)
 					ui.DynamicOn(func() bool { return confirming.Get() == rule.ID }, func(confirm bool) {
 						if !confirm {
-							netButton("删除", 641, 6, 60, 28, false, false, func() { confirming.Set(rule.ID) }).Label("删除规则 " + rule.Value).Disabled(func() bool { return m.pending.Get() != "" })
+							ui.ButtonBase().Label("删除规则 "+rule.Value).OnClick(func() { confirming.Set(rule.ID) }).Disabled(func() bool { return m.pending.Get() != "" }).Style(at(647, 8.5, 60, 26), s.Gap(4), s.Radius(6), s.TextColor(dim), s.Hover(s.Background(dangerFill), s.TextColor(netBad))).Children(func() {
+								ui.Icon(linkGlyphs()[3]).Style(s.Size(14), s.FontSize(14))
+								ui.Text("删除").Style(s.FontSize(12), s.FontWeight(600))
+							})
 							return
 						}
-						group := ui.Box().Style(at(554, 6, 149, 28))
+						group := ui.Box().Style(at(579, 8.5, 128, 26))
 						group.Children(func() {
-							cancel := netButton("取消", 0, 0, 58, 28, false, false, func() { confirming.Set("") }).Label("取消删除规则 " + rule.Value)
-							netButton("确认删除", 65, 0, 82, 28, false, false, func() { m.remove(rule); confirming.Set("") }).Label("确认删除规则 " + rule.Value).Disabled(func() bool { return m.pending.Get() != "" })
+							cancel := netButton("取消", 70, 0, 58, 26, false, false, func() { confirming.Set("") }).Label("取消删除规则 " + rule.Value)
+							button("确认删除规则 "+rule.Value, 0, 0, 66, 26, 6, false, func() { m.remove(rule); confirming.Set("") }).Style(s.Background(dangerFill), s.BorderColor(dangerEdge)).Children(func() { label("确认删除", 12, 600, dangerInk) }).Disabled(func() bool { return m.pending.Get() != "" })
 							stop := ui.Current().After(0, func() { cancel.Focus() })
 							ui.OnCleanup(stop)
 							ui.Watch(group.FocusWithin, func(focused, prior bool) {
@@ -370,7 +396,7 @@ func (m *linkModel) customRules(rules *ui.Memo[[]biz.UserRule]) {
 						})
 					})
 				})
-			}).RowHeight(41).Label("自定义规则列表").Style(at(0, 166, 716, 345))
+			}).RowHeight(44).Label("自定义规则列表").Style(at(0, 147, 717, workspaceHeight()-149))
 		}
 	})
 }
@@ -554,8 +580,8 @@ func (h *home) ruleTester() {
 			}
 		}, in)
 	}
-	ui.TextInput(target).Placeholder("输入域名、URL 或 IP").OnSubmit(submit).OnChange(invalidate).Label("测试目标域名或 IP").Style(at(8, 16, 338, 34), s.FontSize(13))
-	ui.TextInput(process).Placeholder("进程名或路径（可选）").OnSubmit(submit).OnChange(invalidate).Label("可选进程名或进程路径").Style(at(354, 16, 206, 34), s.FontSize(13))
+	ui.TextInput(target).Placeholder("输入域名、URL 或 IP").OnSubmit(submit).OnChange(invalidate).Label("测试目标域名或 IP").Style(at(8, 16, 338, 34), desktopField(), s.FontSize(13))
+	ui.TextInput(process).Placeholder("进程名或路径（可选）").OnSubmit(submit).OnChange(invalidate).Label("可选进程名或进程路径").Style(at(354, 16, 206, 34), desktopField(), s.FontSize(13))
 	ui.Dynamic(func() {
 		title := "测试命中"
 		if busy.Get() {

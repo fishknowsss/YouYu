@@ -42,6 +42,10 @@ func (sh *desktopShadows) states(hovered func() bool, hover *desktopShadows, sel
 	})
 }
 
+func desktopField() s.Attr {
+	return s.Of(s.TextColor(txt), s.PlaceholderColor(dim), trackShadow.style())
+}
+
 func at(x, y, w, h float32) s.Attr {
 	return s.Of(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(w), s.Height(h))
 }
@@ -116,8 +120,7 @@ func (h *home) confirm(title, detail, actionName string, run func()) {
 }
 func (h *home) dialogLayers() {
 	for i := range h.dialogs {
-		item := ui.NewSignal[*nativeDialog](nil)
-		h.dialogs[i] = item
+		item := h.dialogs[i]
 		ui.Watch(item.Get, func(current, previous *nativeDialog) {
 			if current == nil && previous != nil && previous.shouldClose != nil && !previous.shouldClose() {
 				item.Set(previous)

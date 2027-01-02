@@ -442,7 +442,7 @@ func (h *home) connectionsPage() {
 	})
 	surface(0, 0, 719, workspaceHeight(), 16).Children(func() {
 		ui.Box().Style(at(0, 0, 717, 43), s.Background(raised))
-		netLineAt(0, 42, 717)
+		ui.Box().Style(at(0, 42, 717, 1), s.Background(edge))
 		rows := ui.NewMemoFunc(func() []liveLink { return filterLinks(m.frame.Get(), m.filter.Get(), m.search.Get(), m.order.Get()) }, nil)
 		m.rules = ui.NewMemoFunc(func() []biz.UserRule { return h.data.Get().UserRules }, slices.Equal[[]biz.UserRule])
 		rules := ui.NewMemoFunc(func() []biz.UserRule { return filterRules(m.rules.Get(), m.ruleSearch.Get()) }, slices.Equal[[]biz.UserRule])
@@ -491,6 +491,41 @@ func (h *home) connectionsPage() {
 	})
 }
 
+func connectionHeader(top float32) {
+	ui.Box().Style(at(0, top, 717, 29), s.Background(raised))
+	ui.Box().Style(at(0, top+29, 717, 1), s.Background(edge))
+}
+
+func connectionDivider() {
+	ui.Box().PassThrough(true).Style(at(0, 43, 717, 1), s.Background(func() s.Color {
+		theme := ui.Current().Theme()
+		return desktopRuleColor(theme.Resolve(edge), theme.Resolve(card), .7, 1)
+	}))
+}
+
+func (m *linkModel) sortArrow(name string) {
+	ui.DynamicOn(m.order.Get, func(order linkSort) {
+		ui.Box().Style(s.Size(10), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+			for _, down := range []bool{false, true} {
+				y := float32(2.5)
+				if down {
+					y = 9.5
+				}
+				col := dim.Alpha(.36)
+				if order.field == name {
+					col = tint
+					if down != order.descending {
+						col = col.Alpha(.24)
+					}
+				}
+				var path ui.Path
+				path.MoveTo(r.X+5, r.Y+y*10/12).LineTo(r.X+2.5, r.Y+5).LineTo(r.X+7.5, r.Y+5).Close()
+				p.FillPath(&path, col)
+			}
+		})
+	})
+}
+
 func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 	ui.DynamicOn(func() int {
 		if m.h.data.Get().Status != "running" {
@@ -512,30 +547,28 @@ func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 	}, func(state int) {
 		switch state {
 		case 1:
-			ui.ButtonBase().Label("前往首页").FocusRing(false).OnClick(func() { m.h.openPage(0) }).Style(at(208, (workspaceHeight()+41)/2-25, 301, 50), s.Direction(s.Vertical), s.Gap(7), s.Radius(8), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() {
+			ui.ButtonBase().Label("前往首页").FocusRing(false).OnClick(func() { m.h.openPage(0) }).Style(at(208, (workspaceHeight()+41)/2-25, 301, 50), s.Direction(s.Vertical), s.Gap(6), s.Radius(8), s.FocusVisible(s.BorderWidth(1), s.BorderColor(focusInk))).Children(func() {
 				label("代理未启动", 14, 600, dim)
 				label("前往首页启动代理后，可实时查看与管理活动连接", 13, 500, dim)
 			})
 		case 2:
-			netEmpty(0, 50, 719, 454, "没有匹配的连接", "", "清除筛选", func() { m.filter.Set(0); m.search.Set("") })
+			connectionEmpty(43, "没有匹配的连接", "", "清除筛选", func() { m.filter.Set(0); m.search.Set("") })
 		case 3:
-			netEmpty(0, 50, 719, 454, "读取连接失败", "将自动重试", "重试", m.refresh)
+			connectionEmpty(43, "读取连接失败", "将自动重试", "重试", m.refresh)
 		case 4:
-			netEmpty(0, 50, 719, 454, "正在读取连接", "", "", nil)
+			connectionEmpty(43, "正在读取连接", "", "", nil)
 		case 5:
-			netEmpty(0, 50, 719, 454, "暂无活动连接", "有网络请求经过代理时会在此实时显示", "", nil)
+			connectionEmpty(43, "暂无活动连接", "有网络请求经过代理时会在此实时显示", "", nil)
 		case 0:
-			ui.Box().Style(at(1, 56, 715, 29), s.Background(inset))
-			netLineAt(1, 55, 715)
-			netLineAt(1, 85, 715)
-			for _, v := range []struct {
+			connectionHeader(43)
+			netCell("规则", 181, 43, 64, 29, 600, dim)
+			netCell("出口", 254, 43, 94, 29, 600, dim)
+			for i, v := range []struct {
 				name string
 				x, w float32
-			}{{"目标", 10, 136}, {"规则", 150, 82}, {"出口", 235, 91}, {"速率", 329, 85}, {"流量", 416, 81}, {"协议 / 时长", 494, 97}} {
-				if v.name == "规则" || v.name == "出口" {
-					netCell(v.name, v.x+3, 56, v.w, 29, 600, dim)
-					continue
-				}
+			}{
+				{"目标", 6, 169}, {"速率", 351, 88}, {"流量", 439, 82}, {"协议 / 时长", 521, 80},
+			} {
 				ui.ButtonBase().FocusRing(false).Label("按"+v.name+"排序").OnClick(func() {
 					prev := m.order.Peek()
 					descending := prev.field == v.name && !prev.descending
@@ -545,17 +578,20 @@ func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 						direction = "降序"
 					}
 					ui.Current().Announce(fmt.Sprintf("已按%s%s排列，共 %d 条", v.name, direction, len(rows.Peek())))
-				}).Style(at(v.x, 58, v.w, 25), s.Justify(s.Start), s.Radius(5), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() {
-					ui.Text(func() string {
-						order := m.order.Get()
-						if order.field != v.name {
-							return v.name
+				}).Style(at(v.x, 43.5, v.w, 28), s.Justify([]s.Alignment{s.Start, s.End, s.End, s.Center}[i]), s.Gap(4), s.Padding(0, 6), s.Radius(6), s.Hover(s.Background(fill)), s.FocusVisible(s.Background(netSoft))).Children(func() {
+					first := i == 1 || i == 2
+					if first {
+						m.sortArrow(v.name)
+					}
+					ui.Text(v.name).Style(s.NoShrink(true), s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color {
+						if m.order.Get().field == v.name {
+							return tint
 						}
-						if order.descending {
-							return v.name + " ↓"
-						}
-						return v.name + " ↑"
-					}).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(dim))
+						return dim
+					}))
+					if !first {
+						m.sortArrow(v.name)
+					}
 				})
 			}
 			visible := ui.NewMemoFunc(func() []*linkInfo {
@@ -566,9 +602,15 @@ func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 				}
 				return items
 			}, slices.Equal[[]*linkInfo])
-			list := ui.List(visible.Get, func(v *linkInfo) string { return v.ID }, func(v *linkInfo, _ ui.ListRow) {
+			list := ui.List(visible.Get, func(v *linkInfo) string { return v.ID }, func(v *linkInfo, row ui.ListRow) {
 				m.linkRow(liveLink{linkInfo: v})
-			}).RowHeight(44).Style(at(0, 86, 716, 425))
+				ui.Show(func() bool { return row.Index()+1 < len(visible.Get()) }, connectionDivider)
+			}).RowHeight(44).Style(at(0, 73, 717, workspaceHeight()-75), s.Height(func() float32 {
+				if m.flash.Get() != nil || m.pollMsg.Get() != "" {
+					return workspaceHeight() - 106
+				}
+				return workspaceHeight() - 75
+			}))
 			list.Label("活动连接列表")
 			ui.Watch(func() string { return fmt.Sprint(m.filter.Get(), m.search.Get(), m.order.Get()) }, func(_, prev string) {
 				if prev != "" {
@@ -581,49 +623,42 @@ func (m *linkModel) table(rows *ui.Memo[[]liveLink]) {
 
 func (m *linkModel) linkRow(c liveLink) {
 	ui.Box().Style(s.Width(s.Fill), s.Height(44), s.Hover(s.Background(inset))).Children(func() {
-		netLineAt(12, 43, 692)
 		target := c.target()
 		open := func() {
 			if row, ok := m.frame.Peek().find(c.ID); ok && row.linkInfo == c.linkInfo && m.alive {
 				m.detail(row)
 			}
 		}
-		ui.ButtonBase().Label("查看 "+target+" 连接详情").OnClick(open).ContextMenu(func(*ui.Menu) { ui.Current().Post(open) }).FocusRing(false).Style(at(8, 1, 139, 41), s.Radius(6), s.FocusVisible(s.Background(netSoft)), s.Hover(s.Background(fill))).Children(func() {
-			if c.Process == "" {
-				netCell(target, 5, 0, 131, 41, 630, txt)
-			} else {
-				netCell(target, 5, 1, 131, 20, 630, txt)
+		ui.ButtonBase().Label("查看 "+target+" 连接详情").OnClick(open).ContextMenu(func(*ui.Menu) { ui.Current().Post(open) }).FocusRing(false).Style(at(12, 0, 157, 43), s.Radius(4), s.FocusVisible(s.Background(focusFill)), s.Hover(s.Background(fill))).Children(func() {
+			y := float32(13.5)
+			if c.Process != "" {
+				y = 6
+			}
+			settingsText(settingHint(target), 0, y, 157, 16, 13, 600, txt).Tooltip(target)
+			if c.Process != "" {
 				ui.DynamicOn(func() string {
 					if f := m.frame.Get(); f != nil {
 						return f.icons[c.Process]
 					}
 					return ""
-				}, func(icon string) { m.icons.show(c.Process, icon, 5, 22, 15) })
-				netCell(c.Process, 24, 20, 112, 19, 500, dim)
+				}, func(icon string) {
+					x := float32(0)
+					if bmp := m.icons.bitmap(icon); bmp != nil {
+						ui.Image(bmp).Style(at(0, 21, 17, 17))
+						x = 21
+					}
+					netCell(c.Process, x, 23, 157-x, 14, 500, dim)
+				})
 			}
 		})
 		kind := matchLabel(c.Rule)
 		if c.RulePayload != "" {
-			netCell(c.RulePayload, 153, 3, 78, 19, 550, txt)
-			netCell(kind, 153, 22, 78, 17, 500, dim)
+			netCell(c.RulePayload, 181, 6, 64, 15, 500, txt)
+			netCell(kind, 181, 22, 64, 15, 500, dim)
 		} else {
-			netCell(kind, 153, 2, 78, 40, 500, dim)
+			netCell(kind, 181, 0, 64, 43, 500, txt)
 		}
-		exit := "—"
-		color := tint
-		if len(c.Chains) > 0 {
-			exit = c.Chains[0]
-		}
-		if c.direct() {
-			exit = "直连"
-			color = netGood
-		}
-		y := float32(0)
-		if c.avoidsAI() {
-			netCell("AI 避坑", 238, 3, 89, 18, 600, netWarning)
-			y = 18
-		}
-		ui.Box().Style(at(235, 1+y, 91, 41-y)).Tooltip(c.chain()).Children(func() { netRoute(exit, 3, 0, 87, 41-y, 600, color) })
+		c.exitBadge()
 		ui.DynamicOn(func() liveLink {
 			r, _ := m.frame.Get().find(c.ID)
 			return r
@@ -632,19 +667,62 @@ func (m *linkModel) linkRow(c liveLink) {
 				return
 			}
 			for i, amount := range []int64{c.downloadRate, c.uploadRate, c.Download, c.Upload} {
-				arrow, col := "↓ ", netBlue
-				if i%2 != 0 {
-					arrow, col = "↑ ", netGood
+				arrow, col := "↓ ", downloadInk
+				if i%2 == 1 {
+					arrow, col = "↑ ", uploadInk
 				}
 				value := netAmount(amount)
 				if i < 2 && amount >= 0 {
 					value += "/s"
 				}
-				netCell(arrow+value, 332+float32(i/2)*87, 3+float32(i%2)*18, 82, 18, 520, col)
+				x, w := float32(357), float32(76)
+				if i >= 2 {
+					x, w = 445, 70
+				}
+				ui.Row().Style(at(x, 6+float32(i%2)*16, w, 15), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+					ui.Text(arrow+value).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(12), s.FontWeight(500), s.TextColor(col)).TooltipTruncated()
+				})
 			}
-			netCell(strings.ToUpper(cmp.Or(c.Network, c.Type, "tcp")), 500, 3, 74, 19, 600, txt)
-			netCell(c.duration(), 500, 22, 78, 17, 500, dim)
+			for i, v := range []string{strings.ToUpper(cmp.Or(c.Network, c.Type, "tcp")), c.duration()} {
+				ui.Row().Style(at(527, 6.5+float32(i)*15, 68, 15), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(v).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(12), s.FontWeight(600-i*100), s.TextColor([]s.Color{txt, dim}[i])).TooltipTruncated()
+				})
+			}
 		})
 		m.shortcuts(c, open)
+	})
+}
+
+var linkExitEdge = edge.MixOklab(nodeAccent, .24)
+var linkAIEdge = edge.MixOklab(nodeAccent, .36)
+var linkAIFill = card.MixOklab(nodeAccent, .14)
+
+func (c liveLink) exitBadge() {
+	exit := "—"
+	if len(c.Chains) > 0 {
+		exit = c.Chains[0]
+	}
+	ai := c.avoidsAI()
+	ink, bg, rim := tint, accentSoft, linkExitEdge
+	if ai {
+		rim = linkAIEdge
+	}
+	if c.direct() {
+		exit = "直连"
+		ink, bg, rim = softInk, fill, edge
+	}
+	ui.Row().Style(at(254, 0, 94, 43), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.MinWidth(0), s.MaxWidth(94), s.Height(22), s.Gap(4), s.Padding(0, 5), s.Align(s.Center), s.Radius(11), s.Background(bg), s.BorderWidth(1), s.BorderColor(rim), s.Overflow(s.Clip)).Tooltip(c.chain()).Children(func() {
+			if ai {
+				ui.Row().Style(s.NoShrink(true), s.Height(18), s.Padding(0, 4), s.Align(s.Center), s.Radius(4), s.Background(linkAIFill), s.BorderWidth(1), s.BorderColor(nodeAccent.Alpha(.3))).Children(func() { label("AI避坑", 12, 600, tint) })
+			}
+			title, flag := petRoute(exit)
+			ui.Row().Style(s.MinWidth(0), s.Gap(flagGap), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+				if flag != nil {
+					smallNodeFlag(flag)
+				}
+				ui.Text(title).Style(s.MinWidth(0), s.FontSize(12), s.FontWeight(600), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(ink))
+			})
+		})
 	})
 }

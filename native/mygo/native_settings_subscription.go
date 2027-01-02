@@ -182,14 +182,14 @@ func (h *home) settingsSubscriptions() {
 			ui.List(profiles, func(p biz.SubscriptionProfile) string { return p.ID }, func(p biz.SubscriptionProfile, _ ui.ListRow) {
 				current := p.ID == active
 				confirming := func() bool { return pendingDelete.Get() == p.ID }
-				box := surface(0, 0, 677, 59, 12).Style(s.Background(func() s.Color {
+				box := ui.Box().Style(at(0, 0, 677, 59), s.Radius(12), s.BorderWidth(1), s.Overflow(s.Clip), s.Background(func() s.Color {
 					if confirming() {
 						return dual("#fff1f3", "#432331")
 					}
 					if current {
 						return activeNodeFill
 					}
-					return card
+					return raised
 				}), s.BorderColor(func() s.Color {
 					if confirming() {
 						return settingsDanger.Alpha(.45)
@@ -208,11 +208,11 @@ func (h *home) settingsSubscriptions() {
 					ui.Row().Style(at(14, 10, 418, 18), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Text(p.Name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(txt), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…")).TooltipTruncated()
 						tag := func(name string, active bool) {
-							bg, ink := card, dim
+							bg, ink, border := card, dim, float32(1)
 							if active {
-								bg, ink = onTint, on
+								bg, ink, border = nodeAccent, on, 0
 							}
-							ui.Row().Style(s.NoShrink(true), s.Padding(0, 6), s.Height(18), s.Background(bg), s.BorderColor(edge), s.BorderWidth(1), s.Radius(9), s.Align(s.Center)).Children(func() { label(name, 12, 600, ink) })
+							ui.Row().Style(s.NoShrink(true), s.Padding(0, 6), s.Height(18), s.Background(bg), s.BorderColor(edge), s.BorderWidth(border), s.Radius(9), s.Align(s.Center)).Children(func() { label(name, 12, 600, ink) })
 						}
 						tag(map[string]string{"url": "订阅", "manual": "节点", "yaml": "YAML"}[p.Kind], false)
 						if p.AllowLocal {
@@ -277,7 +277,7 @@ func (h *home) settingsSubscriptions() {
 						}
 					})
 				})
-			}).RowHeight(67).Style(at(20, 100, 681, workspaceHeight()-180))
+			}).RowHeight(67).Style(at(20, 100, 677, workspaceHeight()-180))
 		}, func(left, right *biz.AppSnapshot) bool {
 			return left.ActiveSubscriptionID == right.ActiveSubscriptionID && left.SubscriptionURL == right.SubscriptionURL &&
 				reflect.DeepEqual(left.Subscriptions, right.Subscriptions) && reflect.DeepEqual(left.SubscriptionDiff, right.SubscriptionDiff) &&

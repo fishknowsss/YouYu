@@ -18,7 +18,7 @@ func TestNativePetGallery(t *testing.T) {
 	}
 	h := &home{visible: ui.NewSignal(true)}
 	for _, available := range []float32{515, 517} {
-		tt := ui.NewTester(func() { h.petGallery(art, available) }, 719, available)
+		tt := ui.NewTester(func() { h.petGallery(art, available, ui.NewSignal(0)) }, 719, available)
 		defer tt.Close()
 		tt.SetScale(2)
 		tt.Frame()

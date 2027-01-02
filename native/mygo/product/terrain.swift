@@ -2,10 +2,11 @@
 import AppKit
 import WebKit
 
-// Only the build tool uses WebKit. Render the static SVG on a separate
-// transparent surface, without controls, text, routes or window chrome.
+// Only the build tool uses WebKit. Render individual assets without
+// controls, page layout, text or window chrome.
 @MainActor final class Terrain: NSObject, WKNavigationDelegate {
-    let frame = NSRect(x: 0, y: 0, width: 413, height: 179)
+    let frame = NSRect(x: 0, y: 0, width: Int(CommandLine.arguments[3])!, height: Int(CommandLine.arguments[4])!)
+    let transparent = CommandLine.arguments[5] == "alpha"
     let canvas = WKWebView()
     let output = CommandLine.arguments[2]
     var window: NSWindow!
@@ -16,7 +17,7 @@ import WebKit
         canvas.navigationDelegate = self
         canvas.frame = frame
         window.contentView = canvas
-        window.orderBack(nil)
+        if transparent { canvas.setValue(false, forKey: "drawsBackground") }
         canvas.loadHTMLString(try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8), baseURL: nil)
     }
 
@@ -27,10 +28,10 @@ import WebKit
     func render(_ factor: Int) {
         let config = WKSnapshotConfiguration()
         config.rect = frame
-        config.snapshotWidth = NSNumber(value: Double(413 * factor) / Double(window.backingScaleFactor))
+        config.snapshotWidth = NSNumber(value: Double(frame.width) * Double(factor) / Double(window.backingScaleFactor))
         canvas.takeSnapshot(with: config) { image, error in
             guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                  cg.width == 413 * factor, cg.height == 179 * factor else {
+                  cg.width == Int(self.frame.width) * factor, cg.height == Int(self.frame.height) * factor else {
                 fatalError("WebKit terrain at \(factor)x: \(String(describing: image)), \(String(describing: error))")
             }
             let bitmap = NSBitmapImageRep(cgImage: cg)
@@ -38,7 +39,7 @@ import WebKit
             do {
                 try png.write(to: URL(fileURLWithPath: "\(self.output)-\(factor).png"))
             } catch { fatalError(error.localizedDescription) }
-            if factor == 1 { self.render(2) } else { exit(0) }
+            if factor == 1 && !self.transparent { self.render(2) } else { exit(0) }
         }
     }
 }

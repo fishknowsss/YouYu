@@ -159,7 +159,7 @@ func (h *home) easyPower() {
 	})
 	ui.OnCleanup(func() { h.hovered.Set(false); h.press.Set(1) })
 	ui.DynamicOn(func() string {
-		if !h.hovered.Get() {
+		if !h.hovered.Get() || h.easyHasNotice() {
 			return ""
 		}
 		switch h.powerAction() {
@@ -214,6 +214,118 @@ func (h *home) easyUpdate() {
 					return txt
 				}())
 			})
+		})
+	})
+}
+
+var connectionEase = ui.CubicBezier(powerEase[0], powerEase[1], powerEase[2], powerEase[3])
+
+func (h *home) dashboardPower(d *biz.AppSnapshot) {
+	action := ui.Untrack(h.powerAction)
+	running := d.Status == "running"
+	stopping := h.busy.Peek() == "stop" && d.Status != "stopped"
+	pending := stopping || h.busy.Peek() == "start" && !running
+	name := "启动代理"
+	switch {
+	case stopping && d.Status == "failed":
+		name = "恢复中"
+	case d.Status == "failed":
+		name = "重试恢复"
+	case action == "cancel":
+		name = "取消连接"
+	case stopping:
+		name = "停止中"
+	case running:
+		name = "停止代理"
+	}
+	ui.DynamicOn(func() bool { return running && !pending && h.connected.Get() }, func(feedback bool) {
+		title := name
+		if feedback {
+			title = "已连接"
+			if !d.Features.TUNEnabled && !d.Features.SystemProxyEnabled {
+				title = "仅本地端口"
+			} else if d.Mode == "direct" || d.Strategy == "direct" || d.CurrentNode == "DIRECT" {
+				title = "直连模式"
+			}
+		}
+		b := button(name, 753, 77, 114, 38, 8, true, h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Gap(powerGap), s.Overflow(s.Clip), s.Disabled(s.Opacity(1)))
+		ctx := ui.Current()
+		switch {
+		case feedback:
+			b.Style(s.Background(s.LightDark(netGood, s.Hex("#23885d"))), s.BorderColor(dual("#0c4f30", "#50a07b")))
+			if !ctx.Preferences().ReduceMotion {
+				scale := ui.NewAnimated(.975, ui.Animation{})
+				const duration = powerFeedbackMS * time.Millisecond
+				scale.Play([]ui.Keyframe{{Value: .975}, {At: duration * 55 / 100, Value: 1.015, Ease: connectionEase}, {At: duration, Value: 1, Ease: connectionEase}})
+				b.Style(s.Scale(scale.Get))
+			}
+		case pending:
+			b.Style(s.Background(primaryHover))
+		case running:
+			b.Style(s.Background(powerRunning), s.BorderColor(powerRunningLine), s.Hover(s.Background(powerRunningHover)))
+		}
+		b.Children(func() {
+			start := ctx.Now()
+			if pending {
+				ui.Box().PassThrough(true).Style(at(0, 0, 112, 36)).Draw(func(p *ui.Painter, r ui.Rect) {
+					if p.Preferences().ReduceMotion || !h.visible.Peek() {
+						return
+					}
+					const loop = powerSweepMS * time.Millisecond
+					t := ui.EaseInOut(float32((p.Now().Sub(start))%loop) / float32(loop))
+					g := ui.LinearGradient{Angle: 108, Stops: []ui.GradientStop{{Color: on.Alpha(0), At: .22}, {Color: on.Alpha(.20), At: .5}, {Color: on.Alpha(0), At: .78}}}
+					p.Clip(r, 7, func() { r.X += r.W * (2*t - 1.4); r.W *= 2; p.FillGradient(r, g, 0) })
+					p.RepaintNext()
+				})
+			}
+			if !pending && !running {
+				ui.Icon(proStart).Style(s.Size(14), s.FontSize(14), s.TextColor(on))
+			} else {
+				var icon ui.Path
+				if feedback {
+					path, err := ui.ParsePath(powerOK)
+					if err != nil {
+						panic(err)
+					}
+					icon = *path
+				}
+				ui.Box().Style(s.Size(14)).Draw(func(p *ui.Painter, r ui.Rect) {
+					elapsed := max(0, p.Now().Sub(start))
+					motion := !p.Preferences().ReduceMotion && h.visible.Peek()
+					const scale = 14. / 16.
+					switch {
+					case pending:
+						const loop = powerSpinMS * time.Millisecond
+						angle, alpha := 0., float32(.88)
+						if motion {
+							angle = 2 * math.Pi * float64(elapsed%loop) / float64(loop)
+							alpha = 1
+							p.RepaintNext()
+						}
+						sin, cos := math.Sincos(angle)
+						var track, arc ui.Path
+						const radius = 5.5 * scale
+						p.StrokePath(track.Circle(r.X+7, r.Y+7, radius), 1.75*scale, on.Alpha(powerTrack))
+						p.Transform(ui.Matrix{X: r.X + 7, Y: r.Y + 7, A: float32(cos), B: float32(sin), C: -float32(sin), D: float32(cos)}, func() {
+							p.StrokePath(arc.Circle(0, 0, radius).Trim(0, powerArcLength/(11*math.Pi)), powerArcWidth*scale, on.Alpha(alpha))
+						})
+					case feedback:
+						const duration = powerCheckMS * time.Millisecond
+						k := float32(1)
+						if motion && elapsed < duration {
+							k = connectionEase(float32(elapsed) / float32(duration))
+							p.RepaintNext()
+						}
+						p.Transform(ui.Matrix{X: r.X, Y: r.Y, A: scale, D: scale}, func() {
+							p.StrokePath(icon.Trim(0, k), powerCheckWidth, on.Alpha(.4+.6*k))
+						})
+					default:
+						const side = 9. * 13 / 16
+						p.Fill(ui.Rect{X: r.X + (14-side)/2, Y: r.Y + (14-side)/2, W: side, H: side}, on, 2.1*13/16)
+					}
+				})
+			}
+			label(title, 13, 600, on)
 		})
 	})
 }

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"image/png"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,13 +19,6 @@ import (
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 )
-
-var petGalleryStates = []struct{ key, name, hint string }{
-	{"idle", "待机", "自然停留"}, {"walkRight", "右移", "向右游动"}, {"walkLeft", "左移", "向左游动"}, {"wave", "挥手", "挥手打招呼"}, {"jump", "跳起", "轻盈跳起"}, {"liftHold", "提起", "提起拉伸"},
-	{"drag", "拖拽", "悬空摆动"}, {"sleepWake", "困醒", "困意苏醒"}, {"focusWait", "等待", "安静等候"}, {"happy", "开心", "开心晃动"}, {"edgeLeft", "左贴", "贴靠左缘"}, {"edgeRight", "右贴", "贴靠右缘"},
-	{"edgeLeftBlink", "左眨", "左侧眨眼"}, {"edgeRightBlink", "右眨", "右侧眨眼"}, {"edgeLeftSleep", "左睡", "左侧入睡"}, {"edgeRightSleep", "右睡", "右侧入睡"}, {"topSleep", "倒睡", "顶栏倒睡"}, {"bottomSleep", "趴睡", "底栏趴睡"},
-	{"bottomDizzy", "晕倒", "落地微晕"}, {"bottomAngry", "生气", "醒来气鼓鼓"}, {"fallRecover", "落地", "落地回稳"}, {"annoyed", "不悦", "略显不悦"}, {"comfortSad", "低落", "安静低落"}, {"rewardObserve", "观察", "端详星星"},
-}
 
 type gallerySprite struct {
 	Atlas                             string
@@ -38,8 +33,9 @@ type nativePetAtlas struct {
 }
 
 // Use the bundled manifest's exact frame order. Keep only unique, visible
-// frames at 2× the 0.33 gallery size, not two decoded desktop atlases.
-func loadPetGallery(ctx context.Context, root fs.FS) (*nativePetAtlas, error) {
+// frames. At 1× use the original CSS raster, on denser screens keep
+// the high-resolution atlas downsampled to twice the preview size.
+func loadPetGallery(ctx context.Context, root fs.FS, compact bool) (*nativePetAtlas, error) {
 	data, err := fs.ReadFile(root, "assets/pet.json")
 	if err != nil {
 		return nil, err
@@ -52,11 +48,15 @@ func loadPetGallery(ctx context.Context, root fs.FS) (*nativePetAtlas, error) {
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
-		file, err := root.Open(atlas.Images[key])
+		source, path, decode := root, atlas.Images[key], webp.Decode
+		if compact {
+			source, path, decode = previewFiles, "assets/preview-"+key+"-1.png", png.Decode
+		}
+		file, err := source.Open(path)
 		if err != nil {
 			return nil, err
 		}
-		sheet, err := webp.Decode(file)
+		sheet, err := decode(file)
 		file.Close()
 		if err != nil {
 			return nil, err
@@ -71,6 +71,9 @@ func loadPetGallery(ctx context.Context, root fs.FS) (*nativePetAtlas, error) {
 				continue
 			}
 			w, h := sprite.FrameWidth, sprite.FrameHeight
+			if compact {
+				w, h = int(math.Ceil(float64(w)*petPreviewScale)), int(math.Ceil(float64(h)*petPreviewScale))
+			}
 			for _, column := range sprite.FrameIndexes {
 				if err = ctx.Err(); err != nil {
 					return nil, err
@@ -80,8 +83,16 @@ func loadPetGallery(ctx context.Context, root fs.FS) (*nativePetAtlas, error) {
 					return nil, errors.New("桌宠图集尺寸不匹配")
 				}
 				if cache[source] == nil {
-					frame := image.NewRGBA(image.Rect(0, 0, (w*66+99)/100, (h*66+99)/100))
-					draw.ApproxBiLinear.Scale(frame, frame.Rect, sheet, source, draw.Src, nil)
+					dw, dh := w, h
+					if !compact {
+						dw, dh = int(math.Ceil(float64(w)*2*petPreviewScale)), int(math.Ceil(float64(h)*2*petPreviewScale))
+					}
+					frame := image.NewRGBA(image.Rect(0, 0, dw, dh))
+					if compact {
+						draw.Draw(frame, frame.Rect, sheet, source.Min, draw.Src)
+					} else {
+						draw.ApproxBiLinear.Scale(frame, frame.Rect, sheet, source, draw.Src, nil)
+					}
 					cache[source] = ui.NewBitmap(frame)
 				}
 				sprite.pictures = append(sprite.pictures, cache[source])
@@ -97,8 +108,10 @@ func loadPetGallery(ctx context.Context, root fs.FS) (*nativePetAtlas, error) {
 }
 
 func (h *home) petPage() {
-	gallery := ui.NewAsync(nil, func(ctx context.Context, _ int) (*nativePetAtlas, error) {
-		return loadPetGallery(ctx, os.DirFS(filepath.Join(resourceDir, "web")))
+	c := ui.Current()
+	selected := ui.NewSignal(0)
+	gallery := ui.NewAsync(func() bool { return c.Scale().Get() <= 1 }, func(ctx context.Context, compact bool) (*nativePetAtlas, error) {
+		return loadPetGallery(ctx, os.DirFS(filepath.Join(resourceDir, "web")), compact)
 	})
 	ui.Dynamic(func() {
 		if gallery.Err() != nil {
@@ -106,12 +119,11 @@ func (h *home) petPage() {
 			settingsAction("重新加载", 253, 256, 147, false, func() { ui.Refresh(gallery) })
 			return
 		}
-		h.petGallery(gallery.Get(), workspaceHeight())
+		h.petGallery(gallery.Get(), workspaceHeight(), selected)
 	})
 }
 
-func (h *home) petGallery(atlas *nativePetAtlas, available float32) {
-	selected := ui.NewSignal(0)
+func (h *home) petGallery(atlas *nativePetAtlas, available float32, selected *ui.Signal[int]) {
 	const width = float32(719-2*petInset-5*petGap) / 6
 	const meta = petNameHeight + petMetaGap + petHintHeight
 	height := (available - 3*petGap) / 4
@@ -186,7 +198,7 @@ func (sprite *gallerySprite) draw(p *ui.Painter, r ui.Rect, name string, start t
 			p.RepaintAfter(interval - dt%interval)
 		}
 	}
-	w, h := float32(sprite.FrameWidth)*.33, float32(sprite.FrameHeight)*.33
+	w, h := float32(sprite.FrameWidth)*petPreviewScale, float32(sprite.FrameHeight)*petPreviewScale
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	sx, sy := float32(1), float32(1)
 	switch {
@@ -206,9 +218,18 @@ func (sprite *gallerySprite) draw(p *ui.Painter, r ui.Rect, name string, start t
 	case name == "walkLeft" || name == "walkRight":
 		y -= 2
 	}
+	// The CSS transform origin is the bottom of the sprite except for topSleep.
 	if active {
 		sx *= 1.04
 		sy *= 1.04
+	}
+	if name != "topSleep" {
+		y += (1 - sy) * h / 2
+	}
+	// CSS snaps the origin before applying the pose's scale and reflection.
+	if p.Scale() == 1 {
+		x = float32(math.Round(float64(x-w/2))) + w/2
+		y = float32(math.Round(float64(y-h/2))) + h/2
 	}
 	image := sprite.pictures[index]
 	bw, bh := image.Size()
@@ -235,7 +256,7 @@ func (sprite *gallerySprite) draw(p *ui.Painter, r ui.Rect, name string, start t
 		if side {
 			size = []float32{18, 21, 23}[i] * .33
 			dx := (-14 + float32(i)*16) * .33
-			yy = y + (.33 * (20 - []float32{0, 14, 31}[i])) - size
+			yy = y + (.33 * (20 - []float32{0, 14, 31}[i])) - size - 2
 			if !start.IsZero() {
 				t := float32(elapsed%(2200*time.Millisecond)) / float32(2200*time.Millisecond)
 				rise := ui.EaseInOut(min(1, max(0, (t-.18)/.20)))

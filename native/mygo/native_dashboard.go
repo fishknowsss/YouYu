@@ -63,16 +63,20 @@ func (h *home) professional() {
 				}), s.TextColor(ink))
 			})
 		}
-		ui.Row().Style(at(28, 544, 88, 28), s.PaddingTop(2), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c5bbdf", "#584d6f")), s.Align(s.Center), s.Justify(s.Center), s.Background(s.LightDark(s.RGBA(111, 68, 180, .04), s.RGBA(255, 255, 255, .03)))).Children(func() { label("v"+productVersion, 12, 500, dim) })
+		ui.Row().Style(at(28, 544, 88, 28), s.PaddingTop(2), s.Radius(14), s.BorderWidth(1), s.BorderColor(dual("#c5bbdf", "#584d6f")), s.Align(s.Center), s.Justify(s.Center), s.Background(versionFill)).Children(func() { label("v"+productVersion, 12, 500, dim) })
 		ui.DynamicOn(h.page.Get, func(page int) {
 			if page == 0 {
 				h.dashboard()
 				return
 			}
-			ui.Box().Style(at(163, bar+15, 719, workspaceHeight()), ui.LiveOpacity(h.fading(160))).Children(func() {
+			workspace := ui.Box().Style(at(163, bar+15, 719, workspaceHeight()), ui.LiveOpacity(h.fading(160)))
+			if page != 5 {
+				workspace.Style(s.Overflow(s.Clip))
+			}
+			workspace.Children(func() {
 				switch page {
 				case 1:
-					h.nodeList(true)
+					h.nodeList()
 				case 2:
 					h.testPage()
 				case 3:
@@ -107,38 +111,9 @@ func (h *home) dashboard() {
 				ui.Icon(navigation()[1]).Style(s.Size(20, 16), s.FontSize(12), s.TextColor(dim), s.Background(fill))
 			}
 			ui.Text(n).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(16), s.FontWeight(600), s.TextColor(txt))
-			petIcon("next", dim)
+			ui.Icon(proChevron).Style(s.Size(12), s.FontSize(12), s.TextColor(dim), s.Opacity(.76))
 		})
-		name := "启动代理"
-		if d.Status == "running" {
-			name = "停止代理"
-		} else if d.Status == "failed" {
-			name = "重试恢复"
-		}
-		switch ui.Untrack(h.powerAction) {
-		case "cancel":
-			name = "取消连接"
-		case "":
-			name = "处理中"
-			if h.busy.Peek() == "stop" {
-				name = "停止中"
-			}
-		}
-		button(name, 753, 77, 114, 38, 8, true, h.power).Disabled(func() bool { return h.powerAction() == "" }).Style(s.Gap(5)).Children(func() {
-			ui.Icon(petIcons["power"]).Style(s.Size(14), s.FontSize(14), s.TextColor(on))
-			ui.Text(func() string {
-				if name == "停止代理" && h.connected.Get() {
-					if !d.Features.TUNEnabled && !d.Features.SystemProxyEnabled {
-						return "仅本地端口"
-					}
-					if d.Mode == "direct" || d.Strategy == "direct" {
-						return "直连模式"
-					}
-					return "已连接"
-				}
-				return name
-			}).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(on))
-		})
+		h.dashboardPower(d)
 	})
 	mode := ui.NewMemo(func() int {
 		switch h.data.Get().Mode {
@@ -170,21 +145,7 @@ func (h *home) dashboard() {
 	h.throughput()
 	h.traffic()
 	surface(163, 546, 719, 38, 16).Style(ui.LiveOpacity(h.fading(546))).Children(func() {
-		ui.ButtonBase().Label("活动连接").OnClick(func() { h.openPage(4) }).Style(at(0, 0, 414, 36), s.Radius(12), s.Hover(s.Background(fill))).Children(func() {
-			ui.Icon(nodeSwap).Style(at(14, 11, 14, 14), s.FontSize(14), s.TextColor(dim))
-			textAt("活动连接", 34, 0, 54, 36, panelTitleSize, panelTitleWeight, txt)
-			ui.DynamicOn(func() string {
-				d := h.data.Get()
-				if d.Status != "running" {
-					return "未连接"
-				}
-				return fmt.Sprintf("%d 个连接", d.Runtime.ActiveConnections)
-			}, func(v string) { textAt(v, 91, 0, 160, 36, 12, 500, dim) })
-			ui.Row().Style(at(360, 9, 22, 18), s.Background(raised), s.Radius(9), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(func() string { return fmt.Sprint(h.data.Get().Runtime.ActiveConnections) }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(dim))
-			})
-			textAt("⌃", 391, 0, 20, 36, 12, 600, dim)
-		})
+		h.connectionPreview()
 		ui.Box().Style(at(419, 8, 1, 20), s.Background(edge))
 		anchor := ui.ButtonBase().Label("诊断").Style(at(424, 0, 293, 36), s.Radius(12), s.Hover(s.Background(fill)))
 		h.diagnosticsPopover(anchor)
@@ -200,6 +161,10 @@ func (h *home) addRates(samples []biz.RateSample) {
 	}
 }
 
+var proStart = ui.MustParseSVG([]byte(powerStartSVG))
+var proChevron = ui.MustParseSVG([]byte(proChevronSVG))
+var diagnosis = ui.MustParseSVG([]byte(utilityPulseSVG))
+var utilityChevron = ui.MustParseSVG([]byte(utilityChevronSVG))
 var dashboardMeter = ui.MustParseSVG([]byte(meterSVG))
 
 func (h *home) throughput() {
@@ -280,7 +245,7 @@ func (h *home) throughput() {
 		limit := ceiling / scale
 		surface(588, 133, 294, 181, 16).Style(ui.LiveOpacity(h.fading(133))).Children(func() {
 			textAt("实时吞吐", 12, 12, 70, 24, panelTitleSize, panelTitleWeight, txt)
-			textAt("峰值 "+dashboardBytes(peak)+"/s", 66, 12, 180, 24, 12, 500, dim)
+			textAt("峰值 "+dashboardBytes(peak)+"/s", 67, 12, 172, 24, 12, 500, dim)
 			button(view.name, 250, 9, 30, 30, 8, false, func() { h.nodeBandwidth("") }).OnHover(activate).OnFocus(activate).Disabled(view.disabled).Tooltip(view.tip).Children(func() {
 				if view.loading {
 					ui.Spinner().Style(s.Size(16), s.TextColor(tint))
@@ -289,14 +254,15 @@ func (h *home) throughput() {
 				}
 			})
 			for i, t := range []float64{limit, limit / 2, 0} {
-				rightText(fmt.Sprintf("%g", t), 5, 40+float32(i)*31.4, 30, 21, 12, 500, dim)
+				rightText(fmt.Sprintf("%g", t), 4.734375, 43.98+float32(i)*31.4, 30, 14, 12, telemetryWeight, dim)
 			}
-			ui.Box().Style(at(39, 51, 241, 63)).Draw(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(at(38.734375, 50.98, 241.265625, 62.80)).Draw(func(p *ui.Painter, r ui.Rect) {
 				drawThroughput(p, r, samples, now, ceiling)
 			})
-			textAt(unit+"/s   60 秒前", 6, 117, 99, 21, 12, 500, dim)
-			textAt("30 秒前", 140, 117, 74, 21, 12, 500, dim)
-			textAt("现在", 256, 117, 35, 21, 12, 500, dim)
+			textAt(unit+"/s", 6.25, 122, 34, 14, 12, telemetryWeight, dim)
+			textAt("60 秒前", 42.734375, 122, 70, 14, 12, telemetryWeight, dim)
+			ui.Row().Style(at(42.734375, 122, 237.265625, 14), s.Align(s.Center), s.Justify(s.Center)).Children(func() { label("30 秒前", 12, telemetryWeight, dim) })
+			rightText("现在", 238, 122, 42, 14, 12, telemetryWeight, dim)
 			ui.Box().Style(at(12, 142, 268, 1), s.Background(edge))
 			for i, t := range []string{"下行", "上行"} {
 				x := float32(12 + i*141)
@@ -313,7 +279,7 @@ func (h *home) throughput() {
 					path.MoveTo(point(2.5, 7)).LineTo(point(6, 10.5)).LineTo(point(9.5, 7))
 					p.StrokePath(&path, 1.6*13/12, ink)
 				})
-				textAt(t, x+16, 145, 44, 30, 12, 500, txt)
+				textAt(t, x+16, 145, 44, 30, 12, 500, softInk)
 				rightText(dashboardBytes([]int64{down, up}[i])+"/s", x+43, 145, 84, 30, 14, 600, txt)
 			}
 		})
@@ -651,7 +617,7 @@ func (h *home) traffic() {
 			} else {
 				textAt("有完整一天的记录后显示日均用量", 14, 110, 334, 24, 12, 500, dim)
 			}
-			ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(at(350, 110, 54, 26), s.Radius(7), s.Hover(s.Background(fill))).Children(func() { label("明细", 12, 500, tint); petIcon("next", tint) })
+			ui.ButtonBase().Label("明细").OnClick(func() { h.openPage(3) }).Style(at(358, 112, 51, 22), s.Gap(1), s.Radius(6), s.Hover(s.Background(fill))).Children(func() { label("明细", 12, 600, tint); petIcon("next", tint) })
 			ui.Box().Style(at(419, 12, 1, 118), s.Background(edge))
 			for i, node := range summary.nodes {
 				y := float32(54 + i*44)

@@ -224,7 +224,8 @@ func (h *home) batchTest(nodes []biz.ProxyNode) {
 		n.changed()
 	}, args...)
 }
-func (h *home) chooseNode(name string) {
+func (h *home) chooseNode(name string) { h.selectNodeThen(name, nil) }
+func (h *home) selectNodeThen(name string, selected func()) {
 	n := &h.nodes
 	if n.pending.Peek() != "" || h.busy.Peek() != "" {
 		return
@@ -243,8 +244,8 @@ func (h *home) chooseNode(name string) {
 			h.notify(err.Error())
 			return
 		}
-		if !h.pro.Peek() && h.page.Peek() == 1 {
-			h.openPage(0)
+		if selected != nil {
+			selected()
 		}
 	}
 	if method == "selectBestAutoNode" {
@@ -410,7 +411,7 @@ func (h *home) nodeIndex(raw *ui.Memo[[]biz.ProxyNode]) {
 		}
 	})
 }
-func (h *home) nodeList(pro bool) {
+func (h *home) nodeList() {
 	h.followDelays()
 	h.followBandwidth()
 	n := &h.nodes
@@ -423,7 +424,7 @@ func (h *home) nodeList(pro bool) {
 			if a := filtered.Get(); len(a) == 1 {
 				h.chooseNode(a[0].Name)
 			}
-		}).Label("搜索节点").Style(at(x, y, w, 32), s.FontSize(13), s.Padding(0, 9), s.Background(card), s.Radius(8), s.BorderWidth(1), s.BorderColor(edge), s.Focused(s.BorderColor(focusInk)))
+		}).Label("搜索节点").Style(at(x, y, w, 32), desktopField(), s.FontSize(13), s.FontWeight(400), s.Padding(0, 10), s.Background(card), s.Radius(8), s.BorderWidth(1), s.BorderColor(strongLine), s.Focused(s.BorderColor(focusInk)))
 	}
 	canTest := func() bool { return h.data.Get().Status == "running" && h.busy.Get() == "" }
 	batch := func(x, y, w float32) {
@@ -433,9 +434,6 @@ func (h *home) nodeList(pro bool) {
 				return "停止测速"
 			}
 			count := len(filtered.Get())
-			if !pro {
-				return "批量测速"
-			}
 			if count < len(raw.Get()) {
 				return fmt.Sprintf("筛选测速 %d", count)
 			}
@@ -458,147 +456,118 @@ func (h *home) nodeList(pro bool) {
 	}
 	var locate func()
 	x, y, width, height := float32(0), float32(46), float32(719), workspaceHeight()-46
-	if pro {
-		ui.ButtonBase().Label("定位当前").Tooltip("定位当前节点").OnClick(func() {
-			reset()
-			ui.AfterFrame(func() {
-				if locate != nil {
-					locate()
-				}
-			})
-		}).Style(at(0, 2, 191, 32), s.Justify(s.Start), s.Gap(5), s.Radius(7), s.Hover(s.Background(fill))).Children(func() {
-			ui.DynamicOn(func() string {
-				d := h.data.Get()
-				switch {
-				case d.Status == "stopped" && len(d.Nodes) > 0:
-					return "离线预选，下次连接生效"
-				case d.Status != "running":
-					return "未连接"
-				case d.NodeListUnavailable || d.CurrentNode == "":
-					return "暂时无法读取出口"
-				}
-				return ""
-			}, func(status string) {
-				if status != "" {
-					label(status, 13, 600, softInk)
-					return
-				}
-				label("当前出口", 13, 600, softInk)
-				ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
-					title, flag := petRoute(name)
-					if flag != nil {
-						petMenuFlag(flag)
-					}
-					ui.Text(title).Style(s.MinWidth(0), s.FontSize(13), s.FontWeight(600), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"))
-				})
-			})
+	ui.ButtonBase().Label("定位当前").Tooltip("定位当前节点").OnClick(func() {
+		reset()
+		ui.AfterFrame(func() {
+			if locate != nil {
+				locate()
+			}
 		})
-		search(198, 2, 115)
-		settingsSegments("排序", []string{"默认", "按延迟"}, func() int {
-			if n.sorted.Get() {
-				return 1
-			}
-			return 0
-		}, func(i int) { n.sorted.Set(i == 1) }, 319, 2, 110, 32, false)
-		settingsSegments("布局", []string{"列表", "网格"}, func() int {
-			if n.grid.Get() {
-				return 1
-			}
-			return 0
-		}, func(i int) { n.grid.Set(i == 1) }, 435, 2, 64, 32, false)
-		batch(505, 2, 122)
+	}).Style(at(0, 2, 191, 32), s.Justify(s.Start), s.Gap(5), s.Radius(7), s.Hover(s.Background(fill))).Children(func() {
 		ui.DynamicOn(func() string {
-			switch h.busy.Get() {
-			case "start":
-				return "取消连接"
-			case "updateSubscription":
-				return "取消更新"
+			d := h.data.Get()
+			switch {
+			case d.Status == "stopped" && len(d.Nodes) > 0:
+				return "离线预选，下次连接生效"
+			case d.Status != "running":
+				return "未连接"
+			case d.NodeListUnavailable || d.CurrentNode == "":
+				return "暂时无法读取出口"
 			}
-			if h.data.Get().Status == "running" {
-				return "更新订阅"
-			}
-			return "启动并更新"
-		}, func(title string) {
-			cancel := strings.HasPrefix(title, "取消")
-			button(title, 633, 2, 86, 32, 8, false, func() {
-				if cancel {
-					h.cancelOperation()
-					return
-				}
-				h.refreshSubscription(h.data.Peek().Status != "running")
-			}).Disabled(func() bool { return !cancel && (h.busy.Get() != "" || h.data.Get().Status == "failed") }).Children(func() { label(title, 13, 600, softInk) })
-		})
-	} else {
-		x, y, width, height = 18, 87, 344, 314
-		textAt("选择节点", 24, 54, 170, 24, 16, 650, txt)
-	}
-	surface(x, y, width, height, 16).Children(func() {
-		listTop, rowHeight := float32(47), float32(nodeRowSize+nodeGap)
-		if pro {
-			ui.Dynamic(func() {
-				n.regionVersion.Get()
-				group, star := n.group.Get(), n.favorites.Get()
-				region := func(name string, x, w float32, selected bool, run func()) {
-					b := button(name, x, 11, w, 30, 6, false, run)
-					if selected {
-						b.Style(s.Background(tintButton), s.BorderColor(tintButtonLine), s.TextColor(tintButtonText))
-					}
-					b.Children(func() { ui.Text(name).Style(s.FontSize(12), s.FontWeight(600)) })
-				}
-				region("全部", 11, 54, group == "" && !star, reset)
-				region("已收藏", 69, 57, star, func() { n.favorites.Set(!star) })
-				counts := map[string]int{}
-				for _, v := range n.regions {
-					counts[v]++
-				}
-				groups := []biz.RegionGroup{}
-				for _, g := range biz.RegionGroups() {
-					if counts[g.Key] > 0 {
-						groups = append(groups, g)
-					}
-				}
-				left := float32(130)
-				multi := len(h.data.Get().Subscriptions) > 1
-				for i, g := range groups {
-					w := max(float32(54), float32(len([]rune(g.Label))*12+20))
-					if i < len(groups)-1 && (left+w+62 > 617 || multi && left+w+62 > 510) {
-						region("更多", left, 54, false, func() { h.regionPicker(raw.Get()) })
-						break
-					}
-					region(g.Label, left, w, g.Key == group, func() { n.group.Set(g.Key) })
-					left += w + 4
-				}
-				if multi {
-					region("切换订阅", 516, 90, false, h.pickSource)
-				}
-			})
-		} else {
-			listTop, rowHeight = 92, 46
-			search(12, 12, 154)
-			action("订阅", 173, 12, 55, 32, 8, false, h.pickSource)
-			batch(width-102, 12, 88)
-			ui.DynamicOn(n.favorites.Get, func(star bool) { action("收藏", 12, 53, 59, 29, 8, star, func() { n.favorites.Set(!star) }) })
-			ui.DynamicOn(n.group.Get, func(group string) {
-				title := "地区"
-				for _, g := range biz.RegionGroups() {
-					if g.Key == group {
-						title = g.Label
-					}
-				}
-				action(title, 78, 53, 72, 29, 8, group != "", func() { h.regionPicker(raw.Get()) })
-			})
-			ui.DynamicOn(n.sorted.Get, func(sorted bool) { action("延迟", 157, 53, 66, 29, 8, sorted, func() { n.sorted.Set(!sorted) }) })
-		}
-		ui.DynamicOn(func() bool { return h.data.Get().Strategy == "auto" }, func(auto bool) {
-			x, w := width-102, float32(88)
-			if pro {
-				x, w = width-92, 80
-				action("自动节点", x, 11, w, 30, 6, auto, func() { h.chooseNode("") })
+			return ""
+		}, func(status string) {
+			if status != "" {
+				label(status, 13, 600, softInk)
 				return
 			}
-			action("自动节点", x, listTop-37, w, 30, 6, auto, func() { h.chooseNode("") })
+			label("当前出口", 13, 600, softInk)
+			ui.DynamicOn(func() string { return nodeName(h.data.Get()) }, func(name string) {
+				title, flag := petRoute(name)
+				if flag != nil {
+					petMenuFlag(flag)
+				}
+				ui.Text(title).Style(s.MinWidth(0), s.FontSize(13), s.FontWeight(600), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"))
+			})
 		})
-		ui.DynamicOn(func() bool { return pro && n.grid.Get() }, func(grid bool) {
+	})
+	search(198, 2, 115)
+	settingsSegments("排序", []string{"默认", "按延迟"}, func() int {
+		if n.sorted.Get() {
+			return 1
+		}
+		return 0
+	}, func(i int) { n.sorted.Set(i == 1) }, 319, 2, 110, 32, false)
+	settingsSegments("布局", []string{"列表", "网格"}, func() int {
+		if n.grid.Get() {
+			return 1
+		}
+		return 0
+	}, func(i int) { n.grid.Set(i == 1) }, 435, 2, 64, 32, false)
+	batch(505, 2, 122)
+	ui.DynamicOn(func() string {
+		switch h.busy.Get() {
+		case "start":
+			return "取消连接"
+		case "updateSubscription":
+			return "取消更新"
+		}
+		if h.data.Get().Status == "running" {
+			return "更新订阅"
+		}
+		return "启动并更新"
+	}, func(title string) {
+		cancel := strings.HasPrefix(title, "取消")
+		button(title, 633, 2, 86, 32, 8, false, func() {
+			if cancel {
+				h.cancelOperation()
+				return
+			}
+			h.refreshSubscription(h.data.Peek().Status != "running")
+		}).Disabled(func() bool { return !cancel && (h.busy.Get() != "" || h.data.Get().Status == "failed") }).Children(func() { label(title, 13, 600, softInk) })
+	})
+	surface(x, y, width, height, 16).Children(func() {
+		listTop, rowHeight := float32(47), float32(nodeRowSize+nodeGap)
+		ui.Dynamic(func() {
+			n.regionVersion.Get()
+			group, star := n.group.Get(), n.favorites.Get()
+			region := func(name string, x, w float32, selected bool, run func()) {
+				b := button(name, x, 11, w, 30, 6, false, run)
+				if selected {
+					b.Style(s.Background(tintButton), s.BorderColor(tintButtonLine), s.TextColor(tintButtonText))
+				}
+				b.Children(func() { ui.Text(name).Style(s.FontSize(12), s.FontWeight(600)) })
+			}
+			region("全部", 11, 54, group == "" && !star, reset)
+			region("已收藏", 69, 57, star, func() { n.favorites.Set(!star) })
+			counts := map[string]int{}
+			for _, v := range n.regions {
+				counts[v]++
+			}
+			groups := []biz.RegionGroup{}
+			for _, g := range biz.RegionGroups() {
+				if counts[g.Key] > 0 {
+					groups = append(groups, g)
+				}
+			}
+			left := float32(130)
+			multi := len(h.data.Get().Subscriptions) > 1
+			for i, g := range groups {
+				w := max(float32(54), float32(len([]rune(g.Label))*12+20))
+				if i < len(groups)-1 && (left+w+62 > 617 || multi && left+w+62 > 510) {
+					region("更多", left, 54, false, func() { h.regionPicker(raw.Get()) })
+					break
+				}
+				region(g.Label, left, w, g.Key == group, func() { n.group.Set(g.Key) })
+				left += w + 4
+			}
+			if multi {
+				region("切换订阅", 516, 90, false, h.pickSource)
+			}
+		})
+		ui.DynamicOn(func() bool { return h.data.Get().Strategy == "auto" }, func(auto bool) {
+			action("自动节点", width-92, 11, 80, 30, 6, auto, func() { h.chooseNode("") })
+		})
+		ui.DynamicOn(n.grid.Get, func(grid bool) {
 			step, pitch := 1, rowHeight
 			if grid {
 				step, pitch = 2, nodeTileSize+nodeGap
@@ -620,13 +589,13 @@ func (h *home) nodeList(pro bool) {
 				if grid {
 					w = (w - nodeGap) / 2
 				}
-				h.nodeCell(row.left, 0, w, pitch, pro, grid)
+				h.nodeCell(row.left, 0, w, pitch, grid)
 				if row.right.Name != "" {
-					h.nodeCell(row.right, w+nodeGap, w, pitch, pro, grid)
+					h.nodeCell(row.right, w+nodeGap, w, pitch, grid)
 				}
 			}).RowHeight(pitch).Overscan(3).OnActivate(func(row nodeRow) { h.chooseNode(row.left.Name) })
 			overlayScroll(list.Element)
-			list.Label("节点列表").Style(at(11, listTop, width-18, height-listTop-10))
+			list.Label("节点列表").Style(at(11, listTop, width-18, height-listTop-12))
 			locate = func() {
 				for i, item := range filtered.Get() {
 					if item.Active || item.Name == h.data.Peek().CurrentNode {
@@ -653,13 +622,10 @@ func (h *home) nodeList(pro bool) {
 		})
 	})
 }
-func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool) {
+func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, grid bool) {
 	n := &h.nodes
 	name, flag := petRoute(node.Name)
-	controls := float32(nodeDelayWidth)
-	if pro {
-		controls = nodeDelayWidth + nodeBandwidthWidth + 10
-	}
+	controls := float32(nodeDelayWidth + nodeBandwidthWidth + 10)
 	bg, bd := card, edge
 	if node.Active {
 		bg = activeNodeFill
@@ -695,7 +661,7 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 			}
 			ui.Text(name).Style(s.FontSize(nodeNameSize), s.FontWeight(nodeNameWeight), s.LineHeight(nodeNameHeight), s.TextColor(txt), s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
 			if node.Active {
-				ui.Row().Style(s.Width(37), s.Height(18), s.NoShrink(true), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Background(onTint)).Children(func() {
+				ui.Row().Style(s.Padding(0, 7), s.Height(18), s.NoShrink(true), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(nodeAccent)).Children(func() {
 					ui.Text(func() string {
 						if h.data.Get().Status == "running" {
 							return "当前"
@@ -729,14 +695,12 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 			}))
 		})
 		ui.Box().Style(at(metricsX, metricsY, metricsW, nodeMetricHeight), s.Background(nodeAccent.Alpha(nodeMetricAlpha)), s.Radius(8))
-		ui.ButtonBase().Label("测速 "+node.Name).OnClick(func() { h.delayTest(node.Name) }).Disabled(func() bool { return h.data.Get().Status != "running" }).Style(at(metricsX, metricsY, delayWidth, nodeMetricHeight), s.Gap(nodeMetricGap), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
-			if pro {
-				ui.Show(func() bool {
-					n.revision.Get()
-					v := n.result(node)
-					return v.Delay == 0 && v.TestState != "testing" && v.TestState != "tested"
-				}, func() { ui.Icon(nodeSwap).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk)) })
-			}
+		ui.ButtonBase().Label("测速 "+node.Name).OnClick(func() { h.delayTest(node.Name) }).Disabled(func() bool { return h.data.Get().Status != "running" }).Style(at(metricsX, metricsY, delayWidth, nodeMetricHeight), s.Gap(nodeMetricGap), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(controlHover), s.BorderColor(controlHoverEdge)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() {
+			ui.Show(func() bool {
+				n.revision.Get()
+				v := n.result(node)
+				return v.Delay == 0 && v.TestState != "testing" && v.TestState != "tested"
+			}, func() { ui.Icon(nodeSwap).Style(s.Size(14), s.FontSize(14), s.TextColor(softInk)) })
 			ui.Text(func() string {
 				n.revision.Get()
 				v := n.result(node)
@@ -769,12 +733,16 @@ func (h *home) nodeCell(node biz.ProxyNode, x, w, height float32, pro, grid bool
 				return softInk
 			}))
 		})
-		if pro {
-			ui.Box().Style(at(metricsX+delayWidth, metricsY+9, 1, nodeMetricHeight-18), s.Background(strongLine))
-			ui.ButtonBase().Label("带宽 "+node.Name).OnClick(func() { h.nodeBandwidth(node.Name) }).Disabled(func() bool { _, _, disabled := h.bandwidthView(node.Name); return disabled }).Style(at(metricsX+delayWidth, metricsY, metricsW-delayWidth, nodeMetricHeight), s.Gap(nodeMetricGap), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.Hover(s.Background(fill))).Children(func() {
-				ui.Show(func() bool { return h.bandwidthLabel(node.Name) == "带宽" }, func() { ui.Icon(dashboardMeter).Style(s.Size(16), s.FontSize(16), s.TextColor(softInk)) })
-				ui.Text(func() string { return h.bandwidthLabel(node.Name) }).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(softInk))
-			})
-		}
+		ui.Box().Style(at(metricsX+delayWidth, metricsY+9, 1, nodeMetricHeight-18), s.Background(func() s.Color {
+			if h.data.Get().Status == "running" {
+				return strongLine
+			}
+			t := ui.Current().Theme()
+			return desktopRuleColor(t.Resolve(strongLine), t.Resolve(bg).Mix(nodeAccent, nodeMetricAlpha), disabledOpacity, 1)
+		}))
+		ui.ButtonBase().Label("带宽 "+node.Name).OnClick(func() { h.nodeBandwidth(node.Name) }).Disabled(func() bool { _, _, disabled := h.bandwidthView(node.Name); return disabled }).Style(at(metricsX+delayWidth, metricsY, metricsW-delayWidth, nodeMetricHeight), s.Gap(nodeMetricGap), s.Disabled(s.Opacity(disabledOpacity)), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(controlHover), s.BorderColor(controlHoverEdge)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() {
+			ui.Show(func() bool { return h.bandwidthLabel(node.Name) == "带宽" }, func() { ui.Icon(dashboardMeter).Style(s.Size(16), s.FontSize(16), s.TextColor(softInk)) })
+			ui.Text(func() string { return h.bandwidthLabel(node.Name) }).Style(s.FontSize(14), s.LineHeight(1), s.FontWeight(600), s.TextColor(softInk))
+		})
 	})
 }

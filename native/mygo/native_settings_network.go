@@ -107,9 +107,9 @@ func (h *home) settingsNetwork() {
 			}
 			return fmt.Sprintf("固定端口 %d", port())
 		}, func() {
-			settingsAction("复制终端命令", 136, 0, 112, false, func() {
+			button("复制终端命令", 248-settingsTerminalWidth, 0, settingsTerminalWidth, 32, 8, false, func() {
 				h.copyText(settingsTerminalCommand(port(), runtime.GOOS == "windows"))
-			}).Disabled(func() bool { return port() == 0 })
+			}).Disabled(func() bool { return port() == 0 }).Children(func() { label("复制终端命令", 13, 500, softInk) })
 		})
 		settingsRow(7*rowHeight, rowHeight, "节点切换", func() string {
 			if h.setting("closeConnectionsOnNodeSwitch") == true {
@@ -121,6 +121,42 @@ func (h *home) settingsNetwork() {
 		})
 	})
 	h.settingsDiagnostics()
+}
+
+var choiceArrow = ui.MustParseSVG([]byte(choiceArrowSVG))
+var choiceCheck = ui.MustParseSVG([]byte(choiceCheckSVG))
+
+func choiceFace(value func() string, w, height, right float32) {
+	settingsText(value, 8, 0, w-8-right-20, height-2, choiceSize, choiceWeight, txt)
+	ui.Icon(choiceArrow).Style(at(w-right-14, (height-14)/2, 12, 12), s.FontSize(12), s.TextColor(softInk))
+}
+
+func choicePanel() s.Attr {
+	return s.Of(s.Background(card), s.BorderWidth(1), s.BorderColor(strongLine), s.Radius(12), floatingShadow.style(),
+		ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.CubicBezier(.18, .82, .23, 1)}}), s.Enter(s.Y(4), s.Opacity(0)))
+}
+
+func choiceMenu(selected *ui.Signal[string], options []string, name func(string) string, x, y, w, h, right float32) ui.Element {
+	parts := ui.SelectBase(selected)
+	value := func() string { return name(selected.Get()) }
+	trigger := parts.Trigger.Value(value).FocusRing(false).Style(at(x, y, w, h), s.Background(controlFill), s.BorderWidth(1), s.BorderColor(controlEdge), s.Radius(8), controlShadow.style(), s.Hover(s.Background(controlHover), s.BorderColor(controlHoverEdge)), s.FocusVisible(s.BorderColor(focusInk))).Children(func() { choiceFace(value, w, h, right) })
+	parts.Popup(func(panel ui.Element) {
+		panel.Style(choicePanel(), s.Width(w), s.Padding(5), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.MaxHeight(236))
+		for _, v := range options {
+			active := func() bool { return selected.Get() == v }
+			item := parts.Item(v).Label(name(v)).FocusRing(false).Style(s.Width(s.Fill), s.NoShrink(true), s.Height(32), s.Padding(0, 7), s.Radius(8), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.TextColor(txt), s.Focused(s.Background(accentSoft)), s.Checked(s.TextColor(tint)))
+			item.Children(func() {
+				ui.Text(name(v)).Style(s.MinWidth(0), s.FontSize(choiceSize), s.FontWeight(func() s.Weight {
+					if active() {
+						return 600
+					}
+					return choiceWeight
+				}), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Show(active, func() { ui.Icon(choiceCheck).Style(s.Size(13), s.FontSize(13), s.TextColor(tint)) })
+			})
+		}
+	}, ui.Placement{Offset: 5, EdgeMargin: 10})
+	return trigger
 }
 
 func (h *home) settingsAdvanced() {
@@ -157,8 +193,7 @@ func (h *home) settingsAdvanced() {
 		}, func() {
 			open := ui.NewSignal(false)
 			anchor := button("AI 服务出口", 248-advancedWidth, 1, advancedWidth, 30, 8, false, func() { open.Set(!open.Peek()) }).Disabled(func() bool { return busy() || !h.ruleRouting() }).Children(func() {
-				settingsText(aiName, 9, 0, advancedWidth-35, 30, choiceSize, choiceWeight, txt)
-				textAt("⌄", 185, 0, 18, 30, 14, 600, dim)
+				choiceFace(aiName, advancedWidth, 30, 8)
 			})
 			h.settingsAI(anchor, open)
 		})
@@ -170,7 +205,7 @@ func (h *home) settingsAdvanced() {
 			}
 			ui.DynamicOn(func() string { return h.setting("autoRegion").(string) }, func(current string) {
 				sel := ui.NewSignal(current)
-				ui.SelectNamed(sel, options, func(k string) string { return labels[k] }).Label("优先地区").Disabled(busy).Style(settingsInput(248-advancedWidth, 1, advancedWidth, 30), s.Background(controlFill), s.BorderColor(controlEdge), s.FontWeight(choiceWeight), controlShadow.style(), s.Hover(s.Background(controlHover), s.BorderColor(controlHoverEdge)), s.Focused(s.BorderColor(focusInk))).OnChange(func() { h.savePreference("autoRegion", sel.Peek()) })
+				choiceMenu(sel, options, func(k string) string { return labels[k] }, 248-advancedWidth, 1, advancedWidth, 30, 8).Label("优先地区").Disabled(busy).OnChange(func() { h.savePreference("autoRegion", sel.Peek()) })
 			})
 		})
 		favorites := func() bool {
@@ -271,21 +306,21 @@ func (h *home) settingsAI(anchor ui.Element, open *ui.Signal[bool]) {
 		head := float32(0)
 		focus := panel
 		if len(options.Peek()) > 12 {
-			head = 38
-			focus = ui.TextInput(q).OnSubmit(apply).Placeholder("搜索").Label("搜索AI 服务出口").Style(settingsInput(5, 5, 198, 31))
+			head = 37
+			focus = ui.TextInput(q).OnSubmit(apply).Placeholder("搜索").Label("搜索AI 服务出口").Style(settingsInput(7, 7, advancedWidth-16, 30), s.Padding(0, 8))
 		} else {
 			focus.Focusable().OnShortcut(0, ui.KeyEnter, apply).OnShortcut(0, ui.KeySpace, apply)
 		}
 		focus.AutoFocus()
-		rows := func() float32 { return float32(min(8, max(1, len(filtered.Get())))) * 31 }
-		panel.Label("AI 服务出口菜单").Style(s.Padding(0), s.Width(210), s.Height(func() float32 { return head + rows() + 10 }), s.Background(card), s.BorderColor(edge), s.Radius(11), ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 130 * time.Millisecond}}), s.Enter(s.Y(-3), s.Opacity(0)))
+		rows := func() float32 { return float32(min(7, max(1, len(filtered.Get())))) * 32 }
+		panel.Label("AI 服务出口菜单").Style(choicePanel(), s.Padding(0), s.Width(advancedWidth), s.Height(func() float32 { return head + rows() + 12 }))
 		list := ui.List(filtered, func(c choice) choice { return c }, func(c choice, row ui.ListRow) {
-			ui.ButtonBase().Label(c.name).Checked(func() bool { return selected(c) }).OnClick(func() { pick(c) }).Disabled(c.missing).FocusRing(false).Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 7), s.Radius(7), s.Gap(5), s.Justify(s.Start), s.Background(func() s.Color {
+			ui.ButtonBase().Label(c.name).Checked(func() bool { return selected(c) }).OnClick(func() { pick(c) }).Disabled(c.missing).FocusRing(false).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 7), s.Radius(8), s.Gap(6), s.Justify(s.Start), s.Background(func() s.Color {
 				if active.Get() == row.Index() {
-					return fill
+					return accentSoft
 				}
 				return card
-			}), s.Hover(s.Background(fill)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(tint))).Children(func() {
+			}), s.Hover(s.Background(accentSoft)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(tint))).Children(func() {
 				name := c.name
 				if c.mode == "fixed" {
 					node, flag := petRoute(c.name)
@@ -294,14 +329,20 @@ func (h *home) settingsAI(anchor ui.Element, open *ui.Signal[bool]) {
 					}
 					name = node
 				}
-				ui.Text(name).Style(s.FontSize(13), s.TextColor(func() s.Color {
+				ui.Text(name).Style(s.Grow(1), s.FontSize(13), s.FontWeight(func() s.Weight {
+					if selected(c) {
+						return 600
+					}
+					return 500
+				}), s.TextColor(func() s.Color {
 					if selected(c) {
 						return tint
 					}
 					return txt
 				}), s.MaxLines(1), s.MinWidth(0), s.Ellipsis("…")).TooltipTruncated()
+				ui.Show(func() bool { return selected(c) }, func() { ui.Icon(choiceCheck).Style(s.Size(13), s.FontSize(13), s.TextColor(tint)) })
 			})
-		}).Style(at(4, 4+head, 200, 248), s.Height(rows)).RowHeight(31)
+		}).Style(at(5, 5+head, advancedWidth-12, 224), s.Height(rows)).RowHeight(32)
 		ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() { textAt("没有匹配的节点", 12, 4+head, 183, 31, 12, 500, dim) })
 		move := func(index, step int) {
 			items := filtered.Peek()

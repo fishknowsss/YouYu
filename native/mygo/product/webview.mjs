@@ -33,13 +33,16 @@ export function stageBrowserEvents(directory, env = process.env) {
     chmodSync(dir, 0o755);
     copyFileSync(join(import.meta.dirname, '_mygo', file), join(dir, 'youyu_' + file));
   }
-  function patch(name, digest, before, after) {
+  function patch(name, digest, before, after, ...extra) {
     const file = join(copy, name);
-    const src = readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
-    if (createHash('sha256').update(src).digest('hex') !== digest || src.split(before).length !== 2)
-      throw new Error('MyGo 源码已变化，请复核 ' + name);
+    let src = readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+    if (createHash('sha256').update(src).digest('hex') !== digest) throw new Error('MyGo 源码已变化，请复核 ' + name);
+    for (const [from, to] of [[before, after], ...extra]) {
+      if (src.split(from).length !== 2) throw new Error('MyGo 替换位置不唯一，请复核 ' + name);
+      src = src.replace(from, to);
+    }
     chmodSync(file, 0o644);
-    writeFileSync(file, src.replace(before, after));
+    writeFileSync(file, src);
   }
   // beta.20 retains the last path rasterizer and mask atlas through the
   // closed engine. Only release it at disposal, never when hiding the window.
@@ -61,6 +64,35 @@ export function stageBrowserEvents(directory, env = process.env) {
   );
   const raster = join(copy, 'internal/raster');
   chmodSync(raster, 0o755);
+  // Only the native main window opts in. Keep the SDK defaults for
+  // WebView hosts, the pet and other windows in the same process.
+  patch(
+    'ui/engine.go',
+    'dd5f6a15eaece4424c9067c42f6fa85ea01fed6cd9cc879038265cd483df3e1a',
+    'type engine struct {',
+    'type engine struct {\n\tdesktopCSS bool'
+  );
+  patch(
+    'internal/scene/scene.go',
+    'cf5d2e40b8e54810b527ac1f07ac50b4aa2644c7ea03803d234a15ed6314606b',
+    'type Scene struct {',
+    'type Scene struct {\n\tDesktopCSS bool'
+  );
+  copyFileSync(join(import.meta.dirname, '_mygo/shadow.go'), join(raster, 'youyu_shadow.go'));
+  const fillBorder = 'blendFilled(p, fc, oc, bcol, max(bc, 0), clipCov)';
+  patch(
+    'internal/raster/raster.go',
+    '70d489a2f721ca5a90c05462b98d7708307110b5228377159baf92c0b07072e7',
+    '} else if op.Inset {',
+    '} else if s.DesktopCSS && r.desktopShadow(op) {\n\t\t\t\tcontinue\n\t\t\t} else if op.Inset {',
+    // Full pixels of a CSS border use the same premultiplied channels as
+    // a solid fill. Keep antialiased edge coverage on the original path.
+    [
+      fillBorder,
+      'if r.s.DesktopCSS && clipCov == 1 && bc == 1 {\n\t\t\t\tblend(p, fc, oc)\n\t\t\t\tblendSpan(p, 0, 1, bcol, 1)\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\t' +
+        fillBorder
+    ]
+  );
   copyFileSync(join(import.meta.dirname, '_mygo/canvas.go'), join(raster, 'youyu_canvas.go'));
   patch(
     'internal/raster/canvas.go',
@@ -73,7 +105,11 @@ export function stageBrowserEvents(directory, env = process.env) {
     'internal/raster/image.go',
     '8f3e33a077d3add6ee7b3aaa8ad62642e20054ecfebdbebc9d9509a1be174849',
     'for i := 0; i < len(sf); i += 4 {\n\t\t\t\t\tp := sf[i : i+4 : i+4]\n\t\t\t\t\tif p[3] == 0 {\n\t\t\t\t\t\tcontinue\n\t\t\t\t\t}\n\t\t\t\t\tblend(st[i:i+4:i+4], [4]float32{float32(p[0]) / 255, float32(p[1]) / 255, float32(p[2]) / 255, float32(p[3]) / 255}, opacity)\n\t\t\t\t}',
-    'compositeSpan(st, sf, opacity)'
+    'if r.s.DesktopCSS {\n\t\t\t\t\tcompositeLayer(st, sf, opacity, true)\n\t\t\t\t} else {\n\t\t\t\t\tcompositeSpan(st, sf, opacity)\n\t\t\t\t}',
+    [
+      'if p[3] == 255 && cov == 1 {',
+      'if r.s.DesktopCSS {\n\t\t\tcompositePixel(q, [4]byte(p), uint32(to8(cov)))\n\t\t} else if p[3] == 255 && cov == 1 {'
+    ]
   );
   const text = join(copy, 'internal/text');
   chmodSync(text, 0o755);
@@ -83,15 +119,29 @@ export function stageBrowserEvents(directory, env = process.env) {
     ['coretext_darwin.go', 'a45069d5d12082e138f766a25021b9ab4d5c9fd28172501d607c8f103a9dc939'],
     ['dwrite_windows.go', '6f560fa68b64319a2df739577d6b049cb5b76bf565431bcddcefb7aec797ca37']
   ])
-    patch('internal/text/' + name, digest, shape, 'spans = desktopRuns(text, style, spans)\n\t' + shape);
+    patch(
+      'internal/text/' + name,
+      digest,
+      shape,
+      'var desktop [6]Span\n\tspans = desktopRuns(text, &style, spans, desktop[:])\n\t' + shape
+    );
+  patch(
+    'internal/text/raster.go',
+    '6d5f8ba68c46e98be3a5e589f52483bc799901366edbf3332e8660ee3767c8e8',
+    'Thin: gi.Thin,',
+    'Thin: gi.Thin || (!gi.Colored && !gi.Subpixel && desktopThin(l, gc, scale)),'
+  );
   // Subpixel RGB coverage makes colour fringes on white and changes the
   // text when an opaque control starts fading into a transparent layer.
+  const added = 'func (p *Painter) added(op *scene.Op) {';
   const lcd = 'lcd := p.lcd()\n\tif len(l.Lines) > 0 {';
   patch(
     'ui/paint.go',
     '82c8da4edc74dc21b040a2870750ebf990ae75f9428e8a51e55f3dec33b506d7',
     lcd,
-    'lcd := p.lcd()\n\tif text.DesktopText(l.Params.Style) {\n\t\tlcd = false\n\t\tif !p.xf.Set { x, y = text.DesktopPen(l, x, y, s) }\n\t}\n\tif len(l.Lines) > 0 {'
+    'lcd := p.lcd()\n\tif text.DesktopText(l.Params.Style) {\n\t\tlcd = false\n\t\tif colorAt == nil { shade = text.DesktopShade(l, c.R, c.G, c.B, shade) }\n\t\tif !p.xf.Set { x, y = text.DesktopPen(l, x, y, s) }\n\t}\n\tif len(l.Lines) > 0 {',
+    ['// added poses', 'func (c *Context) UseDesktopCSS() { c.e.desktopCSS = true }\n\n// added poses'],
+    [added, added + '\n\tif p.e != nil && p.e.desktopCSS {\n\t\top.Continuous = false\n\t\tp.s.DesktopCSS = true\n\t}']
   );
   copyFileSync(join(cwd, 'go.mod'), modfile);
   copyFileSync(join(cwd, 'go.sum'), join(stage, 'build.sum'));
