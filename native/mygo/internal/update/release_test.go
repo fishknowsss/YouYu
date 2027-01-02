@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/delta"
 )
 
 // Optional round trip from the production release scripts. Use an ephemeral
@@ -47,14 +49,37 @@ func TestReleaseDelivery(t *testing.T) {
 			}
 			p := desc.contentFor(fixture.PublicKey, fixture.From)
 			fullOnly := target == bundle.Windows && bundle.Newer("2.4.12", fixture.From) && !bundle.Newer("2.4.12", desc.Version)
+			old := Release{Version: fixture.From, Target: target}
 			if fullOnly {
 				if desc.Delta != nil || p != nil {
 					t.Fatal("legacy Windows worker must receive a full installer")
 				}
 			} else if p == nil {
-				t.Fatal("no matching signed content patch", fixture.From)
+				// A missing descriptor is legitimate only if the independently
+				// reconstructed patch exceeds the signing policy.
+				if desc.Delta != nil && desc.Delta.From == fixture.From {
+					t.Fatal("unexpected legacy patch", fixture.From)
+				}
+				for _, patch := range desc.Deltas {
+					if patch.From == fixture.From {
+						t.Fatal("invalid signed content patch", fixture.From)
+					}
+				}
+				patch := filepath.Join(t.TempDir(), "replay.yyd")
+				_, err := delta.GenerateContent(t.Context(), target, fixture.From, filepath.Join(dir, "previous", old.Filename()), filepath.Join(dir, "current", desc.Filename()), patch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Stat(patch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Size() <= 16<<20 && info.Size()*4 <= desc.Size*3 {
+					t.Fatal("no matching signed content patch", fixture.From, info.Size())
+				}
+				t.Logf("rebuilt patch exceeds policy: %d bytes for %d-byte package", info.Size(), desc.Size)
+				fullOnly = true
 			}
-			old := Release{Version: fixture.From, Target: target}
 			installed := t.TempDir()
 			extractFixture(t, read("previous/"+old.Filename()), installed, old)
 			full := read("current/" + desc.Filename())
@@ -69,6 +94,8 @@ func TestReleaseDelivery(t *testing.T) {
 			cache := filepath.Join(t.TempDir(), "private")
 			var fallbackHits atomic.Int32
 			var offset int64
+			flushed := make(chan struct{})
+			markFlushed := sync.OnceFunc(func() { close(flushed) })
 			client := func(t *testing.T, base string, expected int64) *Client {
 				return loopbackClient(t, fixture.PublicKey, target, fixture.From, base, cache, func(w http.ResponseWriter, q *http.Request) {
 					switch {
@@ -82,11 +109,15 @@ func TestReleaseDelivery(t *testing.T) {
 						// checkpoint before cancellation. A single read can finish it.
 						if expected == 0 && base == installed {
 							w.Header().Set("Content-Length", fmt.Sprint(len(transfer)))
-							_, _ = w.Write(transfer[:min(32<<10, len(transfer)/2)])
+							if _, err := w.Write(transfer[:min(32<<10, len(transfer)/2)]); err != nil {
+								t.Error(err)
+								return
+							}
 							if err := http.NewResponseController(w).Flush(); err != nil {
 								t.Error(err)
 								return
 							}
+							markFlushed()
 							select {
 							case <-q.Context().Done():
 							case <-time.After(10 * time.Second):
@@ -111,7 +142,7 @@ func TestReleaseDelivery(t *testing.T) {
 			}
 			if fullOnly {
 				if offer.Release().Delta != nil || len(offer.Release().Deltas) != 0 {
-					t.Fatal("unexpected patch for legacy installer")
+					t.Fatal("unexpected patch for full installer")
 				}
 			} else if len(offer.Release().Deltas) != 1 {
 				t.Fatal("expected a single matching content patch")
@@ -121,6 +152,13 @@ func TestReleaseDelivery(t *testing.T) {
 			f, err := first.Download(ctx, *offer, func(n, total int64) {
 				if total != int64(len(transfer)) {
 					t.Error("unexpected transfer size", total)
+				}
+				// A read can finish before Flush returns. Cancel only after the
+				// fixture has sent the partial response, keeping the same offset.
+				select {
+				case <-flushed:
+				case <-time.After(10 * time.Second):
+					t.Error("partial transfer was not flushed")
 				}
 				offset = n
 				cancel()
@@ -149,7 +187,7 @@ func TestReleaseDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 				extractFixture(t, installer, t.TempDir(), desc)
-				t.Logf("%s → %s verified full installer, no old Windows worker, resumed in %v", fixture.From, desc.Version, elapsed)
+				t.Logf("%s → %s verified full installer, resumed in %v", fixture.From, desc.Version, elapsed)
 			} else {
 				if f.Content == nil || *f.Content != *p {
 					t.Fatal("missing authenticated content")
